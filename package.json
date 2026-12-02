@@ -55,7 +55,8 @@
     "sdk"
   ],
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "provenance": true
   },
   "sideEffects": false,
   "homepage": "https://github.com/OTSkit/OTSkit-client#readme",
