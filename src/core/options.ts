@@ -1,0 +1,224 @@
+/**
+ * Validation of everything a caller configures: resilience values, calendars, logger, signal.
+ * Runs when a client (or a network layer) is built, so a bad value fails there with the name of
+ * the field instead of surfacing later as a 1 ms timer, zero attempts or a native TypeError.
+ * No node: imports: the browser entry uses it too.
+ */
+import { ValidationError } from '../errors.js'
+import { DEFAULT_RESILIENCE } from '../types.js'
+import type { BackoffStrategy, JitterType, Logger, ResilienceOptions } from '../types.js'
+
+/** The longest delay a timer represents; beyond it setTimeout silently uses 1 ms. */
+const MAX_TIMER_MS = 2_147_483_647
+
+const STRATEGIES: readonly BackoffStrategy[] = ['exponential', 'linear', 'constant']
+const JITTERS: readonly JitterType[] = ['none', 'full', 'equal']
+
+type Bag = Record<string, unknown>
+
+// The rejected value is never put in the message: it may be a Symbol, a secret or megabytes long.
+function reject(path: string, rule: string): never {
+  throw new ValidationError(`${path} must be ${rule}`)
+}
+
+/** An options object. `undefined` means "nothing given"; unknown keys are ignored. */
+export function optionsBag(value: unknown, path: string): Bag {
+  if (value === undefined) return {}
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    reject(path, 'an object')
+  }
+  return value as Bag
+}
+
+function integer(value: unknown, path: string, min: number, max: number, fallback: number): number {
+  if (value === undefined) return fallback
+  if (!Number.isSafeInteger(value) || (value as number) < min || (value as number) > max) {
+    reject(path, `an integer from ${min} to ${max}`)
+  }
+  return value as number
+}
+
+export function boolean(value: unknown, path: string, fallback: boolean): boolean {
+  if (value === undefined) return fallback
+  if (typeof value !== 'boolean') reject(path, 'a boolean')
+  return value
+}
+
+function oneOf<T extends string>(
+  value: unknown,
+  path: string,
+  allowed: readonly T[],
+  fallback: T
+): T {
+  if (value === undefined) return fallback
+  if (!allowed.includes(value as T)) reject(path, `one of: ${allowed.join(', ')}`)
+  return value as T
+}
+
+/** Fills in the defaults and validates every value given, also in a disabled section. */
+export function resolveResilience(input: unknown): ResilienceOptions {
+  const root = optionsBag(input, 'resilience')
+  const retries = optionsBag(root.retries, 'resilience.retries')
+  const backoff = optionsBag(retries.backoff, 'resilience.retries.backoff')
+  const breaker = optionsBag(root.circuitBreaker, 'resilience.circuitBreaker')
+  const d = DEFAULT_RESILIENCE
+  const count = Number.MAX_SAFE_INTEGER
+
+  const maxResponseBytes = integer(
+    root.maxResponseBytes,
+    'resilience.maxResponseBytes',
+    1,
+    count,
+    0
+  )
+  return {
+    totalTimeoutMs: integer(
+      root.totalTimeoutMs,
+      'resilience.totalTimeoutMs',
+      1,
+      MAX_TIMER_MS,
+      d.totalTimeoutMs
+    ),
+    connectTimeoutMs: integer(
+      root.connectTimeoutMs,
+      'resilience.connectTimeoutMs',
+      1,
+      MAX_TIMER_MS,
+      d.connectTimeoutMs
+    ),
+    retries: {
+      enabled: boolean(retries.enabled, 'resilience.retries.enabled', d.retries.enabled),
+      maxAttempts: integer(
+        retries.maxAttempts,
+        'resilience.retries.maxAttempts',
+        1,
+        count,
+        d.retries.maxAttempts
+      ),
+      backoff: {
+        strategy: oneOf(
+          backoff.strategy,
+          'resilience.retries.backoff.strategy',
+          STRATEGIES,
+          d.retries.backoff.strategy
+        ),
+        initialDelayMs: integer(
+          backoff.initialDelayMs,
+          'resilience.retries.backoff.initialDelayMs',
+          0,
+          MAX_TIMER_MS,
+          d.retries.backoff.initialDelayMs
+        ),
+        maxDelayMs: integer(
+          backoff.maxDelayMs,
+          'resilience.retries.backoff.maxDelayMs',
+          0,
+          MAX_TIMER_MS,
+          d.retries.backoff.maxDelayMs ?? 0
+        ),
+        jitter: oneOf(
+          backoff.jitter,
+          'resilience.retries.backoff.jitter',
+          JITTERS,
+          d.retries.backoff.jitter
+        ),
+      },
+    },
+    circuitBreaker: {
+      enabled: boolean(
+        breaker.enabled,
+        'resilience.circuitBreaker.enabled',
+        d.circuitBreaker.enabled
+      ),
+      failureThreshold: integer(
+        breaker.failureThreshold,
+        'resilience.circuitBreaker.failureThreshold',
+        1,
+        count,
+        d.circuitBreaker.failureThreshold
+      ),
+      recoveryTimeoutMs: integer(
+        breaker.recoveryTimeoutMs,
+        'resilience.circuitBreaker.recoveryTimeoutMs',
+        0,
+        MAX_TIMER_MS,
+        d.circuitBreaker.recoveryTimeoutMs
+      ),
+      halfOpenMaxAttempts: integer(
+        breaker.halfOpenMaxAttempts,
+        'resilience.circuitBreaker.halfOpenMaxAttempts',
+        1,
+        count,
+        d.circuitBreaker.halfOpenMaxAttempts ?? 1
+      ),
+    },
+    ...(maxResponseBytes === 0 ? {} : { maxResponseBytes }),
+  }
+}
+
+function isObject(value: unknown): value is Bag {
+  return typeof value === 'object' && value !== null
+}
+
+/** A logger has the four methods the client calls. */
+export function checkLogger(value: unknown): Logger | undefined {
+  if (value === undefined) return undefined
+  const bag = isObject(value) ? value : undefined
+  const complete =
+    bag !== undefined &&
+    ['debug', 'info', 'warn', 'error'].every((method) => typeof bag[method] === 'function')
+  if (!complete) reject('logger', 'an object with debug, info, warn and error methods')
+  return value as Logger
+}
+
+/**
+ * Checked by shape, not `instanceof`, so a signal from another realm is accepted. An object
+ * without these members used to throw from inside a timer and take the process down.
+ */
+export function checkSignal(value: unknown, path = 'signal'): AbortSignal | undefined {
+  if (value === undefined) return undefined
+  const bag = isObject(value) ? value : undefined
+  const usable =
+    bag !== undefined &&
+    typeof bag.aborted === 'boolean' &&
+    typeof bag.addEventListener === 'function' &&
+    typeof bag.removeEventListener === 'function'
+  if (!usable) reject(path, 'an AbortSignal')
+  return value as AbortSignal
+}
+
+/** `undefined` selects `defaults`. An empty list is rejected: it never means "the public ones". */
+export function resolveCalendars(value: unknown, defaults: string[]): string[] {
+  if (value === undefined) return defaults
+  if (!Array.isArray(value) || value.length === 0) {
+    reject('calendars', 'a non-empty array of URLs')
+  }
+  // Index loop: a hole in a sparse array reads as undefined here, forEach would skip it.
+  for (let i = 0; i < value.length; i++) {
+    const url: unknown = value[i]
+    let protocol: string | undefined
+    if (typeof url === 'string') {
+      try {
+        protocol = new URL(url).protocol
+      } catch {
+        // Not a URL: reported below.
+      }
+    }
+    if (protocol !== 'http:' && protocol !== 'https:') reject(`calendars[${i}]`, 'an http(s) URL')
+  }
+  return value as string[]
+}
+
+/** The stamp threshold: an integer from 1 to the number of calendars. */
+export function resolveMinimumSubmissions(value: unknown, calendarCount: number): number {
+  const minimum = value ?? 2
+  if (!Number.isInteger(minimum) || (minimum as number) < 1) {
+    throw new ValidationError('minimumSuccessfulSubmissions must be an integer >= 1')
+  }
+  if ((minimum as number) > calendarCount) {
+    throw new ValidationError(
+      `minimumSuccessfulSubmissions (${minimum as number}) cannot exceed the number of calendars (${calendarCount})`
+    )
+  }
+  return minimum as number
+}

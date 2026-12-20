@@ -9,7 +9,7 @@ import { ResilientNetworkLayer } from '../network/resilience.js'
 import { EsploraClient, verifyTimestampAttestation } from '../network/esplora.js'
 import { ValidationError, NetworkError, EsploraResponseError } from '../errors.js'
 import { Logger, VerificationResult } from '../types.js'
-import { validateHash } from './shared.js'
+import { copyBytes, validateHash } from './shared.js'
 import { bytesToHex } from '../utils/hex.js'
 
 /** Maximum number of Bitcoin attestations to verify per proof. */
@@ -29,10 +29,14 @@ export async function orchestrateVerify(
   signal?: AbortSignal,
   esploraUrl?: string
 ): Promise<VerificationResult> {
+  // Arguments first, so a wrong call is never reported as a bad file or a failed verification.
+  const proofBytes = copyBytes(proof, 'Proof')
+  const expected = originalDataHash === undefined ? undefined : validateHash(originalDataHash)
+
   // Corrupt .ots → throw ValidationError (consistent with orchestrateUpgrade API)
   let detached: DetachedTimestampFile
   try {
-    detached = DetachedTimestampFile.deserialize(new Uint8Array(proof))
+    detached = DetachedTimestampFile.deserialize(proofBytes)
   } catch (cause) {
     throw new ValidationError('Invalid .ots proof format', {
       ...(cause instanceof Error ? { cause } : {}),
@@ -48,15 +52,7 @@ export async function orchestrateVerify(
     }
   }
 
-  if (originalDataHash !== undefined) {
-    let expected: Uint8Array
-    try {
-      expected = validateHash(originalDataHash)
-    } catch (err) {
-      throw new ValidationError(err instanceof Error ? err.message : 'Invalid hash format', {
-        ...(err instanceof Error ? { cause: err } : {}),
-      })
-    }
+  if (expected !== undefined) {
     if (!timingSafeEq(expected, detached.fileDigest())) {
       return {
         status: 'invalid',

@@ -10,6 +10,7 @@ import { ResilientNetworkLayer } from '../network/resilience.js'
 import { CalendarClient, DEFAULT_CALENDAR_WHITELIST } from '../network/calendar.js'
 import { ValidationError, UpgradeError, CommitmentNotFoundError } from '../errors.js'
 import { Logger } from '../types.js'
+import { copyBytes } from './shared.js'
 
 /** Byte comparison for public data where timing does not matter. Accumulates instead of
  * short-circuiting so a single length check is the only branch. */
@@ -29,9 +30,10 @@ export async function upgradeProofBytes(
   logger?: Logger,
   signal?: AbortSignal
 ): Promise<Uint8Array> {
+  const proof = copyBytes(incompleteProof, 'Proof')
   let detached: DetachedTimestampFile
   try {
-    detached = DetachedTimestampFile.deserialize(incompleteProof)
+    detached = DetachedTimestampFile.deserialize(proof)
   } catch (error) {
     throw new ValidationError('Invalid .ots proof format', {
       /* v8 ignore next */
@@ -41,7 +43,7 @@ export async function upgradeProofBytes(
 
   if (detached.timestamp.isTimestampComplete()) {
     logger?.info('Proof already complete; nothing to upgrade')
-    return incompleteProof
+    return proof
   }
 
   const before = detached.serializeToBytes()

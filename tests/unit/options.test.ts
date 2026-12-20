@@ -1,0 +1,282 @@
+import { describe, it, expect } from 'vitest'
+import { resolveResilience } from '../../src/core/options.js'
+import { ResilientNetworkLayer } from '../../src/network/resilience.js'
+import { ValidationError } from '../../src/errors.js'
+import { DEFAULT_RESILIENCE } from '../../src/types.js'
+import { OpenTimestampsClient } from '../../src/client.js'
+import { OpenTimestampsBrowserClient } from '../../src/browser.js'
+import { runInNewContext } from 'node:vm'
+
+/** Builds `{ a: { b: value } }` from the path `a.b`. */
+function at(path: string, value: unknown): Record<string, unknown> {
+  return path.split('.').reduceRight<unknown>((inner, key) => ({ [key]: inner }), value) as Record<
+    string,
+    unknown
+  >
+}
+
+const notIntegers: unknown[] = [NaN, Infinity, -Infinity, 1.5, '3', null, true, 2 ** 53]
+const TIMER_MAX = 2_147_483_647
+
+describe('resilience options', () => {
+  it('no options resolve to the defaults', () => {
+    expect(resolveResilience(undefined)).toEqual(DEFAULT_RESILIENCE)
+  })
+
+  it('a single nested value overrides only that value', () => {
+    const resolved = resolveResilience({ retries: { backoff: { jitter: 'none' } } })
+    expect(resolved).toEqual({
+      ...DEFAULT_RESILIENCE,
+      retries: {
+        ...DEFAULT_RESILIENCE.retries,
+        backoff: { ...DEFAULT_RESILIENCE.retries.backoff, jitter: 'none' },
+      },
+    })
+  })
+
+  it('an undefined value keeps the default', () => {
+    const resolved = resolveResilience({
+      totalTimeoutMs: undefined,
+      retries: { maxAttempts: undefined, backoff: undefined },
+      circuitBreaker: undefined,
+    })
+    expect(resolved).toEqual(DEFAULT_RESILIENCE)
+  })
+
+  it('unknown keys are ignored', () => {
+    expect(resolveResilience({ totalTimeout: 5, retries: { attempts: 9 } })).toEqual(
+      DEFAULT_RESILIENCE
+    )
+  })
+
+  it.each([
+    ['resilience', 5],
+    ['resilience', null],
+    ['resilience', []],
+    ['resilience.retries', null],
+    ['resilience.retries', 'x'],
+    ['resilience.retries.backoff', null],
+    ['resilience.circuitBreaker', 3],
+  ])('%s must be an object, not %j', (path, value) => {
+    const input = path === 'resilience' ? value : at(path.slice('resilience.'.length), value)
+    expect(() => resolveResilience(input)).toThrow(new ValidationError(`${path} must be an object`))
+  })
+
+  describe.each([
+    ['retries.maxAttempts', 1, Number.MAX_SAFE_INTEGER],
+    ['circuitBreaker.failureThreshold', 1, Number.MAX_SAFE_INTEGER],
+    ['circuitBreaker.halfOpenMaxAttempts', 1, Number.MAX_SAFE_INTEGER],
+    ['maxResponseBytes', 1, Number.MAX_SAFE_INTEGER],
+    ['totalTimeoutMs', 1, TIMER_MAX],
+    ['connectTimeoutMs', 1, TIMER_MAX],
+    ['retries.backoff.initialDelayMs', 0, TIMER_MAX],
+    ['retries.backoff.maxDelayMs', 0, TIMER_MAX],
+    ['circuitBreaker.recoveryTimeoutMs', 0, TIMER_MAX],
+  ])('%s is an integer from %d to %d', (path, min, max) => {
+    it.each([min, max])('accepts the bound %d', (value) => {
+      expect(() => resolveResilience(at(path, value))).not.toThrow()
+    })
+
+    it.each([min - 1, max + 1, ...notIntegers])('rejects %s', (value) => {
+      expect(() => resolveResilience(at(path, value))).toThrow(
+        new ValidationError(`resilience.${path} must be an integer from ${min} to ${max}`)
+      )
+    })
+  })
+
+  it.each(['retries.enabled', 'circuitBreaker.enabled'])('%s is a real boolean', (path) => {
+    expect(() => resolveResilience(at(path, false))).not.toThrow()
+    for (const value of ['false', 0, 1, null]) {
+      expect(() => resolveResilience(at(path, value))).toThrow(
+        new ValidationError(`resilience.${path} must be a boolean`)
+      )
+    }
+  })
+
+  it.each([
+    ['retries.backoff.strategy', ['exponential', 'linear', 'constant']],
+    ['retries.backoff.jitter', ['none', 'full', 'equal']],
+  ])('%s is one of its published values', (path, allowed) => {
+    for (const value of allowed) expect(() => resolveResilience(at(path, value))).not.toThrow()
+    for (const value of ['bogus', 'Full', 5, null]) {
+      expect(() => resolveResilience(at(path, value))).toThrow(
+        new ValidationError(`resilience.${path} must be one of: ${allowed.join(', ')}`)
+      )
+    }
+  })
+
+  it('a disabled section still validates the values it was given', () => {
+    expect(() => resolveResilience({ retries: { enabled: false, maxAttempts: 0 } })).toThrow(
+      ValidationError
+    )
+  })
+
+  it('a rejected value is never interpolated into the message', () => {
+    expect(() => resolveResilience({ totalTimeoutMs: Symbol('x') })).toThrow(ValidationError)
+  })
+
+  it('building the network layer directly applies the same rules', () => {
+    expect(() => new ResilientNetworkLayer({ ...DEFAULT_RESILIENCE, totalTimeoutMs: NaN })).toThrow(
+      new ValidationError(`resilience.totalTimeoutMs must be an integer from 1 to ${TIMER_MAX}`)
+    )
+  })
+})
+
+const A = 'https://a.example.com'
+const B = 'https://b.example.com'
+const silent = { debug() {}, info() {}, warn() {}, error() {} }
+
+describe('client options', () => {
+  const build = (options: unknown) => () => new OpenTimestampsClient(options as never)
+
+  it.each([
+    ['null', null],
+    ['a string', 'x'],
+    ['an array', []],
+  ])('the options cannot be %s', (_label, value) => {
+    expect(build(value)).toThrow(new ValidationError('options must be an object'))
+  })
+
+  it('leaving calendars out selects the defaults', () => {
+    expect(build({})).not.toThrow()
+    expect(build({ calendars: undefined })).not.toThrow()
+  })
+
+  it('an empty calendar list is rejected instead of meaning the defaults', () => {
+    expect(build({ calendars: [] })).toThrow(
+      new ValidationError('calendars must be a non-empty array of URLs')
+    )
+  })
+
+  it.each([
+    ['a string', A],
+    ['null', null],
+    ['an object with a length', { length: 2 }],
+  ])('calendars cannot be %s', (_label, value) => {
+    expect(build({ calendars: value })).toThrow(
+      new ValidationError('calendars must be a non-empty array of URLs')
+    )
+  })
+
+  it.each([
+    ['a number', 5],
+    ['null', null],
+    ['text that is not a URL', 'not a url'],
+    ['a URL that is not http(s)', 'ftp://a.example.com'],
+    ['a URL object', new URL(A)],
+  ])('a calendar cannot be %s', (_label, value) => {
+    expect(build({ calendars: [A, value] })).toThrow(
+      new ValidationError('calendars[1] must be an http(s) URL')
+    )
+  })
+
+  it('a hole in the calendar list is rejected', () => {
+    const sparse = new Array<string>(3)
+    sparse[0] = A
+    sparse[2] = A
+    expect(build({ calendars: sparse })).toThrow(/calendars\[1\]/)
+  })
+
+  it('a calendar may have a port and a base path', () => {
+    expect(build({ calendars: ['http://localhost:8080/ots', B] })).not.toThrow()
+  })
+
+  it.each([
+    ['"no"', 'no'],
+    ['1', 1],
+    ['null', null],
+  ])('allowPrivateCalendars cannot be %s', (_label, value) => {
+    expect(build({ allowPrivateCalendars: value })).toThrow(
+      new ValidationError('allowPrivateCalendars must be a boolean')
+    )
+  })
+
+  it.each([
+    ['a number', 5],
+    ['null', null],
+  ])('esploraUrl cannot be %s', (_label, value) => {
+    expect(build({ esploraUrl: value })).toThrow(new ValidationError('esploraUrl must be a string'))
+  })
+
+  it.each([
+    ['an empty object', {}],
+    ['a number', 5],
+    ['null', null],
+    ['missing error()', { debug() {}, info() {}, warn() {} }],
+  ])('a logger cannot be %s', (_label, value) => {
+    expect(build({ logger: value })).toThrow(/^logger must be an object with/)
+  })
+
+  it('nothing is logged when the options are invalid', () => {
+    const lines: string[] = []
+    const logger = { ...silent, info: (m: string) => lines.push(m) }
+    expect(build({ logger, resilience: { totalTimeoutMs: 0 } })).toThrow(ValidationError)
+    expect(lines).toEqual([])
+  })
+
+  it.each([
+    ['an empty object', {}],
+    ['a string', 'x'],
+    ['null', null],
+  ])('the client signal cannot be %s', (_label, value) => {
+    expect(build({ signal: value })).toThrow(new ValidationError('signal must be an AbortSignal'))
+  })
+
+  it('a signal created in another realm is accepted', () => {
+    const foreign: unknown = runInNewContext('new AbortController().signal', { AbortController })
+    expect(build({ signal: foreign })).not.toThrow()
+  })
+
+  it('an invalid resilience value fails when the client is built', () => {
+    expect(build({ resilience: { retries: { maxAttempts: 0 } } })).toThrow(
+      /^resilience\.retries\.maxAttempts must be/
+    )
+  })
+})
+
+describe('options of a single call', () => {
+  const client = new OpenTimestampsClient({ calendars: [A, B] })
+  const hash = 'a'.repeat(64)
+
+  it.each([
+    ['an empty object', {}],
+    ['a string', 'x'],
+    ['null', null],
+  ])(
+    'stamp and upgrade reject a signal that is %s before doing anything',
+    async (_label, value) => {
+      const rejected = new ValidationError('options.signal must be an AbortSignal')
+      await expect(client.stamp(hash, { signal: value as never })).rejects.toThrow(rejected)
+      await expect(client.upgrade(Buffer.alloc(1), { signal: value as never })).rejects.toThrow(
+        rejected
+      )
+    }
+  )
+
+  it('the options of a call cannot be null', async () => {
+    await expect(client.stamp(hash, null as never)).rejects.toThrow(
+      new ValidationError('options must be an object')
+    )
+  })
+})
+
+describe('browser client options', () => {
+  const build = (options: unknown) => () => new OpenTimestampsBrowserClient(options as never)
+
+  it.each([0, 4, 1.5, '2'])('a threshold of %s fails when the client is built', (value) => {
+    expect(build({ minimumSuccessfulSubmissions: value })).toThrow(/^minimumSuccessfulSubmissions/)
+  })
+
+  it('a threshold from 1 to the number of browser calendars is accepted', () => {
+    expect(build({ minimumSuccessfulSubmissions: 1 })).not.toThrow()
+    expect(build({ minimumSuccessfulSubmissions: 3 })).not.toThrow()
+  })
+
+  it('the options cannot be null', () => {
+    expect(build(null)).toThrow(new ValidationError('options must be an object'))
+  })
+
+  it('a logger without its four methods is rejected', () => {
+    expect(build({ logger: {} })).toThrow(/^logger must be an object with/)
+  })
+})

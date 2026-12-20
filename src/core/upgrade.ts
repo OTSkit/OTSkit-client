@@ -14,11 +14,6 @@ export async function orchestrateUpgrade(
   logger?: Logger,
   signal?: AbortSignal
 ): Promise<Buffer> {
-  const upgraded = await upgradeProofBytes(
-    new Uint8Array(incompleteProof),
-    networkLayer,
-    logger,
-    signal
-  )
+  const upgraded = await upgradeProofBytes(incompleteProof, networkLayer, logger, signal)
   return Buffer.from(upgraded)
 }

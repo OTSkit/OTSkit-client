@@ -9,7 +9,7 @@ import { DEFAULT_CALENDARS } from '../../src/types.js'
 
 describe('OpenTimestampsClient', () => {
   it('should initialize with default calendars', () => {
-    const client = new OpenTimestampsClient({ calendars: [] })
+    const client = new OpenTimestampsClient()
     expect(client).toBeDefined()
   })
 

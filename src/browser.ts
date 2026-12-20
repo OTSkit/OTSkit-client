@@ -9,6 +9,7 @@ import { orchestrateStamp } from './core/stamp.js'
 import { upgradeProofBytes } from './core/upgrade-core.js'
 import { assertSafeCalendarUrlStructural } from './security/ssrf-web.js'
 import { DEFAULT_RESILIENCE } from './types.js'
+import { checkLogger, optionsBag, resolveMinimumSubmissions } from './core/options.js'
 import type { Logger } from './types.js'
 
 export { hashBytes, hashBlob } from './utils/hash-web.js'
@@ -37,8 +38,13 @@ export class OpenTimestampsBrowserClient {
   private readonly logger?: Logger
 
   constructor(options: BrowserClientOptions = {}) {
-    this.minSubs = options.minimumSuccessfulSubmissions ?? 2
-    if (options.logger !== undefined) this.logger = options.logger
+    const given = optionsBag(options, 'options')
+    const logger = checkLogger(given.logger)
+    this.minSubs = resolveMinimumSubmissions(
+      given.minimumSuccessfulSubmissions,
+      this.calendars.length
+    )
+    if (logger !== undefined) this.logger = logger
     this.layer = new ResilientNetworkLayer(DEFAULT_RESILIENCE, this.logger)
   }
 

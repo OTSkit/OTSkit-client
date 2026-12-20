@@ -48,13 +48,26 @@ export interface ResilienceOptions {
   maxResponseBytes?: number
 }
 
+/**
+ * Resilience values a caller may set. Every field is optional at every level; what is left out
+ * takes its default from DEFAULT_RESILIENCE.
+ */
+export interface ResilienceInput {
+  totalTimeoutMs?: number
+  connectTimeoutMs?: number
+  retries?: Partial<Omit<RetryOptions, 'backoff'>> & { backoff?: Partial<RetryOptions['backoff']> }
+  circuitBreaker?: Partial<CircuitBreakerOptions>
+  /** Maximum bytes allowed in the response body. Defaults to 100 KB. */
+  maxResponseBytes?: number
+}
+
 /** Client configuration options */
 export interface ClientOptions {
   /** List of OpenTimestamps calendar URLs */
   calendars?: string[]
 
   /** Network resilience configuration */
-  resilience?: Partial<ResilienceOptions>
+  resilience?: ResilienceInput
 
   /** Optional logger for observability */
   logger?: Logger

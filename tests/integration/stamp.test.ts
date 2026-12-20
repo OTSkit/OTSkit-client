@@ -117,10 +117,10 @@ describe('stamp() - Integration', () => {
     ).toThrow(ValidationError)
   })
 
-  it('throws ValidationError when a calendar URL is not http(s)', async () => {
-    await expect(
-      clientWith(['ftp://evil.example.com'], { minimumSuccessfulSubmissions: 1 }).stamp(TEST_HASH)
-    ).rejects.toThrow(ValidationError)
+  it('throws ValidationError when a calendar URL is not http(s)', () => {
+    expect(() =>
+      clientWith(['ftp://evil.example.com'], { minimumSuccessfulSubmissions: 1 })
+    ).toThrow(ValidationError)
   })
 
   it('throws ValidationError when minimumSuccessfulSubmissions exceeds the number of calendars', () => {

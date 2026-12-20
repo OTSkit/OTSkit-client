@@ -5,6 +5,7 @@ import { orchestrateStamp } from '../../src/core/stamp.js'
 import { ValidationError, StampError } from '../../src/errors.js'
 import { ResilientNetworkLayer } from '../../src/network/resilience.js'
 import { DEFAULT_RESILIENCE } from '../../src/types.js'
+import { DetachedTimestampFile } from '@otskit/core'
 
 const noopValidate = async () => {}
 
@@ -125,7 +126,7 @@ describe('orchestrateStamp is url-validator injectable', () => {
     ).rejects.toBeInstanceOf(StampError)
   })
 
-  it('rejects an invalid hash before contacting calendars', async () => {
+  it('an invalid hash triggers no calendar validation and no request', async () => {
     const validate = vi.fn(async () => {})
     await expect(
       orchestrateStamp(
@@ -137,6 +138,35 @@ describe('orchestrateStamp is url-validator injectable', () => {
         undefined,
         1
       )
-    ).rejects.toBeInstanceOf(ValidationError)
+    ).rejects.toThrow(/Hash must be/)
+    expect(validate).not.toHaveBeenCalled()
+  })
+
+  it('the digest is fixed before waiting for the calendar validator', async () => {
+    const ALICE = 'https://alice.btc.calendar.opentimestamps.org'
+    const BOB = 'https://bob.btc.calendar.opentimestamps.org'
+    const hash = new Uint8Array(32).fill(7)
+    // The caller changes its buffer while the calendars are being validated.
+    const validate = vi.fn(async () => {
+      hash.fill(9)
+    })
+    const layer = new ResilientNetworkLayer({
+      ...DEFAULT_RESILIENCE,
+      retries: { ...DEFAULT_RESILIENCE.retries, enabled: false },
+    })
+
+    const bytes = await orchestrateStamp(
+      hash,
+      [ALICE, BOB],
+      layer,
+      validate,
+      undefined,
+      undefined,
+      2
+    )
+
+    expect(DetachedTimestampFile.deserialize(bytes).fileDigest()).toEqual(
+      new Uint8Array(32).fill(7)
+    )
   })
 })

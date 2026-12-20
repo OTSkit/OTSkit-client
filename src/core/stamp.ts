@@ -24,6 +24,9 @@ export async function orchestrateStamp(
   signal?: AbortSignal,
   minimumSuccessfulSubmissions = 2
 ): Promise<Uint8Array> {
+  // Before the first await: a bad hash costs no DNS lookup, and the caller cannot change the
+  // bytes while the calendars are being validated.
+  const digest = validateHash(hash)
   if (calendars.length === 0) {
     throw new ValidationError('at least one calendar is required to stamp')
   }
@@ -62,7 +65,6 @@ export async function orchestrateStamp(
     )
   }
 
-  const digest = validateHash(hash)
   logger?.info(`Starting stamp for ${bytesToHex(digest)}`)
 
   const detached = DetachedTimestampFile.fromHash(new OpSHA256(), digest)

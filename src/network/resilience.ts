@@ -2,7 +2,8 @@
  * Resilient network layer combining timeout, retry, and circuit breaker
  */
 
-import { ResilienceOptions, Logger } from '../types.js'
+import { ResilienceOptions, ResilienceInput, Logger } from '../types.js'
+import { resolveResilience } from '../core/options.js'
 import { CircuitBreaker } from './circuit-breaker.js'
 import { withRetry } from './retry.js'
 import {
@@ -15,12 +16,15 @@ import { NetworkError } from '../errors.js'
 
 export class ResilientNetworkLayer {
   private readonly circuitBreaker: CircuitBreaker
+  private readonly options: ResilienceOptions
 
+  /** `options` are validated and completed with the defaults. */
   constructor(
-    private readonly options: ResilienceOptions,
+    options?: ResilienceInput,
     private readonly logger?: Logger
   ) {
-    this.circuitBreaker = new CircuitBreaker(options.circuitBreaker, logger)
+    this.options = resolveResilience(options)
+    this.circuitBreaker = new CircuitBreaker(this.options.circuitBreaker, logger)
   }
 
   /**

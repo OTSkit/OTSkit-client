@@ -154,7 +154,6 @@ describe('AbortController Integration', () => {
         calendars: ['https://very-slow-calendar.example.com'],
         minimumSuccessfulSubmissions: 1,
         resilience: {
-          // @ts-expect-error S1: Partial<ResilienceOptions> is shallow, the constructor merges deeply
           retries: {
             enabled: false, // Disable retries for faster test
           },

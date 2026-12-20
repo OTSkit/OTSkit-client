@@ -2,19 +2,20 @@
  * Main OpenTimestamps Client SDK
  */
 
-import {
-  ClientOptions,
-  OperationOptions,
-  VerificationResult,
-  DEFAULT_CALENDARS,
-  DEFAULT_RESILIENCE,
-  ResilienceOptions,
-} from './types.js'
+import { ClientOptions, OperationOptions, VerificationResult, DEFAULT_CALENDARS } from './types.js'
 import { ValidationError } from './errors.js'
 import { InternalClientOptions } from './internal.js'
 import { ResilientNetworkLayer } from './network/resilience.js'
 import { orchestrateStamp, orchestrateUpgrade, orchestrateVerify } from './core/orchestration.js'
 import { assertSafeCalendarUrl } from './security/ssrf.js'
+import {
+  boolean,
+  checkLogger,
+  checkSignal,
+  optionsBag,
+  resolveCalendars,
+  resolveMinimumSubmissions,
+} from './core/options.js'
 
 /**
  * OpenTimestamps Client SDK
@@ -55,53 +56,38 @@ export class OpenTimestampsClient {
    * @param options Client configuration options
    */
   constructor(options: ClientOptions = {}) {
-    // Logger must be assigned first so it is available for all subsequent constructor calls.
-    this.logger = options.logger
-
-    if (!options.calendars || options.calendars.length === 0) {
-      this.calendars = DEFAULT_CALENDARS
-      this.logger?.info('No calendars provided, using defaults')
-    } else {
-      this.calendars = options.calendars
+    // Everything is validated before the first log line and before anything is stored: an
+    // invalid option fails here, naming the field, and not later inside stamp() or a timer.
+    const given = optionsBag(options, 'options')
+    const logger = checkLogger(given.logger)
+    this.calendars = resolveCalendars(given.calendars, DEFAULT_CALENDARS)
+    this.minimumSuccessfulSubmissions = resolveMinimumSubmissions(
+      given.minimumSuccessfulSubmissions,
+      this.calendars.length
+    )
+    this.allowPrivateCalendars = boolean(
+      given.allowPrivateCalendars,
+      'allowPrivateCalendars',
+      false
+    )
+    if (given.esploraUrl !== undefined && typeof given.esploraUrl !== 'string') {
+      throw new ValidationError('esploraUrl must be a string')
     }
-
-    const minSubs = options.minimumSuccessfulSubmissions ?? 2
-    if (!Number.isInteger(minSubs) || minSubs < 1) {
-      throw new ValidationError('minimumSuccessfulSubmissions must be an integer >= 1')
-    }
-    if (minSubs > this.calendars.length) {
-      throw new ValidationError(
-        `minimumSuccessfulSubmissions (${minSubs}) cannot exceed the number of calendars (${this.calendars.length})`
-      )
-    }
-    this.minimumSuccessfulSubmissions = minSubs
-    this.allowPrivateCalendars = options.allowPrivateCalendars ?? false
-    this.esploraUrl = options.esploraUrl
-
-    // Merge resilience options with defaults
-    const resilienceConfig: ResilienceOptions = {
-      ...DEFAULT_RESILIENCE,
-      ...options.resilience,
-      retries: {
-        ...DEFAULT_RESILIENCE.retries,
-        ...options.resilience?.retries,
-        backoff: {
-          ...DEFAULT_RESILIENCE.retries.backoff,
-          ...options.resilience?.retries?.backoff,
-        },
-      },
-      circuitBreaker: {
-        ...DEFAULT_RESILIENCE.circuitBreaker,
-        ...options.resilience?.circuitBreaker,
-      },
-    }
-
-    if (options.signal !== undefined) this.globalSignal = options.signal
-    const internalOptions = options as InternalClientOptions
+    this.esploraUrl = given.esploraUrl
+    const signal = checkSignal(given.signal)
     this.networkLayer =
-      internalOptions._networkLayer ?? new ResilientNetworkLayer(resilienceConfig, this.logger)
+      (options as InternalClientOptions)._networkLayer ??
+      new ResilientNetworkLayer(options.resilience, logger)
 
+    if (logger !== undefined) this.logger = logger
+    if (signal !== undefined) this.globalSignal = signal
+    if (given.calendars === undefined) this.logger?.info('No calendars provided, using defaults')
     this.logger?.info(`OpenTimestamps client initialized with ${this.calendars.length} calendars`)
+  }
+
+  /** The signal of one call, or the client's. Rejects a call whose options are malformed. */
+  private signalFor(options: OperationOptions | undefined): AbortSignal | undefined {
+    return checkSignal(optionsBag(options, 'options').signal, 'options.signal') ?? this.globalSignal
   }
 
   /**
@@ -123,7 +109,7 @@ export class OpenTimestampsClient {
    * ```
    */
   async stamp(hash: Buffer | string, options?: OperationOptions): Promise<Buffer> {
-    const signal = options?.signal || this.globalSignal
+    const signal = this.signalFor(options)
     const allowPrivate = this.allowPrivateCalendars
 
     const bytes = await orchestrateStamp(
@@ -159,7 +145,7 @@ export class OpenTimestampsClient {
    * ```
    */
   async upgrade(incompleteProof: Buffer, options?: OperationOptions): Promise<Buffer> {
-    const signal = options?.signal || this.globalSignal
+    const signal = this.signalFor(options)
 
     return orchestrateUpgrade(
       incompleteProof,
