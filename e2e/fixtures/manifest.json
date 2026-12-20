@@ -9,7 +9,6 @@
       "ots_file": "hello-world.txt.ots",
       "ots_sha256": "be61ecb940db2e4a6f89fbed59c8d4f7f74fa756cbc1fad1ad7aabcb2bf59c30",
       "algorithm": "sha256",
-      "expected_valid": true,
       "expected_block_height": 358391,
       "expected_timestamp": 1432827678,
       "expected_block_hash": "000000000000000003e892881a8cdcdc117c06d444057c98b6f04a9ee75a2319",

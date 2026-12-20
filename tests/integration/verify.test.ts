@@ -6,14 +6,7 @@ import { server } from '../mocks/server.js'
 import { OpenTimestampsClient } from '../../src/client.js'
 import { ValidationError } from '../../src/errors.js'
 import type { ClientOptions } from '../../src/types.js'
-import {
-  DetachedTimestampFile,
-  OpSHA256,
-  OpSHA1,
-  OpAppend,
-  makeBitcoin,
-  makeLitecoin,
-} from '@otskit/core'
+import { DetachedTimestampFile, OpSHA256, OpAppend, makeBitcoin, makeLitecoin } from '@otskit/core'
 import {
   FAKE_COMPLETE_OTS,
   FAKE_INCOMPLETE_OTS,
@@ -126,19 +119,39 @@ describe('verify() — outcome', () => {
     })
   })
 
-  it('is invalid, without asking the explorer, for a SHA-1 proof', async () => {
-    const dtf = DetachedTimestampFile.fromHash(new OpSHA1(), new Uint8Array(20).fill(0xaa))
-    dtf.timestamp.add(new OpSHA256()).addAttestation(makeBitcoin(800000))
-    const requests = recordRequests()
-    const result = await client().verify(Buffer.from(dtf.serializeToBytes()))
-    expect(result).toEqual({
-      status: 'invalid',
-      reason:
-        'This proof uses sha1 (a weak hash algorithm). ' +
-        'Re-stamp the original file with SHA-256 to get a verifiable proof.',
-    })
-    expect(requests).toEqual([])
-  })
+  // Written out byte by byte: a proof whose file was hashed with a weak algorithm can be read
+  // by any version of the format library, but not always built with it.
+  const weakProof = (fileHashTag: string) =>
+    Buffer.from(
+      '004f70656e54696d657374616d7073000050726f6f6600bf89e2e884e89294' + // magic header
+        '01' + // file format version
+        fileHashTag + // file hash operation
+        'aa'.repeat(20) + // file digest
+        '08' + // sha256
+        '00' + // an attestation follows
+        '0588960d73d71901' + // Bitcoin attestation
+        '03' + // payload length
+        '80ea30', // block height 800000
+      'hex'
+    )
+
+  it.each([
+    ['sha1', '02'],
+    ['ripemd160', '03'],
+  ])(
+    'is invalid, without asking the explorer, when the file was hashed with %s',
+    async (name, tag) => {
+      const requests = recordRequests()
+      const result = await client().verify(weakProof(tag))
+      expect(result).toEqual({
+        status: 'invalid',
+        reason:
+          `This proof uses ${name} (a weak hash algorithm). ` +
+          'Re-stamp the original file with SHA-256 to get a verifiable proof.',
+      })
+      expect(requests).toEqual([])
+    }
+  )
 
   it('is invalid when the block at that height does not commit to the proof', async () => {
     serveBlock(BITCOIN_HEIGHT, new Uint8Array(32).fill(0x99), BLOCK_TIME)

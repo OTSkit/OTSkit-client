@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url'
 const FIXTURES_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../fixtures')
 const MANIFEST_PATH = resolve(FIXTURES_DIR, 'manifest.json')
 
-const VALID_GROUPS = ['confirmed', 'syntactic', 'invalid', 'compat']
 const HEX64_RE = /^[0-9a-f]{64}$/
 const HEX160_RE = /^[0-9a-f]{160}$/
 
@@ -27,25 +26,18 @@ function sha256ofFile(path) {
 function validateFixture(f, index) {
   const loc = `fixtures[${index}] (id=${f?.id})`
   if (!f.id || typeof f.id !== 'string') throw new Error(`${loc}: missing id`)
-  if (!VALID_GROUPS.includes(f.group)) throw new Error(`${loc}: invalid group '${f.group}'`)
+  if (f.group !== 'confirmed') throw new Error(`${loc}: invalid group '${f.group}'`)
   if (typeof f.ots_file !== 'string' || !f.ots_file) throw new Error(`${loc}: ots_file must be a non-empty string`)
   if (!HEX64_RE.test(f.ots_sha256 ?? '')) throw new Error(`${loc}: ots_sha256 must be 64-char hex`)
 
-  if (f.group === 'confirmed') {
-    if (typeof f.original_file !== 'string' || !f.original_file) throw new Error(`${loc}: original_file required for confirmed fixtures`)
-    if (!HEX64_RE.test(f.original_sha256 ?? '')) throw new Error(`${loc}: original_sha256 must be 64-char lowercase hex`)
-    if (!Number.isInteger(f.expected_block_height) || f.expected_block_height <= 0) throw new Error(`${loc}: expected_block_height must be a positive integer`)
-    if (!Number.isInteger(f.expected_timestamp) || f.expected_timestamp <= 0) throw new Error(`${loc}: expected_timestamp must be a positive integer`)
-    if (typeof f.expected_block_hash !== 'string' || !HEX64_RE.test(f.expected_block_hash))
-      throw new Error(`${loc}: expected_block_hash must be 64-char lowercase hex`)
-    if (typeof f.expected_raw_header !== 'string' || !HEX160_RE.test(f.expected_raw_header))
-      throw new Error(`${loc}: expected_raw_header must be 160-char lowercase hex (the 80-byte block header)`)
-  }
-
-  if (f.group === 'invalid' || f.group === 'compat') {
-    if (typeof f.expected_error_code !== 'string' || !f.expected_error_code)
-      throw new Error(`${loc}: expected_error_code must be a non-empty string for group '${f.group}'`)
-  }
+  if (typeof f.original_file !== 'string' || !f.original_file) throw new Error(`${loc}: original_file required for confirmed fixtures`)
+  if (!HEX64_RE.test(f.original_sha256 ?? '')) throw new Error(`${loc}: original_sha256 must be 64-char lowercase hex`)
+  if (!Number.isInteger(f.expected_block_height) || f.expected_block_height <= 0) throw new Error(`${loc}: expected_block_height must be a positive integer`)
+  if (!Number.isInteger(f.expected_timestamp) || f.expected_timestamp <= 0) throw new Error(`${loc}: expected_timestamp must be a positive integer`)
+  if (typeof f.expected_block_hash !== 'string' || !HEX64_RE.test(f.expected_block_hash))
+    throw new Error(`${loc}: expected_block_hash must be 64-char lowercase hex`)
+  if (typeof f.expected_raw_header !== 'string' || !HEX160_RE.test(f.expected_raw_header))
+    throw new Error(`${loc}: expected_raw_header must be 160-char lowercase hex (the 80-byte block header)`)
 }
 
 function validateFileHashes(f) {

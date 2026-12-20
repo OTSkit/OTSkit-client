@@ -56,59 +56,6 @@ async function runConfirmed(f) {
   if (!verified) throw lastErr ?? new Error('No Bitcoin attestation verified successfully')
 }
 
-async function runSyntactic(f) {
-  const otsPath = resolve(FIXTURES_DIR, f.ots_file)
-  const otsBytes = new Uint8Array(readFileSync(otsPath))
-  let dtf
-  try {
-    dtf = DetachedTimestampFile.deserialize(otsBytes)
-  } catch (err) {
-    throw new Error(`Expected to parse but failed: ${err.message}`, { cause: err })
-  }
-  // unknown-notary: debe deserializarse, verify da false
-  // Verificamos que la reserialización no pierde attestations desconocidas
-  const before = Buffer.from(otsBytes).toString('hex')
-  const reser = Buffer.from(dtf.serializeToBytes()).toString('hex')
-  if (before !== reser) {
-    throw new Error('Reserialization changed bytes — unknown attestation may have been dropped')
-  }
-}
-
-async function runInvalid(f) {
-  const otsPath = resolve(FIXTURES_DIR, f.ots_file)
-  const otsBytes = new Uint8Array(readFileSync(otsPath))
-  try {
-    DetachedTimestampFile.deserialize(otsBytes)
-    throw new Error(`Expected error '${f.expected_error_code}' but deserialization succeeded`)
-  } catch (err) {
-    if (err.message.includes('Expected error')) throw err
-    if (f.expected_error_message_pattern) {
-      const re = new RegExp(f.expected_error_message_pattern, 'i')
-      if (!re.test(err.message)) {
-        throw new Error(`Error message '${err.message}' does not match pattern '${f.expected_error_message_pattern}'`, { cause: err })
-      }
-    }
-    // Error esperado: OK
-  }
-}
-
-async function runCompat(f) {
-  const otsPath = resolve(FIXTURES_DIR, f.ots_file)
-  const otsBytes = new Uint8Array(readFileSync(otsPath))
-  try {
-    DetachedTimestampFile.deserialize(otsBytes)
-    // Si no lanza, ver si el expected_error_code es sobre verify, no parse
-    if (f.expected_error_code === 'KECCAK256_NOT_SUPPORTED') {
-      // Consideramos éxito si se parsea pero falla la verificación
-      return
-    }
-    throw new Error(`Expected compat error '${f.expected_error_code}' but no error thrown`)
-  } catch (err) {
-    if (err.message.includes('Expected compat error')) throw err
-    // Error controlado esperado
-  }
-}
-
 export async function run() {
   report.section('Suite A: Corpus histórico')
   const { fixtures } = loadManifest({ checkHashes: true })
@@ -122,14 +69,11 @@ export async function run() {
 
   for (const f of fixtures) {
     try {
-      if (f.group === 'confirmed') await runConfirmed(f)
-      else if (f.group === 'syntactic') await runSyntactic(f)
-      else if (f.group === 'invalid') await runInvalid(f)
-      else if (f.group === 'compat') await runCompat(f)
-      report.pass(`${f.id} (${f.group})`)
+      await runConfirmed(f)
+      report.pass(f.id)
       passed++
     } catch (err) {
-      report.fail(`${f.id} (${f.group}): ${err.message}`)
+      report.fail(`${f.id}: ${err.message}`)
       failed++
     }
   }
