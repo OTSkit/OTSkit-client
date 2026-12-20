@@ -2,8 +2,6 @@
  * Type definitions for the OpenTimestamps Client SDK
  */
 
-import { DEFAULT_CALENDAR_URLS } from '@otskit/core'
-
 /** Logger interface for observability. */
 export interface Logger {
   debug(message: string, ...args: unknown[]): void
@@ -143,8 +141,13 @@ export type VerificationResult =
 export const isVerified = (r: VerificationResult): r is VerificationSuccess =>
   r.status === 'verified'
 
-/** Default calendar servers. Sourced from @otskit/core (single source of truth). */
-export const DEFAULT_CALENDARS: string[] = [...DEFAULT_CALENDAR_URLS]
+/** Default calendar servers. */
+export const DEFAULT_CALENDARS: string[] = [
+  'https://alice.btc.calendar.opentimestamps.org', // Peter Todd
+  'https://bob.btc.calendar.opentimestamps.org', // Peter Todd
+  'https://finney.calendar.eternitywall.com', // Eternity Wall
+  'https://btc.calendar.catallaxy.com', // Catallaxy
+]
 
 /** Default resilience configuration */
 export const DEFAULT_RESILIENCE: ResilienceOptions = {

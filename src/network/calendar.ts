@@ -1,13 +1,7 @@
 /**
  * Remote OpenTimestamps calendar client (real OTS protocol).
  */
-import {
-  Timestamp,
-  StreamDeserializationContext,
-  bytesToHex,
-  TRUSTED_CALENDAR_WHITELIST_PATTERNS,
-  DEFAULT_AGGREGATOR_URLS,
-} from '@otskit/core'
+import { Timestamp, StreamDeserializationContext, bytesToHex } from '@otskit/core'
 import { ResilientNetworkLayer } from './resilience.js'
 import { Logger } from '../types.js'
 import { CommitmentNotFoundError, CalendarResponseTooLargeError, NetworkError } from '../errors.js'
@@ -202,14 +196,18 @@ export class UrlWhitelist {
   }
 }
 
-/**
- * Default trusted calendars for verification/upgrade.
- * Patterns sourced from @otskit/core (single source of truth).
- */
-export const DEFAULT_CALENDAR_WHITELIST = new UrlWhitelist([...TRUSTED_CALENDAR_WHITELIST_PATTERNS])
+/** Default trusted calendars for verification/upgrade. `*` covers one DNS label. */
+export const DEFAULT_CALENDAR_WHITELIST = new UrlWhitelist([
+  'https://*.calendar.opentimestamps.org', // Peter Todd
+  'https://*.btc.calendar.opentimestamps.org', // Peter Todd (alice, bob)
+  'https://*.calendar.eternitywall.com', // Eternity Wall
+  'https://*.calendar.catallaxy.com', // Catallaxy
+])
 
-/**
- * Default aggregators to submit digests to when stamping.
- * Sourced from @otskit/core (single source of truth).
- */
-export const DEFAULT_AGGREGATORS: readonly string[] = [...DEFAULT_AGGREGATOR_URLS]
+/** Default aggregators to submit digests to when stamping. */
+export const DEFAULT_AGGREGATORS: readonly string[] = [
+  'https://a.pool.opentimestamps.org', // Peter Todd
+  'https://b.pool.opentimestamps.org', // Peter Todd
+  'https://a.pool.eternitywall.com', // Eternity Wall
+  'https://ots.btc.catallaxy.com', // Catallaxy
+]

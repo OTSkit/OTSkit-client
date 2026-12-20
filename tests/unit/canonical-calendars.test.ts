@@ -1,30 +1,32 @@
 import { describe, it, expect } from 'vitest'
 import {
-  DEFAULT_CALENDAR_URLS,
-  DEFAULT_AGGREGATOR_URLS,
-  TRUSTED_CALENDAR_WHITELIST_PATTERNS,
-} from '@otskit/core'
-import {
   DEFAULT_CALENDARS,
   DEFAULT_AGGREGATORS,
   DEFAULT_CALENDAR_WHITELIST,
 } from '../../src/index.js'
 
-// B1 — the client must derive its calendar data from @otskit/core (single source
-// of truth) rather than re-declaring its own copies. These tests fail if the two
-// ever drift apart.
-describe('canonical calendar wiring (client ← core)', () => {
-  it('DEFAULT_CALENDARS mirrors core DEFAULT_CALENDAR_URLS', () => {
-    expect(DEFAULT_CALENDARS).toEqual([...DEFAULT_CALENDAR_URLS])
+// The client owns its calendar lists (core 1.0 has none). The expected values are written here
+// by hand, from the lists published with 0.7.2: changing a destination must fail a test.
+describe('default calendar lists', () => {
+  it('DEFAULT_CALENDARS is the four public calendars, in the published order', () => {
+    expect(DEFAULT_CALENDARS).toEqual([
+      'https://alice.btc.calendar.opentimestamps.org',
+      'https://bob.btc.calendar.opentimestamps.org',
+      'https://finney.calendar.eternitywall.com',
+      'https://btc.calendar.catallaxy.com',
+    ])
   })
 
-  it('DEFAULT_AGGREGATORS mirrors core DEFAULT_AGGREGATOR_URLS', () => {
-    expect([...DEFAULT_AGGREGATORS]).toEqual([...DEFAULT_AGGREGATOR_URLS])
+  it('DEFAULT_AGGREGATORS is the four public pools, in the published order', () => {
+    expect([...DEFAULT_AGGREGATORS]).toEqual([
+      'https://a.pool.opentimestamps.org',
+      'https://b.pool.opentimestamps.org',
+      'https://a.pool.eternitywall.com',
+      'https://ots.btc.catallaxy.com',
+    ])
   })
 
-  it('DEFAULT_CALENDARS is a mutable copy, not the frozen core tuple', () => {
-    // [...spread] decouples the published array from core's readonly tuple.
-    expect(DEFAULT_CALENDARS).not.toBe(DEFAULT_CALENDAR_URLS as unknown as string[])
+  it('DEFAULT_CALENDARS is not frozen (today: see X1)', () => {
     expect(Object.isFrozen(DEFAULT_CALENDARS)).toBe(false)
   })
 
@@ -37,9 +39,7 @@ describe('canonical calendar wiring (client ← core)', () => {
     ])
   })
 
-  it('default whitelist is built from the canonical patterns, not from the list of defaults', () => {
-    expect(TRUSTED_CALENDAR_WHITELIST_PATTERNS).toContain('https://*.calendar.opentimestamps.org')
-    // Matches a canonical wildcard pattern but is not one of the default calendars.
+  it('default whitelist admits a calendar that is under a pattern but is not a default', () => {
     const host = 'https://zed.calendar.opentimestamps.org'
     expect(DEFAULT_CALENDARS).not.toContain(host)
     expect(DEFAULT_CALENDAR_WHITELIST.contains(host)).toBe(true)
@@ -47,5 +47,14 @@ describe('canonical calendar wiring (client ← core)', () => {
 
   it('default whitelist rejects an untrusted calendar host', () => {
     expect(DEFAULT_CALENDAR_WHITELIST.contains('https://evil.example.com')).toBe(false)
+  })
+
+  it('default whitelist rejects the aggregators: a pending attestation names a calendar, not a pool', () => {
+    expect(DEFAULT_AGGREGATORS.map((url) => DEFAULT_CALENDAR_WHITELIST.contains(url))).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ])
   })
 })
