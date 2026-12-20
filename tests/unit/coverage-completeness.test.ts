@@ -162,7 +162,7 @@ describe('executeRequest — error branches', () => {
       vi.fn().mockRejectedValue(Object.assign(new Error('connection timeout'), {}))
     )
     await expect(
-      executeRequest({ url: 'https://example.com', method: 'GET' })
+      executeRequest({ url: 'https://example.com', method: 'GET' }, 1000)
     ).rejects.toMatchObject({ message: 'Request timeout' })
     vi.unstubAllGlobals()
   })
@@ -170,7 +170,7 @@ describe('executeRequest — error branches', () => {
   it('non-Error thrown (string) → NetworkError Unknown network error', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue('string error'))
     await expect(
-      executeRequest({ url: 'https://example.com', method: 'GET' })
+      executeRequest({ url: 'https://example.com', method: 'GET' }, 1000)
     ).rejects.toBeInstanceOf(NetworkError)
     vi.unstubAllGlobals()
   })

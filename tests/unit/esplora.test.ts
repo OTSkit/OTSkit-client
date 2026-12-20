@@ -40,7 +40,7 @@ describe('EsploraClient.blockHash', () => {
   it.each([-1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])(
     'rejects invalid height (%p) with ValidationError without touching the network',
     async (h) => {
-      await expect(newClient().blockHash(h as number)).rejects.toBeInstanceOf(ValidationError)
+      await expect(newClient().blockHash(h)).rejects.toBeInstanceOf(ValidationError)
     }
   )
 
@@ -162,7 +162,7 @@ describe('EsploraClient.rawBlockHeader', () => {
   it('tampered header (hash mismatch) → EsploraResponseError', async () => {
     const { header, hash } = makeRawHeader(DIGEST, TIME)
     const tampered = new Uint8Array(header)
-    tampered[0] ^= 0xff // flip one byte
+    tampered[0] = header[0]! ^ 0xff // flip one byte
     server.use(
       http.get(`${PUBLIC_ESPLORA_URL}/block/${hash}/header`, () =>
         HttpResponse.text(Buffer.from(tampered).toString('hex'))

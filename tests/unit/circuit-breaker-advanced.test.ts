@@ -47,7 +47,7 @@ describe('CircuitBreaker - Advanced Scenarios', () => {
         if (i % 2 === 0) {
           for (let j = 0; j < 3; j++) {
             await expect(
-              breaker.execute(keys[i], async () => {
+              breaker.execute(`key${i}`, async () => {
                 throw new Error(`fail ${i}`)
               })
             ).rejects.toThrow()
@@ -58,16 +58,16 @@ describe('CircuitBreaker - Advanced Scenarios', () => {
       // Verify even keys are OPEN, odd keys are still undefined (never used)
       for (let i = 0; i < keys.length; i++) {
         if (i % 2 === 0) {
-          expect(breaker.getState(keys[i])).toBe('OPEN')
+          expect(breaker.getState(`key${i}`)).toBe('OPEN')
         } else {
           // Never used, so no state yet
-          expect(breaker.getState(keys[i])).toBeUndefined()
+          expect(breaker.getState(`key${i}`)).toBeUndefined()
         }
       }
 
       // Odd keys should still work
       for (let i = 1; i < keys.length; i += 2) {
-        const result = await breaker.execute(keys[i], async () => `success ${i}`)
+        const result = await breaker.execute(`key${i}`, async () => `success ${i}`)
         expect(result).toBe(`success ${i}`)
       }
     })

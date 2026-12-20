@@ -103,7 +103,7 @@ export async function withRetry<T>(
       }
 
       // Don't retry if error is marked as non-retryable (4xx errors)
-      if ((error as any).retryable === false) {
+      if ((error as { retryable?: boolean }).retryable === false) {
         logger?.debug('Error is not retryable (4xx client error), failing immediately')
         throw lastError
       }

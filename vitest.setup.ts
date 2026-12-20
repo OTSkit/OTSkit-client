@@ -7,7 +7,7 @@ import { server } from './tests/mocks/server.js'
 // Establish API mocking before all tests
 beforeAll(() => {
   server.listen({
-    onUnhandledRequest: 'warn', // Log unhandled requests but don't fail
+    onUnhandledFrame: 'warn', // Log unhandled requests but don't fail
   })
 })
 

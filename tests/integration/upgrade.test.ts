@@ -55,6 +55,7 @@ describe('upgrade() - Integration', () => {
     await expect(
       new OpenTimestampsClient({
         calendars: [ALICE, BOB],
+        // @ts-expect-error S1: Partial<ResilienceOptions> is shallow, the constructor merges deeply
         resilience: { retries: { maxAttempts: 1 } },
       }).upgrade(Buffer.from(FAKE_INCOMPLETE_OTS))
     ).rejects.toThrow(UpgradeError)

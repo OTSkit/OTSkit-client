@@ -2,9 +2,8 @@
  * Sella un hash SHA-256 contra los calendarios reales.
  * Verifica: nonce único, hash original no viajó por la red, cross-client parse.
  */
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import {
   OpenTimestampsClient,
   DetachedTimestampFile,
@@ -13,7 +12,7 @@ import {
 import { ResilientNetworkLayer } from '../../dist/index.js'
 import { RecordingLayer } from '../lib/http-recorder.mjs'
 import { checkPrerequisites } from '../lib/prerequisites.mjs'
-import { createInitialState, writeState, statePathFor } from '../lib/state.mjs'
+import { createInitialState, writeState } from '../lib/state.mjs'
 import * as jsAdapter from '../adapters/js-original.mjs'
 import * as pythonAdapter from '../adapters/python-ots.mjs'
 import * as report from '../lib/report.mjs'

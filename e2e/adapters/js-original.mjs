@@ -61,7 +61,7 @@ function loadOts() {
     resolve(dir, 'src', 'open-timestamps.js'),
     resolve(dir, 'open-timestamps.js'),
   ]) {
-    try { _ots = require(candidate); break } catch {}
+    try { _ots = require(candidate); break } catch { /* try the next candidate */ }
   }
   if (!_ots) throw new Error(`No se pudo cargar el cliente JS original desde ${dir}`)
   return _ots

@@ -112,7 +112,7 @@ describe('CalendarClient.getTimestamp', () => {
     )
     const err = await newClient()
       .getTimestamp(DIGEST)
-      .catch((e) => e)
+      .catch((e: unknown) => e)
     expect(err).not.toBeInstanceOf(CommitmentNotFoundError)
   })
 })

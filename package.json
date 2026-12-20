@@ -35,11 +35,11 @@
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
-    "typecheck:browser": "tsc -p tsconfig.browser.json",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.browser.json && tsc -p tests/tsconfig.json",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
     "test:watch": "vitest",
-    "lint": "eslint .",
+    "lint": "eslint --max-warnings 0 .",
     "format": "prettier --write src tests",
     "semantic-release": "semantic-release"
   },

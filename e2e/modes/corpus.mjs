@@ -18,7 +18,7 @@ async function runConfirmed(f) {
   try {
     dtf = DetachedTimestampFile.deserialize(otsBytes)
   } catch (err) {
-    throw new Error(`Deserialization failed: ${err.message}`)
+    throw new Error(`Deserialization failed: ${err.message}`, { cause: err })
   }
 
   // 2. Verificar fileDigest contra original_sha256
@@ -65,7 +65,7 @@ async function runSyntactic(f) {
   try {
     dtf = DetachedTimestampFile.deserialize(otsBytes)
   } catch (err) {
-    throw new Error(`Expected to parse but failed: ${err.message}`)
+    throw new Error(`Expected to parse but failed: ${err.message}`, { cause: err })
   }
   // unknown-notary: debe deserializarse, verify da false
   // Verificamos que la reserialización no pierde attestations desconocidas
@@ -87,7 +87,7 @@ async function runInvalid(f) {
     if (f.expected_error_message_pattern) {
       const re = new RegExp(f.expected_error_message_pattern, 'i')
       if (!re.test(err.message)) {
-        throw new Error(`Error message '${err.message}' does not match pattern '${f.expected_error_message_pattern}'`)
+        throw new Error(`Error message '${err.message}' does not match pattern '${f.expected_error_message_pattern}'`, { cause: err })
       }
     }
     // Error esperado: OK

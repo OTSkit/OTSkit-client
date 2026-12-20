@@ -21,7 +21,7 @@ function pendingOtsResponse(body: ArrayBuffer): ArrayBuffer {
   const sc = new StreamSerializationContext()
   ts.serialize(sc)
   const out = sc.getOutput()
-  return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength)
+  return new Uint8Array(out).buffer
 }
 
 describe('AbortController Integration', () => {
@@ -134,14 +134,7 @@ describe('AbortController Integration', () => {
 
   describe('verify() cancellation', () => {
     it('should handle AbortSignal in verify operation', async () => {
-      const client = new OpenTimestampsClient({
-        resilience: {
-          timeout: {
-            totalMs: 10000,
-            perAttemptMs: 5000,
-          },
-        },
-      })
+      const client = new OpenTimestampsClient()
 
       // Use a pre-aborted signal to test immediate cancellation
       const controller = new AbortController()
@@ -161,10 +154,7 @@ describe('AbortController Integration', () => {
         calendars: ['https://very-slow-calendar.example.com'],
         minimumSuccessfulSubmissions: 1,
         resilience: {
-          timeout: {
-            totalMs: 1000, // 1 second total timeout
-            perAttemptMs: 500,
-          },
+          // @ts-expect-error S1: Partial<ResilienceOptions> is shallow, the constructor merges deeply
           retries: {
             enabled: false, // Disable retries for faster test
           },
@@ -188,12 +178,6 @@ describe('AbortController Integration', () => {
       const client = localClient({
         calendars: ['https://fast-calendar.example.com'],
         minimumSuccessfulSubmissions: 1,
-        resilience: {
-          timeout: {
-            totalMs: 5000, // 5 second timeout
-            perAttemptMs: 2000,
-          },
-        },
       })
 
       server.use(

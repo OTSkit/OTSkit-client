@@ -46,7 +46,7 @@ export async function parseAndValidate(proofBytes, originalHashBytes) {
 
     return { ok: true }
   } finally {
-    try { unlinkSync(tmpOts) } catch {}
+    try { unlinkSync(tmpOts) } catch { /* already gone */ }
   }
 }
 
@@ -75,7 +75,7 @@ export async function verify(proofBytes, originalHashBytes) {
   } catch {
     return { valid: false, blockHeight: null, timestamp: null }
   } finally {
-    try { unlinkSync(tmpOts) } catch {}
+    try { unlinkSync(tmpOts) } catch { /* already gone */ }
   }
 }
 

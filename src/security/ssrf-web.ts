@@ -5,6 +5,7 @@ import { ValidationError } from '../errors.js'
  * (CORS is the trust boundary), so this validates only URL structure. Callers must
  * still restrict to a fixed calendar allowlist.
  */
+// eslint-disable-next-line @typescript-eslint/require-await -- async so a bad URL rejects instead of throwing
 export async function assertSafeCalendarUrlStructural(url: string): Promise<void> {
   let parsed: URL
   try {

@@ -22,7 +22,7 @@ export function readState(algorithm, hash) {
   try {
     raw = JSON.parse(readFileSync(path, 'utf8'))
   } catch (err) {
-    throw new Error(`State file corrupted at ${path}: ${err.message}. Remove manually to start fresh.`)
+    throw new Error(`State file corrupted at ${path}: ${err.message}. Remove manually to start fresh.`, { cause: err })
   }
   return raw
 }
