@@ -4,15 +4,9 @@
  */
 import { createHash } from 'node:crypto'
 import { http, HttpResponse } from 'msw'
-import {
-  Timestamp,
-  DetachedTimestampFile,
-  OpSHA256,
-  makePending,
-  makeBitcoin,
-  bytesToHex,
-  StreamSerializationContext,
-} from '@otskit/core'
+import * as core from '@otskit/core'
+import { Timestamp, DetachedTimestampFile, OpSHA256, makePending, makeBitcoin } from '@otskit/core'
+import { bytesToHex, hexToBytes } from '../../src/utils/hex.js'
 
 const CALENDAR_URLS = [
   'https://alice.btc.calendar.opentimestamps.org',
@@ -21,16 +15,21 @@ const CALENDAR_URLS = [
   'https://btc.calendar.catallaxy.com',
 ]
 
-/** Local hex decoder (no dependency on whether core exports hexToBytes). */
-function hexToBytes(hex: string): Uint8Array {
-  const out = new Uint8Array(hex.length / 2)
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
-  return out
+/** The two shapes of the bare-tree writer: core 1.0 has `serializeToBytes`, core 0.2 a stream context. */
+interface TreeWriter {
+  serializeToBytes?(): Uint8Array
+  serialize?(ctx: object): void
+}
+const { StreamSerializationContext } = core as {
+  StreamSerializationContext?: new () => { getOutput(): Uint8Array }
 }
 
 function serializeTimestamp(ts: Timestamp): Uint8Array {
-  const sc = new StreamSerializationContext()
-  ts.serialize(sc)
+  const tree: TreeWriter = ts
+  if (tree.serializeToBytes) return tree.serializeToBytes()
+  // Temporary: the core 0.2 branch goes away when the dependency moves to core 1.0 (P1).
+  const sc = new StreamSerializationContext!()
+  tree.serialize!(sc)
   return sc.getOutput()
 }
 

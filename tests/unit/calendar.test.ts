@@ -2,6 +2,7 @@
  * CalendarClient against a calendar double that only answers the exact request the protocol
  * defines; any other method, path, header or body gets a 400.
  */
+import { createHash } from 'node:crypto'
 import { describe, it, expect } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from '../mocks/server.js'
@@ -149,6 +150,49 @@ describe('CalendarClient.getTimestamp', () => {
     expect(Array.from(ts.getDigest())).toEqual(Array.from(DIGEST))
     expect(kinds(ts)).toEqual(['bitcoin 700000'])
     expect(requests).toEqual([`GET ${CAL}/timestamp/${DIGEST_HEX}`])
+  })
+
+  it('writes the commitment in the path as lowercase hex, two digits per byte, of the view it was given', async () => {
+    const commitment = Uint8Array.of(0xee, 0x00, 0x0f, 0xa0, 0xff, 0xee).subarray(1, 5)
+    server.use(http.get(`${CAL}/timestamp/:hex`, () => bytes(bitcoinResponseFor(commitment, 1))))
+    const requests = recordRequests()
+    await newClient().getTimestamp(commitment)
+    expect(requests).toEqual([`GET ${CAL}/timestamp/000fa0ff`])
+  })
+
+  it('reads a tree written by hand: SHA-256 of the commitment, attested by Bitcoin at 700000', async () => {
+    // 08 = sha256 · 00 = attestation · 8-byte Bitcoin tag · 03 = payload length · varuint 700000
+    const tree = Uint8Array.from(
+      Buffer.from('08' + '00' + '0588960d73d71901' + '03' + 'e0dc2a', 'hex')
+    )
+    server.use(http.get(`${CAL}/timestamp/:hex`, () => bytes(tree)))
+    const ts = await newClient().getTimestamp(DIGEST)
+    expect(Array.from(ts.getDigest())).toEqual(Array.from(DIGEST))
+    const attested = ts.allAttestations()
+    expect(kinds(ts)).toEqual(['bitcoin 700000'])
+    expect(Buffer.from(attested[0]!.msg).toString('hex')).toBe(
+      createHash('sha256').update(DIGEST).digest('hex')
+    )
+  })
+
+  it('rejects a response with bytes after the timestamp', async () => {
+    const valid = bitcoinResponseFor(DIGEST, 700000)
+    const withTrailing = new Uint8Array(valid.length + 1)
+    withTrailing.set(valid)
+    server.use(http.get(`${CAL}/timestamp/:hex`, () => bytes(withTrailing)))
+    const error = await newClient()
+      .getTimestamp(DIGEST)
+      .catch((e: unknown) => e)
+    expect((error as Error).name).toBe('TrailingGarbageError')
+  })
+
+  it('rejects a response cut short before the end of the timestamp', async () => {
+    const cut = bitcoinResponseFor(DIGEST, 700000).slice(0, -1)
+    server.use(http.get(`${CAL}/timestamp/:hex`, () => bytes(cut)))
+    const error = await newClient()
+      .getTimestamp(DIGEST)
+      .catch((e: unknown) => e)
+    expect((error as Error).name).toBe('TruncatedStreamError')
   })
 
   it('404 → CommitmentNotFoundError that names the calendar and keeps the HTTP error as cause', async () => {

@@ -3,7 +3,8 @@
  * says, the tests that use it would keep passing for the wrong reason.
  */
 import { describe, it, expect } from 'vitest'
-import { Timestamp, StreamDeserializationContext, OpSHA256 } from '@otskit/core'
+import { Timestamp, OpSHA256 } from '@otskit/core'
+import { readCalendarTree } from '../../src/core/timestamp-tree.js'
 import {
   FAKE_INCOMPLETE_OTS,
   FAKE_COMPLETE_OTS,
@@ -15,14 +16,6 @@ import { describeProof } from '../mocks/inspect.js'
 
 const ALICE = 'https://alice.btc.calendar.opentimestamps.org'
 const BOB = 'https://bob.btc.calendar.opentimestamps.org'
-
-/** Parses a calendar response the way the client does: a tree on `commitment`, nothing after. */
-function parseResponse(bytes: Uint8Array, commitment: Uint8Array): Timestamp {
-  const ctx = new StreamDeserializationContext(bytes)
-  const timestamp = Timestamp.deserialize(ctx, commitment)
-  ctx.assertEof()
-  return timestamp
-}
 
 describe('canonical fixtures', () => {
   it('FAKE_INCOMPLETE_OTS is a proof of aa…aa with pending attestations at alice and bob only', () => {
@@ -45,7 +38,7 @@ describe('canonical fixtures', () => {
   })
 
   it('bitcoinResponseFor is a complete calendar response: SHA-256 of the commitment, attested by Bitcoin', () => {
-    const timestamp = parseResponse(
+    const timestamp = readCalendarTree(
       bitcoinResponseFor(INCOMPLETE_COMMITMENT, 700000),
       INCOMPLETE_COMMITMENT
     )
@@ -58,7 +51,7 @@ describe('canonical fixtures', () => {
   })
 
   it('pendingResponseFor is a calendar response that attests the commitment itself as pending', () => {
-    const timestamp = parseResponse(
+    const timestamp = readCalendarTree(
       pendingResponseFor(INCOMPLETE_COMMITMENT, ALICE),
       INCOMPLETE_COMMITMENT
     )

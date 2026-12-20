@@ -1,7 +1,9 @@
 /**
  * Remote OpenTimestamps calendar client (real OTS protocol).
  */
-import { Timestamp, StreamDeserializationContext, bytesToHex } from '@otskit/core'
+import type { Timestamp } from '@otskit/core'
+import { readCalendarTree } from '../core/timestamp-tree.js'
+import { bytesToHex } from '../utils/hex.js'
 import { ResilientNetworkLayer } from './resilience.js'
 import { Logger } from '../types.js'
 import { CommitmentNotFoundError, CalendarResponseTooLargeError, NetworkError } from '../errors.js'
@@ -82,10 +84,7 @@ export class CalendarClient {
         `calendar response of ${data.length} bytes exceeds limit ${MAX_CALENDAR_RESPONSE_SIZE}`
       )
     }
-    const ctx = new StreamDeserializationContext(data)
-    const timestamp = Timestamp.deserialize(ctx, commitment)
-    ctx.assertEof() // fail-closed: no trailing bytes are allowed after the tree
-    return timestamp
+    return readCalendarTree(data, commitment)
   }
 }
 
