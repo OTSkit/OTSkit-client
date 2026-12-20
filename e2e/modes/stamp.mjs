@@ -4,13 +4,8 @@
  */
 import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
-import {
-  OpenTimestampsClient,
-  DetachedTimestampFile,
-  DEFAULT_RESILIENCE,
-} from '../../dist/index.js'
-import { ResilientNetworkLayer } from '../../dist/index.js'
-import { RecordingLayer } from '../lib/http-recorder.mjs'
+import { OpenTimestampsClient, DetachedTimestampFile } from '../../dist/index.js'
+import { FetchRecorder } from '../lib/http-recorder.mjs'
 import { checkPrerequisites } from '../lib/prerequisites.mjs'
 import { createInitialState, writeState } from '../lib/state.mjs'
 import * as jsAdapter from '../adapters/js-original.mjs'
@@ -44,14 +39,13 @@ export async function run([hashArg] = []) {
 
   const hashBytes = Buffer.from(hashArg, 'hex')
 
-  // Crear capa de red con recorder
-  const innerLayer = new ResilientNetworkLayer(DEFAULT_RESILIENCE)
-  const recordingLayer = new RecordingLayer(innerLayer)
+  // Registrar todo lo que sale por fetch
+  const recorder = new FetchRecorder()
 
   report.section(`Stamp de ${hashArg.slice(0, 16)}...`)
 
   // ── Primer stamp ──
-  const client = new OpenTimestampsClient({ networkLayer: recordingLayer })
+  const client = new OpenTimestampsClient()
   let proof1
   try {
     proof1 = await client.stamp(hashArg)
@@ -63,7 +57,8 @@ export async function run([hashArg] = []) {
 
   // ── Privacidad del nonce ──
   try {
-    recordingLayer.assertHashNotLeaked(hashBytes)
+    recorder.restore()
+    recorder.assertHashNotLeaked(hashBytes)
     report.pass('Hash original no viajó por la red')
   } catch (err) {
     report.fail(err.message)
@@ -85,8 +80,7 @@ export async function run([hashArg] = []) {
   report.pass(`Pending attestations (${pendingUris.length}): ${pendingUris.join(', ')}`)
 
   // ── Segundo stamp para verificar nonces únicos ──
-  const innerLayer2 = new ResilientNetworkLayer(DEFAULT_RESILIENCE)
-  const client2 = new OpenTimestampsClient({ networkLayer: new RecordingLayer(innerLayer2) })
+  const client2 = new OpenTimestampsClient()
   let proof2
   try {
     proof2 = await client2.stamp(hashArg)

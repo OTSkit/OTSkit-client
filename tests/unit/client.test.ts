@@ -117,27 +117,56 @@ describe('OpenTimestampsClient — circuit breaker controls', () => {
 })
 
 describe('package entry', () => {
-  it('exports the client, the error classes and the core types it re-exports', () => {
-    const functions = Object.entries(entry)
-      .filter(([, value]) => typeof value === 'function')
-      .map(([name]) => name)
-    expect(functions).toEqual(
-      expect.arrayContaining([
-        'OpenTimestampsClient',
-        'EsploraClient',
-        'CalendarClient',
-        'UrlWhitelist',
-        'NetworkError',
-        'ValidationError',
-        'StampError',
-        'UpgradeError',
-        'EsploraResponseError',
-        'verifyTimestampAttestation',
-        'DetachedTimestampFile',
-        'Timestamp',
-        'isVerified',
-      ])
-    )
+  it('exports exactly these values: anything added or removed is a decision, not an accident', () => {
+    expect(Object.keys(entry).sort()).toEqual([
+      'CalendarResponseTooLargeError',
+      'CircuitBreakerError',
+      'CircuitState',
+      'CommitmentNotFoundError',
+      'DEFAULT_CALENDARS',
+      'DEFAULT_RESILIENCE',
+      'DetachedTimestampFile',
+      'EsploraClient',
+      'EsploraResponseError',
+      'NetworkError',
+      'OpenTimestampsClient',
+      'OpenTimestampsClientError',
+      'PUBLIC_ESPLORA_URL',
+      'SizeLimitExceededError',
+      'StampError',
+      'Timestamp',
+      'UpgradeError',
+      'ValidationError',
+      'hashBuffer',
+      'hashFile',
+      'isVerified',
+      'verifyTimestampAttestation',
+    ])
+  })
+
+  it('ignores a network layer slipped into the options: requests go out through its own', async () => {
+    const reached: string[] = []
+    const planted = {
+      request: (url: string) => Promise.reject(new Error(`planted ${reached.push(url)}`)),
+    }
+    const requests = recordRequests()
+    const options = { ...offline, _networkLayer: planted, networkLayer: planted }
+    await new OpenTimestampsClient(options).stamp(HASH)
+    expect(reached).toEqual([])
+    expect(requests).toHaveLength(4)
+  })
+
+  it('keeps its state and its helpers out of reach of the caller', () => {
+    expect(Object.keys(new OpenTimestampsClient(offline))).toEqual([])
+    expect(Object.getOwnPropertyNames(OpenTimestampsClient.prototype).sort()).toEqual([
+      'constructor',
+      'getCircuitState',
+      'resetAllCircuits',
+      'resetCircuit',
+      'stamp',
+      'upgrade',
+      'verify',
+    ])
   })
 
   it('does not hand out the block-header check of core, which takes another byte order in each core major', () => {

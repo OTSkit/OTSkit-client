@@ -1,9 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import {
-  DEFAULT_CALENDARS,
-  DEFAULT_AGGREGATORS,
-  DEFAULT_CALENDAR_WHITELIST,
-} from '../../src/index.js'
+import { DEFAULT_CALENDARS } from '../../src/index.js'
+import { DEFAULT_AGGREGATORS, DEFAULT_CALENDAR_WHITELIST } from '../../src/network/calendar.js'
 
 // The client owns its calendar lists (core 1.0 has none). The expected values are written here
 // by hand, from the lists published with 0.7.2: changing a destination must fail a test.

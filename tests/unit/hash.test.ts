@@ -30,6 +30,18 @@ describe('hashBuffer', () => {
   })
 })
 
+describe('hashBuffer — input', () => {
+  it.each([
+    ['a string', 'abc'],
+    ['an array', [1, 2, 3]],
+    ['nothing', undefined],
+  ])('rejects %s instead of hashing something else', (_what, value) => {
+    expect(() => hashBuffer(value as unknown as Uint8Array)).toThrow(
+      expect.objectContaining({ name: 'ValidationError', code: 'OTS_CLIENT_INVALID_ARGUMENT' })
+    )
+  })
+})
+
 describe('hashFile', () => {
   it('returns SHA-256 of a file as Buffer', async () => {
     const path = join(tmpdir(), 'otskit-test-hash.txt')

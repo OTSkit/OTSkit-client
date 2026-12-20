@@ -87,7 +87,7 @@ describe('stamp() - Integration', () => {
     ['a Uint8Array', new Uint8Array(Buffer.from(TEST_HASH, 'hex'))],
     ['uppercase hex with surrounding whitespace', `  ${TEST_HASH.toUpperCase()}\n`],
   ])('accepts the hash as %s', async (_form, hash) => {
-    const proof = await clientWith([ALICE, BOB]).stamp(hash as Buffer)
+    const proof = await clientWith([ALICE, BOB]).stamp(hash)
     expect(describeProof(proof).fileDigest).toBe(TEST_HASH)
   })
 
@@ -162,7 +162,7 @@ describe('stamp() - Integration', () => {
   ])('rejects a hash that is %s before any request', async (_what, hash, message) => {
     const requests = recordRequests()
     const error = await clientWith([ALICE, BOB])
-      .stamp(hash as Buffer)
+      .stamp(hash)
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(ValidationError)
     expect((error as Error).message).toBe(message)

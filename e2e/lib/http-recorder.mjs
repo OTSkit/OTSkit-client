@@ -1,7 +1,7 @@
 /**
- * Transporte HTTP que registra todas las peticiones salientes.
- * Se inyecta en OpenTimestampsClient para verificar que el hash original
- * nunca aparece en el body, URL, cabeceras o parámetros.
+ * Registra todas las peticiones salientes sustituyendo globalThis.fetch (el cliente no admite
+ * inyectar transporte), para verificar que el hash original nunca aparece en el body, URL,
+ * cabeceras o parámetros.
  */
 
 /** Comprueba que needle no aparece en haystack como bytes crudos, hex ni base64. */
@@ -26,33 +26,31 @@ function appearsIn(needle, haystack) {
   )
 }
 
-export class RecordingLayer {
+export class FetchRecorder {
   #requests = []
-  #inner
+  #original = globalThis.fetch
 
-  constructor(innerLayer) {
-    this.#inner = innerLayer
+  constructor() {
+    globalThis.fetch = (url, init = {}) => {
+      this.#requests.push({
+        url: String(url),
+        method: init.method ?? 'GET',
+        headers: init.headers ?? {},
+        body: init.body,
+      })
+      return this.#original.call(globalThis, url, init)
+    }
   }
 
-  async request(baseUrl, req, signal) {
-    this.#requests.push({
-      url: req.url,
-      method: req.method,
-      headers: req.headers ?? {},
-      body: req.body,
-    })
-    return this.#inner.request(baseUrl, req, signal)
-  }
-
-  getCircuitState(url) { return this.#inner.getCircuitState?.(url) }
-  resetCircuit(url) { return this.#inner.resetCircuit?.(url) }
-  resetAllCircuits() { return this.#inner.resetAllCircuits?.() }
+  /** Devuelve globalThis.fetch a su valor anterior. */
+  restore() { globalThis.fetch = this.#original }
 
   /**
    * Verifica que originalHashBytes no aparece en ninguna petición registrada.
    * Lanza si se encuentra.
    */
   assertHashNotLeaked(originalHashBytes) {
+    if (this.#requests.length === 0) throw new Error('No request was recorded: nothing was checked')
     for (const req of this.#requests) {
       const locations = []
       if (appearsIn(originalHashBytes, req.url)) locations.push('URL')

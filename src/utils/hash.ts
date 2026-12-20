@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
+import { copyBytes } from '../core/shared.js'
 
-export function hashBuffer(data: Buffer | Uint8Array): Buffer {
-  return createHash('sha256').update(data).digest()
+/** SHA-256 of the bytes. Anything that is not a Uint8Array is rejected, never converted. */
+export function hashBuffer(data: Uint8Array): Buffer {
+  return createHash('sha256').update(copyBytes(data, 'data')).digest()
 }
 
 export function hashFile(path: string): Promise<Buffer> {

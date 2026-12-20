@@ -14,13 +14,29 @@ import type { Logger } from './types.js'
 
 export { hashBytes, hashBlob } from './utils/hash-web.js'
 export { bytesToHex } from './utils/hex.js'
+export type { Logger } from './types.js'
+
+// Every error this entry can throw, so a page can tell them apart with instanceof or .code.
+export type { ClientErrorCode, ClientErrorOptions, NetworkErrorOptions } from './errors.js'
+export {
+  OpenTimestampsClientError,
+  ValidationError,
+  StampError,
+  UpgradeError,
+  NetworkError,
+  CircuitBreakerError,
+  CommitmentNotFoundError,
+  CalendarResponseTooLargeError,
+  EsploraResponseError,
+  SizeLimitExceededError,
+} from './errors.js'
 
 /** Calendars confirmed to accept browser-origin CORS requests (verified 2026-07-28). */
-export const BROWSER_CALENDARS = Object.freeze([
+export const BROWSER_CALENDARS: readonly string[] = Object.freeze([
   'https://a.pool.opentimestamps.org',
   'https://b.pool.opentimestamps.org',
   'https://a.pool.eternitywall.com',
-] as const)
+])
 
 export interface BrowserClientOptions {
   minimumSuccessfulSubmissions?: number
@@ -32,32 +48,32 @@ export class OpenTimestampsBrowserClient {
   // Immutable allowlist: no arbitrary-URL option is exposed on purpose. An attacker-supplied URL
   // could make a visitor's browser fire requests into their own local network (CORS blocks
   // reading the response, not sending the request).
-  private readonly calendars: readonly string[] = BROWSER_CALENDARS
-  private readonly minSubs: number
-  private readonly layer: ResilientNetworkLayer
-  private readonly logger?: Logger
+  readonly #calendars = BROWSER_CALENDARS
+  readonly #minSubs: number
+  readonly #layer: ResilientNetworkLayer
+  readonly #logger: Logger | undefined
 
   constructor(options: BrowserClientOptions = {}) {
     const given = optionsBag(options, 'options')
     const logger = checkLogger(given.logger)
-    this.minSubs = resolveMinimumSubmissions(
+    this.#minSubs = resolveMinimumSubmissions(
       given.minimumSuccessfulSubmissions,
-      this.calendars.length
+      this.#calendars.length
     )
-    if (logger !== undefined) this.logger = logger
-    this.layer = new ResilientNetworkLayer(DEFAULT_RESILIENCE, this.logger)
+    this.#logger = logger
+    this.#layer = new ResilientNetworkLayer(DEFAULT_RESILIENCE, this.#logger)
   }
 
   /** hash: 32-byte Uint8Array or 64-char hex. Returns the pending .ots as Uint8Array. */
   stamp(hash: Uint8Array | string): Promise<Uint8Array> {
     return orchestrateStamp(
       hash,
-      this.calendars,
-      this.layer,
+      this.#calendars,
+      this.#layer,
       assertSafeCalendarUrlStructural,
-      this.logger,
+      this.#logger,
       undefined,
-      this.minSubs
+      this.#minSubs
     )
   }
 
@@ -67,6 +83,6 @@ export class OpenTimestampsBrowserClient {
    * the normal state until Bitcoin mines the commitment (typically an hour or more after stamping).
    */
   upgrade(proof: Uint8Array): Promise<Uint8Array> {
-    return upgradeProofBytes(proof, this.layer, this.logger)
+    return upgradeProofBytes(proof, this.#layer, this.#logger)
   }
 }

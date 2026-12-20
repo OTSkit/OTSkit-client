@@ -6,7 +6,12 @@ import { describe, it, expect } from 'vitest'
 import * as entry from '../../src/index.js'
 import * as browserEntry from '../../src/browser.js'
 import { OpenTimestampsClient } from '../../src/client.js'
-import { CalendarClient, UrlWhitelist } from '../../src/network/calendar.js'
+import {
+  CalendarClient,
+  DEFAULT_AGGREGATORS,
+  DEFAULT_CALENDAR_WHITELIST,
+  UrlWhitelist,
+} from '../../src/network/calendar.js'
 import { ResilientNetworkLayer } from '../../src/network/resilience.js'
 import { resolveResilience } from '../../src/core/options.js'
 import type { ClientOptions } from '../../src/types.js'
@@ -58,8 +63,8 @@ describe('the exported defaults', () => {
   const defaults: Array<[string, object]> = [
     ['DEFAULT_CALENDARS', entry.DEFAULT_CALENDARS],
     ['DEFAULT_RESILIENCE', entry.DEFAULT_RESILIENCE],
-    ['DEFAULT_AGGREGATORS', entry.DEFAULT_AGGREGATORS],
-    ['DEFAULT_CALENDAR_WHITELIST', entry.DEFAULT_CALENDAR_WHITELIST],
+    ['DEFAULT_AGGREGATORS', DEFAULT_AGGREGATORS],
+    ['DEFAULT_CALENDAR_WHITELIST', DEFAULT_CALENDAR_WHITELIST],
     ['CircuitState', entry.CircuitState],
     ['BROWSER_CALENDARS', browserEntry.BROWSER_CALENDARS],
   ]
@@ -123,7 +128,7 @@ describe('reading the defaults', () => {
 
 describe('the trusted-calendar list', () => {
   it('cannot be extended once built: there is no way to add a pattern', () => {
-    const list = entry.DEFAULT_CALENDAR_WHITELIST as unknown as Record<string, unknown>
+    const list = DEFAULT_CALENDAR_WHITELIST as unknown as Record<string, unknown>
     expect(list.add).toBeUndefined()
     expect(Object.getOwnPropertyNames(UrlWhitelist.prototype).sort()).toEqual([
       'constructor',
@@ -131,7 +136,7 @@ describe('the trusted-calendar list', () => {
       'toString',
     ])
     expect(Object.isFrozen(UrlWhitelist.prototype)).toBe(true)
-    expect(entry.DEFAULT_CALENDAR_WHITELIST.contains('https://evil.example')).toBe(false)
+    expect(DEFAULT_CALENDAR_WHITELIST.contains('https://evil.example')).toBe(false)
   })
 
   it('a list of the caller takes its patterns when it is built, bare hosts in both schemes', () => {

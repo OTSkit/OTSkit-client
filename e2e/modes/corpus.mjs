@@ -1,12 +1,12 @@
 /**
- * Suite A: valida el corpus de fixtures históricos sin ninguna petición de red.
+ * Suite A: valida el corpus de fixtures históricos sin salir a la red (explorador en 127.0.0.1).
  * Todos los datos de Bitcoin vienen del manifiesto.
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { DetachedTimestampFile, EsploraClient, verifyTimestampAttestation } from '../../dist/index.js'
 import { loadManifest, FIXTURES_DIR } from '../lib/manifest.mjs'
-import { makeLocalBitcoinTransport, LOCAL_BITCOIN_URL } from '../lib/local-bitcoin.mjs'
+import { startLocalBitcoin } from '../lib/local-bitcoin.mjs'
 import * as report from '../lib/report.mjs'
 
 async function runConfirmed(f) {
@@ -31,10 +31,12 @@ async function runConfirmed(f) {
   const bitcoinAtts = dtf.timestamp.allAttestations().filter(a => a.attestation.kind === 'bitcoin')
   if (bitcoinAtts.length === 0) throw new Error('No Bitcoin attestation found in proof')
 
-  // 4. Verificar por el mismo camino que producción, con transporte local (sin red)
-  const explorer = new EsploraClient(makeLocalBitcoinTransport(f), { url: LOCAL_BITCOIN_URL })
+  // 4. Verificar por el mismo camino que producción, contra el explorador local
+  const local = await startLocalBitcoin(f)
+  const explorer = new EsploraClient({ url: local.url, resilience: { retries: { enabled: false } } })
   let verified = false
   let lastErr
+  try {
   for (let i = 0; i < bitcoinAtts.length; i++) {
     const { msg, attestation } = bitcoinAtts[i]
     try {
@@ -51,6 +53,9 @@ async function runConfirmed(f) {
     } catch (err) {
       lastErr = err
     }
+  }
+  } finally {
+    await local.close()
   }
 
   if (!verified) throw lastErr ?? new Error('No Bitcoin attestation verified successfully')

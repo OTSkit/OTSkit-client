@@ -1,0 +1,169 @@
+/**
+ * Type definitions for the OpenTimestamps Client SDK
+ */
+/** Logger interface for observability. */
+interface Logger {
+    debug(message: string, ...args: unknown[]): void;
+    info(message: string, ...args: unknown[]): void;
+    warn(message: string, ...args: unknown[]): void;
+    error(message: string, ...args: unknown[]): void;
+}
+
+/** SHA-256 via the platform Web Crypto — identical in Node 20+ and browsers. */
+declare function hashBytes(data: Uint8Array): Promise<Uint8Array>;
+/** Hash a user-selected File/Blob without a Node stream. */
+declare function hashBlob(blob: Blob): Promise<Uint8Array>;
+
+declare function bytesToHex(bytes: Uint8Array): string;
+
+/**
+ * Error classes of the OpenTimestamps Client SDK.
+ */
+/**
+ * Stable identifier of a failure. It is the contract: a code keeps its meaning within a major
+ * version, while `message` is a diagnostic for people and may change in any release. New codes
+ * may be added in a minor version, so keep a default branch.
+ *
+ * The code says what failed for the caller of this SDK. When the failure started somewhere else
+ * (the proof parser of `@otskit/core`, `fetch`, DNS), that error is in `cause`, with its own
+ * code if it has one. `error.code` also works where `instanceof` does not: between the `import`
+ * and `require()` builds, between two installed copies and after a bundler renames the classes.
+ */
+type ClientErrorCode = 
+/** An argument or option of the call is wrong. */
+'OTS_CLIENT_INVALID_ARGUMENT'
+/** The bytes given as a proof are not a readable .ots file. `cause` is the parser's error. */
+ | 'OTS_CLIENT_INVALID_PROOF'
+/** A calendar URL is malformed, not http(s), carries credentials or points to a private address. */
+ | 'OTS_CLIENT_CALENDAR_URL_REJECTED'
+/** The hostname of a calendar URL could not be resolved. */
+ | 'OTS_CLIENT_DNS_LOOKUP_FAILED'
+/** The request got no response: connection, abort or time limit. */
+ | 'OTS_CLIENT_NETWORK_ERROR'
+/** The server answered with an error status, available in `status`. */
+ | 'OTS_CLIENT_HTTP_ERROR'
+/** The circuit breaker of that server is open; nothing was sent. */
+ | 'OTS_CLIENT_CIRCUIT_OPEN'
+/** The calendar does not know the commitment yet (HTTP 404). */
+ | 'OTS_CLIENT_COMMITMENT_NOT_FOUND'
+/** The response is larger than allowed. */
+ | 'OTS_CLIENT_RESPONSE_TOO_LARGE'
+/** The calendar answered with bytes that are not a timestamp. `cause` is the parser's error. */
+ | 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE'
+/** The block explorer answered with something that is not what was asked for. */
+ | 'OTS_CLIENT_INVALID_ESPLORA_RESPONSE'
+/** Too few calendars accepted the digest. */
+ | 'OTS_CLIENT_STAMP_FAILED'
+/** The proof could not be upgraded. */
+ | 'OTS_CLIENT_UPGRADE_FAILED';
+/** What every error of this SDK accepts besides its message. */
+interface ClientErrorOptions {
+    /** Whatever was caught. Any value, not only an `Error`. */
+    cause?: unknown;
+    /** A narrower code than the default of the class. */
+    code?: ClientErrorCode;
+}
+/**
+ * Base class for all SDK-specific errors. `name` and `code` are written out as literals, so
+ * they survive a minifier that renames the classes.
+ */
+declare abstract class OpenTimestampsClientError extends Error {
+    abstract readonly name: string;
+    readonly code: ClientErrorCode;
+    constructor(message: string, code: ClientErrorCode, options?: ClientErrorOptions);
+}
+/** A wrong argument, option, URL or proof file. */
+declare class ValidationError extends OpenTimestampsClientError {
+    readonly name = "ValidationError";
+    constructor(message: string, options?: ClientErrorOptions);
+}
+/** Error during stamp operation */
+declare class StampError extends OpenTimestampsClientError {
+    readonly name = "StampError";
+    readonly successfulSubmissions: Array<{
+        calendar: string;
+        proof?: Uint8Array;
+    }>;
+    readonly failedSubmissions: Array<{
+        calendar: string;
+        error: Error;
+    }>;
+    constructor(message: string, successful: Array<{
+        calendar: string;
+        proof?: Uint8Array;
+    }>, failed: Array<{
+        calendar: string;
+        error: Error;
+    }>, options?: ClientErrorOptions);
+}
+/** Error during upgrade operation */
+declare class UpgradeError extends OpenTimestampsClientError {
+    readonly name = "UpgradeError";
+    constructor(message: string, options?: ClientErrorOptions);
+}
+interface NetworkErrorOptions extends ClientErrorOptions {
+    status?: number;
+    retryable?: boolean;
+}
+/** Network-related error (timeout, all retries failed, etc.) */
+declare class NetworkError extends OpenTimestampsClientError {
+    readonly name: string;
+    /** HTTP status code when the failure originates from an HTTP response. */
+    readonly status?: number;
+    /**
+     * `false` when repeating the same request cannot help (a 4xx answer). Absent when the SDK
+     * does not know.
+     */
+    readonly retryable?: boolean;
+    constructor(message: string, options?: NetworkErrorOptions, code?: ClientErrorCode);
+}
+/** Circuit breaker is open, request rejected */
+declare class CircuitBreakerError extends NetworkError {
+    readonly name = "CircuitBreakerError";
+    constructor(calendar: string);
+}
+/** The calendar does not yet know the queried commitment (HTTP 404). */
+declare class CommitmentNotFoundError extends NetworkError {
+    readonly name = "CommitmentNotFoundError";
+    constructor(message: string, options?: NetworkErrorOptions);
+}
+/** The calendar response exceeds the allowed size limit (DoS defense). */
+declare class CalendarResponseTooLargeError extends NetworkError {
+    readonly name = "CalendarResponseTooLargeError";
+    constructor(message: string, options?: NetworkErrorOptions);
+}
+/** Invalid Esplora response: empty, non-JSON, malformed, or too large (DoS defense). */
+declare class EsploraResponseError extends NetworkError {
+    readonly name = "EsploraResponseError";
+    constructor(message: string, options?: NetworkErrorOptions);
+}
+/** Response exceeds the allowed byte limit (DoS defense). */
+declare class SizeLimitExceededError extends NetworkError {
+    readonly name = "SizeLimitExceededError";
+    readonly maxBytes: number;
+    readonly actualBytes?: number;
+    constructor(maxBytes: number, actualBytes?: number, options?: NetworkErrorOptions);
+}
+
+/** Calendars confirmed to accept browser-origin CORS requests (verified 2026-07-28). */
+declare const BROWSER_CALENDARS: readonly string[];
+interface BrowserClientOptions {
+    minimumSuccessfulSubmissions?: number;
+    logger?: Logger;
+}
+/** Browser-only OpenTimestamps client: stamp a hash, get back a pending .ots (Uint8Array). */
+declare class OpenTimestampsBrowserClient {
+    #private;
+    constructor(options?: BrowserClientOptions);
+    /** hash: 32-byte Uint8Array or 64-char hex. Returns the pending .ots as Uint8Array. */
+    stamp(hash: Uint8Array | string): Promise<Uint8Array>;
+    /**
+     * proof: a pending .ots as bytes. Queries the calendars it references (allowlisted) and returns
+     * the upgraded .ots. Throws UpgradeError if no calendar has confirmed the timestamp yet, which is
+     * the normal state until Bitcoin mines the commitment (typically an hour or more after stamping).
+     */
+    upgrade(proof: Uint8Array): Promise<Uint8Array>;
+}
+
+export { BROWSER_CALENDARS, CalendarResponseTooLargeError, CircuitBreakerError, CommitmentNotFoundError, EsploraResponseError, NetworkError, OpenTimestampsBrowserClient, OpenTimestampsClientError, SizeLimitExceededError, StampError, UpgradeError, ValidationError, bytesToHex, hashBlob, hashBytes };
+export type { BrowserClientOptions, ClientErrorCode, ClientErrorOptions, Logger, NetworkErrorOptions };

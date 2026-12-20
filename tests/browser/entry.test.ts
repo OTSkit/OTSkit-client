@@ -31,6 +31,11 @@ function reachableSpecifiers(entry: string): string[] {
   return [...external].sort()
 }
 
+import type { BrowserClientOptions, ClientErrorCode, Logger } from '../../src/browser.js'
+
+// The build under test is dist; its types are the ones of the source entry.
+type BrowserEntry = typeof import('../../src/browser.js')
+
 describe('browser bundle', () => {
   beforeAll(() => execSync('npm run build', { stdio: 'inherit' }), 120_000)
 
@@ -60,11 +65,21 @@ describe('browser bundle', () => {
     expect(loaded.filter((specifier) => builtins.has(specifier))).toEqual([])
   })
 
-  it('exports the browser client, the helpers and the three calendars', async () => {
+  it('exports the browser client, the helpers, the three calendars and every error class', async () => {
     const mod = (await import('../../dist/browser.js')) as Record<string, unknown>
     expect(Object.keys(mod).sort()).toEqual([
       'BROWSER_CALENDARS',
+      'CalendarResponseTooLargeError',
+      'CircuitBreakerError',
+      'CommitmentNotFoundError',
+      'EsploraResponseError',
+      'NetworkError',
       'OpenTimestampsBrowserClient',
+      'OpenTimestampsClientError',
+      'SizeLimitExceededError',
+      'StampError',
+      'UpgradeError',
+      'ValidationError',
       'bytesToHex',
       'hashBlob',
       'hashBytes',
@@ -74,5 +89,38 @@ describe('browser bundle', () => {
       'https://b.pool.opentimestamps.org',
       'https://a.pool.eternitywall.com',
     ])
+  })
+
+  it('throws the error classes it exports, so a page can tell them apart', async () => {
+    const mod = (await import('../../dist/browser.js')) as unknown as BrowserEntry
+    const failure: unknown = await new mod.OpenTimestampsBrowserClient()
+      .upgrade(new Uint8Array([1, 2, 3]))
+      .catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(mod.ValidationError)
+    expect(failure).toBeInstanceOf(mod.OpenTimestampsClientError)
+    expect(failure).toMatchObject({ code: 'OTS_CLIENT_INVALID_PROOF' })
+  })
+
+  it.each([
+    ['a string', 'abc'],
+    ['an array', [1, 2]],
+  ])('bytesToHex rejects %s instead of printing something else', async (_what, value) => {
+    const mod = (await import('../../dist/browser.js')) as unknown as BrowserEntry
+    expect(() => mod.bytesToHex(value as unknown as Uint8Array)).toThrow(
+      expect.objectContaining({ name: 'ValidationError', code: 'OTS_CLIENT_INVALID_ARGUMENT' })
+    )
+  })
+
+  it('types the calendars as a list, not as three literal URLs a provider change would break', async () => {
+    const mod = (await import('../../dist/browser.js')) as unknown as BrowserEntry
+    const typed = (options: BrowserClientOptions) => {
+      const logger: Logger | undefined = options.logger
+      const code: ClientErrorCode = 'OTS_CLIENT_STAMP_FAILED'
+      return [logger, code]
+    }
+    // Compiles only while the type is a list: a tuple of three has no index 3.
+    const beyond: string | undefined = mod.BROWSER_CALENDARS[3]
+    expect(beyond).toBeUndefined()
+    expect(typed).toBeTypeOf('function')
   })
 })

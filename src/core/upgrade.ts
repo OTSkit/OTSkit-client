@@ -8,7 +8,7 @@ import { Logger } from '../types.js'
 import { upgradeProofBytes } from './upgrade-core.js'
 
 export async function orchestrateUpgrade(
-  incompleteProof: Buffer,
+  incompleteProof: Uint8Array,
   _calendars: readonly string[],
   networkLayer: ResilientNetworkLayer,
   logger?: Logger,

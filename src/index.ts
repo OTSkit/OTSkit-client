@@ -13,6 +13,7 @@ export { OpenTimestampsClient } from './client.js'
 export type {
   ClientOptions,
   OperationOptions,
+  ResilienceInput,
   ResilienceOptions,
   RetryOptions,
   CircuitBreakerOptions,
@@ -29,7 +30,7 @@ export type {
 export { DEFAULT_CALENDARS, DEFAULT_RESILIENCE, isVerified } from './types.js'
 
 // Errors
-export type { ClientErrorCode } from './errors.js'
+export type { ClientErrorCode, ClientErrorOptions, NetworkErrorOptions } from './errors.js'
 export {
   OpenTimestampsClientError,
   ValidationError,
@@ -39,26 +40,14 @@ export {
   CircuitBreakerError,
 } from './errors.js'
 
-// Internal types that might be useful for advanced users
+// The three states getCircuitState() reports
 export { CircuitState } from './network/circuit-breaker.js'
 
-// Calendar client
-export {
-  CalendarClient,
-  UrlWhitelist,
-  DEFAULT_CALENDAR_WHITELIST,
-  DEFAULT_AGGREGATORS,
-  MAX_CALENDAR_RESPONSE_SIZE,
-} from './network/calendar.js'
+// Errors a calendar or the explorer can answer with
 export { CommitmentNotFoundError, CalendarResponseTooLargeError } from './errors.js'
 
-// Esplora client
-export {
-  EsploraClient,
-  verifyTimestampAttestation,
-  PUBLIC_ESPLORA_URL,
-  MAX_ESPLORA_RESPONSE_SIZE,
-} from './network/esplora.js'
+// Checking one attestation against one explorer
+export { EsploraClient, verifyTimestampAttestation, PUBLIC_ESPLORA_URL } from './network/esplora.js'
 export type { EsploraClientOptions } from './network/esplora.js'
 export { EsploraResponseError } from './errors.js'
 
@@ -66,12 +55,7 @@ export { EsploraResponseError } from './errors.js'
 export type { Attestation, BitcoinAttestation, PendingAttestation } from '@otskit/core'
 export { DetachedTimestampFile, Timestamp } from '@otskit/core'
 
-// Needed by E2E suite
-export { ResilientNetworkLayer } from './network/resilience.js'
-
 // Hashing utilities
 export { hashBuffer, hashFile } from './utils/hash.js'
 
-// Security utilities
-export { assertSafeCalendarUrl } from './security/ssrf.js'
 export { SizeLimitExceededError } from './errors.js'

@@ -31,3 +31,14 @@ describe('the type of the resilience options', () => {
     )
   })
 })
+
+describe('the types of the bytes', () => {
+  it('takes any Uint8Array and hands back a Buffer', () => {
+    const typed = (client: OpenTimestampsClient, bytes: Uint8Array) => {
+      const stamped: Promise<Buffer> = client.stamp(bytes)
+      const upgraded: Promise<Buffer> = client.upgrade(bytes)
+      return [stamped, upgraded, client.verify(bytes, bytes)]
+    }
+    expect(typed).toBeTypeOf('function')
+  })
+})

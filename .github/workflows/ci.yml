@@ -106,6 +106,8 @@ jobs:
           node-version: '22.x'
       - run: npm ci
       - run: npm run build
+      - name: Verify the public API is the approved one
+        run: npm run api:check
       - run: |
           test -f dist/index.js
           test -f dist/index.cjs

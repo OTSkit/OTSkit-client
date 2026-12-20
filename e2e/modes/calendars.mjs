@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { CalendarClient, DEFAULT_RESILIENCE } from '../../dist/index.js'
-import { ResilientNetworkLayer } from '../../dist/index.js'
+import { OpenTimestampsClient, DetachedTimestampFile } from '../../dist/index.js'
 import * as report from '../lib/report.mjs'
 
 const CALENDARS = [
@@ -11,17 +10,20 @@ const CALENDARS = [
 ]
 
 async function checkCalendar(url) {
-  const layer = new ResilientNetworkLayer({
-    ...DEFAULT_RESILIENCE,
-    retries: { ...DEFAULT_RESILIENCE.retries, enabled: false },
+  // Un cliente con ese único calendario y sin reintentos: lo que responde es lo que se mide.
+  const client = new OpenTimestampsClient({
+    calendars: [url],
+    minimumSuccessfulSubmissions: 1,
+    resilience: { retries: { enabled: false } },
   })
-  const client = new CalendarClient(url, layer)
   const digest = new Uint8Array(randomBytes(32))
   const start = Date.now()
-  const ts = await client.submit(digest)
+  const proof = await client.stamp(digest)
   const latency = Date.now() - start
 
-  const attestations = ts.getAttestations()
+  const attestations = DetachedTimestampFile.deserialize(new Uint8Array(proof))
+    .timestamp.allAttestations()
+    .map(({ attestation }) => attestation)
   const pending = attestations.filter(a => a.kind === 'pending')
   if (pending.length === 0) throw new Error('Response has no pending attestation')
 

@@ -3,10 +3,10 @@
  */
 import { createHash } from 'node:crypto'
 import { verifyAgainstRawHeader, VerificationError } from '@otskit/core'
-import type { Attestation, BlockHeader } from '@otskit/core'
+import type { Attestation } from '@otskit/core'
 import { ResilientNetworkLayer } from './resilience.js'
 import { hexToBytes } from '../utils/hex.js'
-import { Logger } from '../types.js'
+import type { Logger, ResilienceInput } from '../types.js'
 import { EsploraResponseError, ValidationError } from '../errors.js'
 
 /** Default public Esplora explorer (Bitcoin mainnet). */
@@ -24,7 +24,22 @@ const HEX64_RE = /^[0-9a-f]{64}$/i
 export interface EsploraClientOptions {
   /** Base URL of the explorer (defaults to Blockstream). Useful for pointing to a Litecoin Esplora. */
   url?: string
+  /** Timeouts, retries and circuit breaker of this explorer's requests. Defaults as in the client. */
+  resilience?: ResilienceInput
   logger?: Logger
+}
+
+// Lets this package hand an explorer the network layer of its client. The key never leaves the
+// package, so a caller cannot plant a layer through the options.
+const LAYER = Symbol('networkLayer')
+type WithLayer = EsploraClientOptions & { [LAYER]?: ResilientNetworkLayer }
+
+/** An explorer that sends its requests through an existing network layer. Not exported. */
+export function esploraOver(
+  networkLayer: ResilientNetworkLayer,
+  options: EsploraClientOptions = {}
+): EsploraClient {
+  return new EsploraClient({ ...options, [LAYER]: networkLayer } as EsploraClientOptions)
 }
 
 /**
@@ -43,7 +58,17 @@ export class EsploraClient {
   readonly #networkLayer: ResilientNetworkLayer
   readonly #logger: Logger | undefined
 
-  constructor(networkLayer: ResilientNetworkLayer, options: EsploraClientOptions = {}) {
+  constructor(options: EsploraClientOptions = {}) {
+    // 0.7 took (networkLayer, options). Read as options, that form would query the default
+    // explorer whatever URL was meant, so it is refused.
+    if (
+      arguments.length > 1 ||
+      typeof (options as { request?: unknown } | null)?.request === 'function'
+    ) {
+      throw new ValidationError(
+        'EsploraClient takes one options object: new EsploraClient({ url, resilience, logger })'
+      )
+    }
     const raw = options.url ?? PUBLIC_ESPLORA_URL
     let parsed: URL
     try {
@@ -54,7 +79,8 @@ export class EsploraClient {
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       throw new ValidationError(`Esplora URL must use http(s): ${raw}`)
     }
-    this.#networkLayer = networkLayer
+    this.#networkLayer =
+      (options as WithLayer)[LAYER] ?? new ResilientNetworkLayer(options.resilience, options.logger)
     this.#url = raw.replace(/\/+$/, '')
     this.#logger = options.logger
   }
@@ -79,39 +105,6 @@ export class EsploraClient {
       throw new EsploraResponseError(`esplora returned an invalid block hash for height ${height}`)
     }
     return text.toLowerCase()
-  }
-
-  /** Returns the block header (merkle root + timestamp) for the given hash. */
-  async block(hash: string, signal?: AbortSignal): Promise<BlockHeader> {
-    if (typeof hash !== 'string' || !HEX64_RE.test(hash)) {
-      throw new ValidationError('block hash must be a 64-char hex string')
-    }
-    this.#logger?.debug(`Esplora block ${hash}`)
-    const response = await this.#networkLayer.request(
-      this.#url,
-      { url: `${this.#url}/block/${hash}`, method: 'GET', headers: { Accept: 'application/json' } },
-      signal
-    )
-    const text = this.#decode(response.data)
-    let body: unknown
-    try {
-      body = JSON.parse(text)
-    } catch (err) {
-      throw new EsploraResponseError('esplora returned a non-JSON block response', {
-        cause: err,
-      })
-    }
-    if (typeof body !== 'object' || body === null) {
-      throw new EsploraResponseError('esplora block response is not an object')
-    }
-    const { merkle_root: merkleroot, timestamp: time } = body as Record<string, unknown>
-    if (typeof merkleroot !== 'string' || !HEX64_RE.test(merkleroot)) {
-      throw new EsploraResponseError('esplora block merkle_root is not a 64-char hex string')
-    }
-    if (typeof time !== 'number' || !Number.isInteger(time) || time <= 0) {
-      throw new EsploraResponseError('esplora block timestamp is not a positive integer')
-    }
-    return { merkleroot, time }
   }
 
   /**

@@ -39,6 +39,8 @@
     "test": "vitest run",
     "coverage": "vitest run --coverage",
     "mutation": "stryker run",
+    "api:check": "node scripts/api-check.mjs",
+    "api:update": "node scripts/api-check.mjs --update",
     "test:watch": "vitest",
     "lint": "eslint --max-warnings 0 .",
     "format": "prettier --write src tests",

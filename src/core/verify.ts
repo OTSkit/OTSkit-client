@@ -6,7 +6,7 @@
 import { DetachedTimestampFile, OpSHA1, OpRIPEMD160 } from '@otskit/core'
 import { timingSafeEqual } from 'node:crypto'
 import { ResilientNetworkLayer } from '../network/resilience.js'
-import { EsploraClient, verifyTimestampAttestation } from '../network/esplora.js'
+import { esploraOver, verifyTimestampAttestation } from '../network/esplora.js'
 import { ValidationError, NetworkError, EsploraResponseError } from '../errors.js'
 import { Logger, VerificationResult } from '../types.js'
 import { copyBytes, validateHash } from './shared.js'
@@ -22,9 +22,9 @@ function timingSafeEq(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 export async function orchestrateVerify(
-  proof: Buffer,
+  proof: Uint8Array,
   networkLayer: ResilientNetworkLayer,
-  originalDataHash?: Buffer | string,
+  originalDataHash?: Uint8Array | string,
   logger?: Logger,
   signal?: AbortSignal,
   esploraUrl?: string
@@ -101,7 +101,7 @@ export async function orchestrateVerify(
     }
   }
 
-  const explorer = new EsploraClient(networkLayer, {
+  const explorer = esploraOver(networkLayer, {
     ...(esploraUrl !== undefined ? { url: esploraUrl } : {}),
     ...(logger !== undefined ? { logger } : {}),
   })

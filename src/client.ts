@@ -4,7 +4,6 @@
 
 import { ClientOptions, OperationOptions, VerificationResult, DEFAULT_CALENDARS } from './types.js'
 import { ValidationError } from './errors.js'
-import { InternalClientOptions } from './internal.js'
 import { ResilientNetworkLayer } from './network/resilience.js'
 import { orchestrateStamp, orchestrateUpgrade, orchestrateVerify } from './core/orchestration.js'
 import { assertSafeCalendarUrl } from './security/ssrf.js'
@@ -42,13 +41,13 @@ import {
  * ```
  */
 export class OpenTimestampsClient {
-  private readonly calendars: readonly string[]
-  private readonly networkLayer: ResilientNetworkLayer
-  private readonly logger?: ClientOptions['logger']
-  private readonly globalSignal?: AbortSignal
-  private readonly minimumSuccessfulSubmissions: number
-  private readonly allowPrivateCalendars: boolean
-  private readonly esploraUrl: string | undefined
+  readonly #calendars: readonly string[]
+  readonly #networkLayer: ResilientNetworkLayer
+  readonly #logger: ClientOptions['logger']
+  readonly #globalSignal: AbortSignal | undefined
+  readonly #minimumSuccessfulSubmissions: number
+  readonly #allowPrivateCalendars: boolean
+  readonly #esploraUrl: string | undefined
 
   /**
    * Create a new OpenTimestamps client
@@ -60,12 +59,12 @@ export class OpenTimestampsClient {
     // invalid option fails here, naming the field, and not later inside stamp() or a timer.
     const given = optionsBag(options, 'options')
     const logger = checkLogger(given.logger)
-    this.calendars = resolveCalendars(given.calendars, DEFAULT_CALENDARS)
-    this.minimumSuccessfulSubmissions = resolveMinimumSubmissions(
+    this.#calendars = resolveCalendars(given.calendars, DEFAULT_CALENDARS)
+    this.#minimumSuccessfulSubmissions = resolveMinimumSubmissions(
       given.minimumSuccessfulSubmissions,
-      this.calendars.length
+      this.#calendars.length
     )
-    this.allowPrivateCalendars = boolean(
+    this.#allowPrivateCalendars = boolean(
       given.allowPrivateCalendars,
       'allowPrivateCalendars',
       false
@@ -73,27 +72,26 @@ export class OpenTimestampsClient {
     if (given.esploraUrl !== undefined && typeof given.esploraUrl !== 'string') {
       throw new ValidationError('esploraUrl must be a string')
     }
-    this.esploraUrl = given.esploraUrl
+    this.#esploraUrl = given.esploraUrl
     const signal = checkSignal(given.signal)
-    this.networkLayer =
-      (options as InternalClientOptions)._networkLayer ??
-      new ResilientNetworkLayer(options.resilience, logger)
-
-    if (logger !== undefined) this.logger = logger
-    if (signal !== undefined) this.globalSignal = signal
-    if (given.calendars === undefined) this.logger?.info('No calendars provided, using defaults')
-    this.logger?.info(`OpenTimestamps client initialized with ${this.calendars.length} calendars`)
+    this.#networkLayer = new ResilientNetworkLayer(options.resilience, logger)
+    this.#logger = logger
+    this.#globalSignal = signal
+    if (given.calendars === undefined) this.#logger?.info('No calendars provided, using defaults')
+    this.#logger?.info(`OpenTimestamps client initialized with ${this.#calendars.length} calendars`)
   }
 
   /** The signal of one call, or the client's. Rejects a call whose options are malformed. */
-  private signalFor(options: OperationOptions | undefined): AbortSignal | undefined {
-    return checkSignal(optionsBag(options, 'options').signal, 'options.signal') ?? this.globalSignal
+  #signalFor(options: OperationOptions | undefined): AbortSignal | undefined {
+    return (
+      checkSignal(optionsBag(options, 'options').signal, 'options.signal') ?? this.#globalSignal
+    )
   }
 
   /**
    * Create a timestamp by submitting a hash to calendar servers
    *
-   * @param hash SHA-256 hash of the data to timestamp (as Buffer or hex string)
+   * @param hash SHA-256 hash of the data to timestamp (32 bytes as a Uint8Array, a Buffer being one, or 64 hex characters)
    * @param options Operation-specific options
    * @returns Initial .ots proof with pending attestations
    *
@@ -108,18 +106,18 @@ export class OpenTimestampsClient {
    * // Save otsProof to database as Buffer
    * ```
    */
-  async stamp(hash: Buffer | string, options?: OperationOptions): Promise<Buffer> {
-    const signal = this.signalFor(options)
-    const allowPrivate = this.allowPrivateCalendars
+  async stamp(hash: Uint8Array | string, options?: OperationOptions): Promise<Buffer> {
+    const signal = this.#signalFor(options)
+    const allowPrivate = this.#allowPrivateCalendars
 
     const bytes = await orchestrateStamp(
       hash,
-      this.calendars,
-      this.networkLayer,
+      this.#calendars,
+      this.#networkLayer,
       (url) => assertSafeCalendarUrl(url, { allowPrivate }),
-      this.logger,
+      this.#logger,
       signal,
-      this.minimumSuccessfulSubmissions
+      this.#minimumSuccessfulSubmissions
     )
     return Buffer.from(bytes)
   }
@@ -144,14 +142,14 @@ export class OpenTimestampsClient {
    * // Retry later (typically ~60 minutes after stamp)
    * ```
    */
-  async upgrade(incompleteProof: Buffer, options?: OperationOptions): Promise<Buffer> {
-    const signal = this.signalFor(options)
+  async upgrade(incompleteProof: Uint8Array, options?: OperationOptions): Promise<Buffer> {
+    const signal = this.#signalFor(options)
 
     return orchestrateUpgrade(
       incompleteProof,
-      this.calendars,
-      this.networkLayer,
-      this.logger,
+      this.#calendars,
+      this.#networkLayer,
+      this.#logger,
       signal
     )
   }
@@ -175,14 +173,17 @@ export class OpenTimestampsClient {
    * }
    * ```
    */
-  async verify(proof: Buffer, originalDataHash?: Buffer | string): Promise<VerificationResult> {
+  async verify(
+    proof: Uint8Array,
+    originalDataHash?: Uint8Array | string
+  ): Promise<VerificationResult> {
     return orchestrateVerify(
       proof,
-      this.networkLayer,
+      this.#networkLayer,
       originalDataHash,
-      this.logger,
-      this.globalSignal,
-      this.esploraUrl
+      this.#logger,
+      this.#globalSignal,
+      this.#esploraUrl
     )
   }
 
@@ -194,7 +195,7 @@ export class OpenTimestampsClient {
    * @returns Circuit state: 'CLOSED', 'OPEN', or 'HALF_OPEN' (undefined if not yet initialized)
    */
   getCircuitState(calendarUrl: string): 'CLOSED' | 'OPEN' | 'HALF_OPEN' | undefined {
-    return this.networkLayer.getCircuitState(calendarUrl)
+    return this.#networkLayer.getCircuitState(calendarUrl)
   }
 
   /**
@@ -204,8 +205,8 @@ export class OpenTimestampsClient {
    * @param calendarUrl The calendar URL to reset
    */
   resetCircuit(calendarUrl: string): void {
-    this.logger?.info(`Manually resetting circuit breaker for ${calendarUrl}`)
-    this.networkLayer.resetCircuit(calendarUrl)
+    this.#logger?.info(`Manually resetting circuit breaker for ${calendarUrl}`)
+    this.#networkLayer.resetCircuit(calendarUrl)
   }
 
   /**
@@ -213,7 +214,7 @@ export class OpenTimestampsClient {
    * Use this to clear all failure states
    */
   resetAllCircuits(): void {
-    this.logger?.info('Manually resetting all circuit breakers')
-    this.networkLayer.resetAllCircuits()
+    this.#logger?.info('Manually resetting all circuit breakers')
+    this.#networkLayer.resetAllCircuits()
   }
 }

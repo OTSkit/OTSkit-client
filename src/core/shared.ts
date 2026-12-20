@@ -1,13 +1,5 @@
 import { ValidationError } from '../errors.js'
-import { hexToBytes } from '../utils/hex.js'
-
-/** True for a real Uint8Array (a Buffer is one), including one created in another realm. */
-function isBytes(value: unknown): value is Uint8Array {
-  return (
-    value instanceof Uint8Array ||
-    (ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === '[object Uint8Array]')
-  )
-}
+import { hexToBytes, isBytes } from '../utils/hex.js'
 
 /**
  * Returns a private copy of `value`, which must be a Uint8Array. Arrays, array-likes and other

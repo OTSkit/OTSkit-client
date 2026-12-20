@@ -126,16 +126,4 @@ export const handlers = [
     }
     return new HttpResponse(null, { status: 404 })
   }),
-  // JSON endpoint kept for EsploraClient.block() unit tests.
-  http.get('https://blockstream.info/api/block/:hash', ({ params }) => {
-    if (String(params.hash) === COMPLETE_BLOCK_HASH) {
-      return HttpResponse.json({
-        id: COMPLETE_BLOCK_HASH,
-        height: BITCOIN_HEIGHT,
-        merkle_root: bytesToHex(Uint8Array.from(completeLeaf.getDigest()).reverse()),
-        timestamp: BLOCK_TIME,
-      })
-    }
-    return new HttpResponse(null, { status: 404 })
-  }),
 ]
