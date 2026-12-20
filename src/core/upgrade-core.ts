@@ -1,11 +1,11 @@
 /**
  * Shared upgrade logic, expressed over Uint8Array so it runs in both Node and the browser.
- * Queries the calendars named by pending attestations (validated against the allowlist), merges
- * the returned Timestamps, and returns the updated proof bytes. Throws UpgradeError if nothing
- * changed and the proof was not already complete. No Buffer here, so the browser bundle stays free
- * of node: built-ins.
+ * Queries, once, the calendars named by the pending attestations of a proof without Bitcoin
+ * (validated against the allowlist), merges the returned Timestamps, and returns the updated
+ * proof bytes. Throws UpgradeError if nothing changed and the proof was not already complete.
+ * No Buffer here, so the browser bundle stays free of node: built-ins.
  */
-import { DetachedTimestampFile } from '@otskit/core'
+import { DetachedTimestampFile, type Timestamp } from '@otskit/core'
 import { ResilientNetworkLayer } from '../network/resilience.js'
 import { CalendarClient, DEFAULT_CALENDAR_WHITELIST } from '../network/calendar.js'
 import { ValidationError, UpgradeError, CommitmentNotFoundError } from '../errors.js'
@@ -22,6 +22,17 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
     diff |= a[i]! ^ b[i]!
   }
   return diff === 0
+}
+
+/**
+ * Every pending attestation of the tree with the node that holds it, at any depth and whatever
+ * else the nodes above attest: each one is a calendar that may know the way to Bitcoin.
+ */
+function pendingAttestations(node: Timestamp): Array<{ node: Timestamp; uri: string }> {
+  const here = node.attestations.flatMap((att) =>
+    att.kind === 'pending' ? [{ node, uri: att.uri }] : []
+  )
+  return here.concat(node.branches.flatMap((branch) => pendingAttestations(branch.stamp)))
 }
 
 export async function upgradeProofBytes(
@@ -41,38 +52,35 @@ export async function upgradeProofBytes(
     })
   }
 
-  if (detached.timestamp.isTimestampComplete()) {
+  // Complete means Bitcoin: the only chain `verify` can check. Any other attestation leaves the
+  // pending ones worth asking.
+  if (detached.timestamp.hasBitcoinAttestation()) {
     logger?.info('Proof already complete; nothing to upgrade')
     return proof
   }
 
   const before = detached.serializeToBytes()
 
-  for (const subStamp of detached.timestamp.directlyVerified()) {
-    /* v8 ignore next */
-    if (subStamp.isTimestampComplete()) continue
-    for (const att of subStamp.attestations) {
-      if (att.kind !== 'pending') continue
-      if (!DEFAULT_CALENDAR_WHITELIST.contains(att.uri)) {
-        logger?.warn(`Ignoring attestation from non-whitelisted calendar ${att.uri}`)
+  // One round over what the proof names on entry: the list is taken before the first request,
+  // so a pending attestation that arrives in a response waits for the next call.
+  for (const { node, uri } of pendingAttestations(detached.timestamp)) {
+    if (!DEFAULT_CALENDAR_WHITELIST.contains(uri)) {
+      logger?.warn(`Ignoring attestation from non-whitelisted calendar ${uri}`)
+      continue
+    }
+    try {
+      const upgraded = await new CalendarClient(uri, networkLayer, logger).getTimestamp(
+        node.getDigest(),
+        signal
+      )
+      node.merge(upgraded)
+    } catch (err) {
+      if (err instanceof CommitmentNotFoundError) {
+        logger?.debug(`Calendar ${uri} has not confirmed yet`)
         continue
       }
-      try {
-        const upgraded = await new CalendarClient(att.uri, networkLayer, logger).getTimestamp(
-          subStamp.getDigest(),
-          signal
-        )
-        subStamp.merge(upgraded)
-      } catch (err) {
-        if (err instanceof CommitmentNotFoundError) {
-          logger?.debug(`Calendar ${att.uri} has not confirmed yet`)
-          continue
-        }
-        /* v8 ignore next */
-        logger?.warn(
-          `Failed to query ${att.uri}: ${err instanceof Error ? err.message : String(err)}`
-        )
-      }
+      /* v8 ignore next */
+      logger?.warn(`Failed to query ${uri}: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 

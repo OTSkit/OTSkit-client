@@ -4,12 +4,21 @@ import { http, HttpResponse } from 'msw'
 import { server } from '../mocks/server.js'
 import { OpenTimestampsClient } from '../../src/client.js'
 import { UpgradeError, ValidationError } from '../../src/errors.js'
-import { DetachedTimestampFile, OpSHA256, makePending, makeUnknown } from '@otskit/core'
+import {
+  DetachedTimestampFile,
+  OpAppend,
+  OpSHA256,
+  makeBitcoin,
+  makeLitecoin,
+  makePending,
+  makeUnknown,
+} from '@otskit/core'
 import {
   FAKE_INCOMPLETE_OTS,
   FAKE_COMPLETE_OTS,
   INCOMPLETE_COMMITMENT,
   bitcoinResponseFor,
+  pendingResponseFor,
   BITCOIN_HEIGHT,
 } from '../mocks/handlers.js'
 import { describeProof, recordRequests, recordingLogger } from '../mocks/inspect.js'
@@ -21,14 +30,17 @@ const NOT_YET = 'No calendar has confirmed the timestamp yet (Bitcoin not yet mi
 
 const queryOf = (url: string, hex = COMMITMENT_HEX) => `GET ${url}/timestamp/${hex}`
 
-/** The calendar confirms with Bitcoin, but only for the exact commitment of the pending leaf. */
-const confirms = (url: string) =>
-  http.get(`${url}/timestamp/${COMMITMENT_HEX}`, () => {
-    const b = bitcoinResponseFor(INCOMPLETE_COMMITMENT, BITCOIN_HEIGHT)
-    return HttpResponse.arrayBuffer(
-      b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
-    )
-  })
+const hexOf = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex')
+const bodyOf = (b: Uint8Array) =>
+  HttpResponse.arrayBuffer(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer)
+
+/** The calendar confirms with Bitcoin, but only for this exact commitment. */
+const confirmsFor = (url: string, commitment: Uint8Array) =>
+  http.get(`${url}/timestamp/${hexOf(commitment)}`, () =>
+    bodyOf(bitcoinResponseFor(commitment, BITCOIN_HEIGHT))
+  )
+/** The same, for the commitment of the pending leaf of the shared incomplete proof. */
+const confirms = (url: string) => confirmsFor(url, INCOMPLETE_COMMITMENT)
 const answers = (url: string, status: number) =>
   http.get(`${url}/timestamp/:hex`, () => new HttpResponse(null, { status }))
 
@@ -48,6 +60,9 @@ const client = (logger = recordingLogger()) =>
     resilience: { retries: { enabled: false } },
   })
 const incomplete = () => Buffer.from(FAKE_INCOMPLETE_OTS)
+const proofOver = (fill: number) =>
+  DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(fill))
+const bytesOf = (dtf: DetachedTimestampFile) => Buffer.from(dtf.serializeToBytes())
 
 describe('upgrade() - Integration', () => {
   it('merges the Bitcoin attestation a calendar returns and keeps everything the proof had', async () => {
@@ -181,5 +196,112 @@ describe('upgrade() - Integration', () => {
     const requests = recordRequests()
     await expect(client().upgrade(Buffer.from(dtf.serializeToBytes()))).rejects.toThrow(NOT_YET)
     expect(requests).toEqual([queryOf(ALICE, Buffer.from(leaf.getDigest()).toString('hex'))])
+  })
+
+  describe('what counts as complete', () => {
+    it('a Litecoin attestation does not complete the proof: its pending calendar is still asked', async () => {
+      const dtf = proofOver(0x41)
+      const leaf = dtf.timestamp.add(new OpSHA256())
+      leaf.addAttestation(makePending(ALICE))
+      dtf.timestamp.add(new OpAppend(new Uint8Array([1]))).addAttestation(makeLitecoin(100))
+      server.use(confirmsFor(ALICE, leaf.getDigest()))
+      const requests = recordRequests()
+      const upgraded = await client().upgrade(bytesOf(dtf))
+      expect(requests).toEqual([queryOf(ALICE, hexOf(leaf.getDigest()))])
+      expect(describeProof(upgraded).attestations).toEqual([
+        `bitcoin ${BITCOIN_HEIGHT}`,
+        'litecoin',
+        `pending ${ALICE}`,
+      ])
+    })
+
+    it('a proof with nothing but Litecoin has no calendar to ask and is not upgraded (today: see U2)', async () => {
+      const dtf = proofOver(0x42)
+      dtf.timestamp.add(new OpSHA256()).addAttestation(makeLitecoin(100))
+      const requests = recordRequests()
+      await expect(client().upgrade(bytesOf(dtf))).rejects.toThrow(NOT_YET)
+      expect(requests).toEqual([])
+    })
+
+    it('Bitcoin anywhere in the tree completes it: pending attestations in other branches are not asked', async () => {
+      const dtf = proofOver(0x43)
+      dtf.timestamp.add(new OpSHA256()).addAttestation(makePending(ALICE))
+      dtf.timestamp
+        .add(new OpAppend(new Uint8Array([1])))
+        .add(new OpSHA256())
+        .addAttestation(makeBitcoin(BITCOIN_HEIGHT))
+      const requests = recordRequests()
+      const result = await client().upgrade(bytesOf(dtf))
+      expect(result.equals(bytesOf(dtf))).toBe(true)
+      expect(requests).toEqual([])
+    })
+  })
+
+  describe('which pending attestations are asked', () => {
+    it('asks a pending attestation that sits below another one, each with the commitment of its own node', async () => {
+      const dtf = proofOver(0x44)
+      const upper = dtf.timestamp.add(new OpSHA256())
+      upper.addAttestation(makePending(ALICE))
+      const lower = upper.add(new OpSHA256())
+      lower.addAttestation(makePending(BOB))
+      server.use(answers(ALICE, 404), confirmsFor(BOB, lower.getDigest()))
+      const requests = recordRequests()
+      const upgraded = await client().upgrade(bytesOf(dtf))
+      expect(requests).toEqual([
+        queryOf(ALICE, hexOf(upper.getDigest())),
+        queryOf(BOB, hexOf(lower.getDigest())),
+      ])
+      expect(describeProof(upgraded).attestations).toEqual([
+        `bitcoin ${BITCOIN_HEIGHT}`,
+        `pending ${ALICE}`,
+        `pending ${BOB}`,
+      ])
+    })
+
+    it('asks a pending attestation that sits below a node attested by something else', async () => {
+      const dtf = proofOver(0x45)
+      const upper = dtf.timestamp.add(new OpSHA256())
+      upper.addAttestation(
+        makeUnknown(new Uint8Array([0xde, 0xad, 0, 0, 0, 0, 0, 0]), new Uint8Array(0))
+      )
+      const lower = upper.add(new OpSHA256())
+      lower.addAttestation(makePending(ALICE))
+      server.use(confirmsFor(ALICE, lower.getDigest()))
+      const requests = recordRequests()
+      const upgraded = await client().upgrade(bytesOf(dtf))
+      expect(requests).toEqual([queryOf(ALICE, hexOf(lower.getDigest()))])
+      expect(describeProof(upgraded).attestations).toEqual([
+        `bitcoin ${BITCOIN_HEIGHT}`,
+        `pending ${ALICE}`,
+        'unknown',
+      ])
+    })
+
+    it('keeps a pending attestation that arrives in a response for the next call instead of following it', async () => {
+      const dtf = proofOver(0x46)
+      const leaf = dtf.timestamp.add(new OpSHA256())
+      leaf.addAttestation(makePending(ALICE))
+      const commitment = hexOf(leaf.getDigest())
+      server.use(
+        http.get(`${ALICE}/timestamp/${commitment}`, () =>
+          bodyOf(pendingResponseFor(leaf.getDigest(), BOB))
+        ),
+        answers(BOB, 404)
+      )
+      const first = recordRequests()
+      const partial = await client().upgrade(bytesOf(dtf))
+      expect(first).toEqual([queryOf(ALICE, commitment)])
+      expect(describeProof(partial).attestations).toEqual([`pending ${ALICE}`, `pending ${BOB}`])
+
+      server.use(confirmsFor(BOB, leaf.getDigest()))
+      const second = recordRequests()
+      const upgraded = await client().upgrade(partial)
+      expect(second).toEqual([queryOf(ALICE, commitment), queryOf(BOB, commitment)])
+      expect(describeProof(upgraded).attestations).toEqual([
+        `bitcoin ${BITCOIN_HEIGHT}`,
+        `pending ${ALICE}`,
+        `pending ${BOB}`,
+      ])
+    })
   })
 })
