@@ -8,6 +8,7 @@ const MANIFEST_PATH = resolve(FIXTURES_DIR, 'manifest.json')
 
 const VALID_GROUPS = ['confirmed', 'syntactic', 'invalid', 'compat']
 const HEX64_RE = /^[0-9a-f]{64}$/
+const HEX160_RE = /^[0-9a-f]{160}$/
 
 function safeFixturePath(relativePath) {
   if (typeof relativePath !== 'string' || !relativePath)
@@ -35,8 +36,10 @@ function validateFixture(f, index) {
     if (!HEX64_RE.test(f.original_sha256 ?? '')) throw new Error(`${loc}: original_sha256 must be 64-char lowercase hex`)
     if (!Number.isInteger(f.expected_block_height) || f.expected_block_height <= 0) throw new Error(`${loc}: expected_block_height must be a positive integer`)
     if (!Number.isInteger(f.expected_timestamp) || f.expected_timestamp <= 0) throw new Error(`${loc}: expected_timestamp must be a positive integer`)
-    if (typeof f.expected_merkleroot !== 'string' || !HEX64_RE.test(f.expected_merkleroot))
-      throw new Error(`${loc}: expected_merkleroot must be 64-char lowercase hex`)
+    if (typeof f.expected_block_hash !== 'string' || !HEX64_RE.test(f.expected_block_hash))
+      throw new Error(`${loc}: expected_block_hash must be 64-char lowercase hex`)
+    if (typeof f.expected_raw_header !== 'string' || !HEX160_RE.test(f.expected_raw_header))
+      throw new Error(`${loc}: expected_raw_header must be 160-char lowercase hex (the 80-byte block header)`)
   }
 
   if (f.group === 'invalid' || f.group === 'compat') {

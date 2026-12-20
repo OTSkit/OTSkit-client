@@ -140,6 +140,10 @@ describe('package entry', () => {
     )
   })
 
+  it('does not hand out the block-header check of core, which takes another byte order in each core major', () => {
+    expect(Object.keys(entry)).not.toContain('verifyAgainstBlockheader')
+  })
+
   it('isVerified is true only for a verified result', () => {
     expect(entry.isVerified({ status: 'verified', blockHeight: 1, blockTime: 2 })).toBe(true)
     expect(entry.isVerified({ status: 'pending', reason: 'r' })).toBe(false)

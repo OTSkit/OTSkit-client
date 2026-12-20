@@ -222,9 +222,9 @@ describe('EsploraClient.rawBlockHeader', () => {
 })
 
 describe('verifyTimestampAttestation', () => {
-  const wireRaw = (baseUrl: string, hash: string, header: Uint8Array) => {
+  const wireRaw = (baseUrl: string, hash: string, header: Uint8Array, height = HEIGHT) => {
     server.use(
-      http.get(`${baseUrl}/block-height/${HEIGHT}`, () => HttpResponse.text(hash)),
+      http.get(`${baseUrl}/block-height/${height}`, () => HttpResponse.text(hash)),
       http.get(`${baseUrl}/block/${hash}/header`, () =>
         HttpResponse.text(Buffer.from(header).toString('hex'))
       )
@@ -254,6 +254,43 @@ describe('verifyTimestampAttestation', () => {
     await expect(
       verifyTimestampAttestation(DIGEST, makeBitcoin(HEIGHT), newClient())
     ).rejects.toThrow(/does not match/)
+  })
+
+  // Bitcoin block 358391, as blockstream.info serves it. Its merkle root is not a palindrome,
+  // so this is the test that tells the two byte orders apart.
+  describe('byte order, against a real block', () => {
+    const REAL_HEIGHT = 358391
+    const REAL_HASH = '000000000000000003e892881a8cdcdc117c06d444057c98b6f04a9ee75a2319'
+    const REAL_HEADER = Uint8Array.from(
+      Buffer.from(
+        '02000000b96394585a281b7e5f438fd1c9ed492645a1fd61cb380204000000000000000000' +
+          '7ee445d23ad061af4a36b809501fab1ac4f2d7e7a739817dd0cbb7ec661b8a1e' +
+          '376755f58616186272def6',
+        'hex'
+      )
+    )
+    // What the tree of hello-world.txt.ots commits to: the root as the header stores it.
+    const COMMITMENT = Uint8Array.from(
+      Buffer.from('007ee445d23ad061af4a36b809501fab1ac4f2d7e7a739817dd0cbb7ec661b8a', 'hex')
+    )
+
+    it('accepts the commitment exactly as the proof holds it', async () => {
+      wireRaw(PUBLIC_ESPLORA_URL, REAL_HASH, REAL_HEADER, REAL_HEIGHT)
+      const time = await verifyTimestampAttestation(
+        COMMITMENT,
+        makeBitcoin(REAL_HEIGHT),
+        newClient()
+      )
+      expect(time).toBe(1432827678)
+    })
+
+    it('rejects the same commitment in the order explorers display it', async () => {
+      wireRaw(PUBLIC_ESPLORA_URL, REAL_HASH, REAL_HEADER, REAL_HEIGHT)
+      const displayed = Uint8Array.from(COMMITMENT).reverse()
+      await expect(
+        verifyTimestampAttestation(displayed, makeBitcoin(REAL_HEIGHT), newClient())
+      ).rejects.toThrow(/does not match/)
+    })
   })
 
   it('pending attestation is not on-chain verifiable → throws', async () => {

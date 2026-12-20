@@ -4,9 +4,9 @@
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { DetachedTimestampFile, verifyAgainstBlockheader } from '../../dist/index.js'
+import { DetachedTimestampFile, EsploraClient, verifyTimestampAttestation } from '../../dist/index.js'
 import { loadManifest, FIXTURES_DIR } from '../lib/manifest.mjs'
-import { makeLocalBitcoinProvider } from '../lib/local-bitcoin.mjs'
+import { makeLocalBitcoinTransport, LOCAL_BITCOIN_URL } from '../lib/local-bitcoin.mjs'
 import * as report from '../lib/report.mjs'
 
 async function runConfirmed(f) {
@@ -31,17 +31,15 @@ async function runConfirmed(f) {
   const bitcoinAtts = dtf.timestamp.allAttestations().filter(a => a.attestation.kind === 'bitcoin')
   if (bitcoinAtts.length === 0) throw new Error('No Bitcoin attestation found in proof')
 
-  // 4. Verificar con proveedor local (sin red)
-  const provider = makeLocalBitcoinProvider(f)
+  // 4. Verificar por el mismo camino que producción, con transporte local (sin red)
+  const explorer = new EsploraClient(makeLocalBitcoinTransport(f), { url: LOCAL_BITCOIN_URL })
   let verified = false
   let lastErr
   for (let i = 0; i < bitcoinAtts.length; i++) {
     const { msg, attestation } = bitcoinAtts[i]
     try {
-      const hash = await provider.blockHash(attestation.height)
-      const header = await provider.block(hash)
-      // El digest del árbol es little-endian; el merkleroot de Esplora es big-endian
-      const time = verifyAgainstBlockheader(Uint8Array.from(msg).reverse(), header)
+      // msg va tal cual: es la raíz en el orden en que la guarda la cabecera
+      const time = await verifyTimestampAttestation(msg, attestation, explorer)
       if (time !== f.expected_timestamp) {
         throw new Error(`timestamp mismatch: got ${time}, expected ${f.expected_timestamp}`)
       }
