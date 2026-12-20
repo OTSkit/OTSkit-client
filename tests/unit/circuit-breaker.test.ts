@@ -3,7 +3,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { CircuitBreaker, CircuitState } from '../../src/network/circuit-breaker.js'
-import { CircuitBreakerError } from '../../src/errors.js'
+import { CircuitBreakerError, NetworkError } from '../../src/errors.js'
 import type { CircuitBreakerOptions } from '../../src/types.js'
 
 const KEY = 'https://calendar.example.com'
@@ -71,7 +71,7 @@ describe('CircuitBreaker — closed', () => {
 
   it('errors marked retryable: false (4xx) never open the circuit', async () => {
     const cb = breaker()
-    const notFound = Object.assign(new Error('HTTP 404'), { retryable: false })
+    const notFound = new NetworkError('HTTP 404', { retryable: false })
     for (let i = 0; i < 10; i++) {
       await expect(cb.execute(KEY, () => Promise.reject(notFound))).rejects.toBe(notFound)
     }
@@ -80,7 +80,7 @@ describe('CircuitBreaker — closed', () => {
 
   it('errors marked retryable: true count as failures', async () => {
     const cb = breaker({ failureThreshold: 1 })
-    const unavailable = Object.assign(new Error('HTTP 503'), { retryable: true })
+    const unavailable = new NetworkError('HTTP 503', { retryable: true })
     await expect(cb.execute(KEY, () => Promise.reject(unavailable))).rejects.toBe(unavailable)
     expect(cb.getState(KEY)).toBe(CircuitState.OPEN)
   })
@@ -104,6 +104,7 @@ describe('CircuitBreaker — open', () => {
     const error = await cb.execute(KEY, op).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(CircuitBreakerError)
     expect((error as Error).message).toBe(`Circuit breaker open for calendar: ${KEY}`)
+    expect(error).toHaveProperty('code', 'OTS_CLIENT_CIRCUIT_OPEN')
     expect(op).not.toHaveBeenCalled()
   })
 

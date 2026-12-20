@@ -98,8 +98,7 @@ export class EsploraClient {
       body = JSON.parse(text)
     } catch (err) {
       throw new EsploraResponseError('esplora returned a non-JSON block response', {
-        /* v8 ignore next */
-        ...(err instanceof Error ? { cause: err } : {}),
+        cause: err,
       })
     }
     if (typeof body !== 'object' || body === null) {
@@ -143,7 +142,7 @@ export class EsploraClient {
       data = hexToBytes(hex)
     } catch (cause) {
       throw new EsploraResponseError('esplora returned a non-hex raw block header', {
-        ...(cause instanceof Error ? { cause } : {}),
+        cause,
       })
     }
     if (data.length !== RAW_HEADER_SIZE) {
@@ -174,7 +173,7 @@ export class EsploraClient {
       return new TextDecoder('utf-8', { fatal: true }).decode(data)
     } catch (cause) {
       throw new EsploraResponseError('esplora response contains invalid UTF-8 bytes', {
-        ...(cause instanceof Error ? { cause } : {}),
+        cause,
       })
     }
   }

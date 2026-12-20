@@ -3,6 +3,7 @@
  */
 
 import { RetryOptions, Logger } from '../types.js'
+import { isNotRetryable } from '../errors.js'
 
 /**
  * Calculate delay for next retry attempt
@@ -87,15 +88,13 @@ export async function withRetry<T>(
     return fn()
   }
 
-  let lastError: Error | undefined
-
-  for (let attempt = 1; attempt <= options.maxAttempts; attempt++) {
+  for (let attempt = 1; ; attempt++) {
     try {
       logger?.debug(`Attempt ${attempt}/${options.maxAttempts}`)
       return await fn()
     } catch (error) {
       /* v8 ignore next */
-      lastError = error instanceof Error ? error : new Error(String(error))
+      const lastError = error instanceof Error ? error : new Error(String(error))
 
       // Don't retry if aborted
       if (signal?.aborted) {
@@ -103,13 +102,13 @@ export async function withRetry<T>(
       }
 
       // Don't retry if error is marked as non-retryable (4xx errors)
-      if ((error as { retryable?: boolean }).retryable === false) {
+      if (isNotRetryable(error)) {
         logger?.debug('Error is not retryable (4xx client error), failing immediately')
         throw lastError
       }
 
       // Don't retry on last attempt
-      if (attempt === options.maxAttempts) {
+      if (attempt >= options.maxAttempts) {
         logger?.warn(`All ${options.maxAttempts} attempts failed`)
         throw lastError
       }
@@ -126,7 +125,4 @@ export async function withRetry<T>(
       }
     }
   }
-
-  // This should never happen, but TypeScript needs it
-  throw lastError || new Error('Retry failed')
 }

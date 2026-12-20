@@ -33,7 +33,7 @@ describe('a proof is a Uint8Array', () => {
   it('bytes that are not an .ots file are reported as a bad proof format, with the cause', async () => {
     const error: unknown = await node.upgrade(Buffer.from([1, 2, 3])).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(ValidationError)
-    expect((error as ValidationError).message).toBe('Invalid .ots proof format')
+    expect(error).toHaveProperty('code', 'OTS_CLIENT_INVALID_PROOF')
     expect((error as ValidationError).cause).toBeInstanceOf(Error)
   })
 })

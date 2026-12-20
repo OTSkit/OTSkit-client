@@ -196,7 +196,11 @@ describe('executeRequest — failures become NetworkError', () => {
     const abort = new DOMException('This operation was aborted', 'AbortError')
     const error = await failing(abort)
     expect(error).toBeInstanceOf(NetworkError)
-    expect(error).toMatchObject({ message: 'Request aborted', cause: abort })
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_NETWORK_ERROR',
+      message: 'Request aborted',
+      cause: abort,
+    })
   })
 
   it('an error mentioning "timeout" is reported as "Request timeout"', async () => {
@@ -222,7 +226,10 @@ describe('executeRequest — failures become NetworkError', () => {
   it('a thrown non-Error is reported as "Unknown network error"', async () => {
     const error = await failing('just a string')
     expect(error).toBeInstanceOf(NetworkError)
-    expect(error).toMatchObject({ message: 'Unknown network error' })
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_NETWORK_ERROR',
+      message: 'Unknown network error',
+    })
   })
 
   it('a NetworkError thrown by fetch itself is passed through untouched', async () => {

@@ -6,7 +6,12 @@ import { readCalendarTree } from '../core/timestamp-tree.js'
 import { bytesToHex } from '../utils/hex.js'
 import { ResilientNetworkLayer } from './resilience.js'
 import { Logger } from '../types.js'
-import { CommitmentNotFoundError, CalendarResponseTooLargeError, NetworkError } from '../errors.js'
+import {
+  CommitmentNotFoundError,
+  CalendarResponseTooLargeError,
+  NetworkError,
+  ValidationError,
+} from '../errors.js'
 
 /** Maximum response size from a calendar server (DoS defense). */
 export const MAX_CALENDAR_RESPONSE_SIZE = 10000
@@ -14,10 +19,10 @@ export const MAX_CALENDAR_RESPONSE_SIZE = 10000
 /** Validates a commitment at the boundary (fail-closed): Uint8Array of reasonable length. */
 function assertCommitment(bytes: Uint8Array): void {
   if (!(bytes instanceof Uint8Array)) {
-    throw new TypeError('commitment must be a Uint8Array')
+    throw new ValidationError('commitment must be a Uint8Array')
   }
   if (bytes.length === 0 || bytes.length > 64) {
-    throw new RangeError(`commitment length ${bytes.length} is out of range (1..64)`)
+    throw new ValidationError(`commitment length ${bytes.length} is out of range (1..64)`)
   }
 }
 
@@ -67,9 +72,7 @@ export class CalendarClient {
       if (err instanceof NetworkError && err.status === 404) {
         throw new CommitmentNotFoundError(
           `calendar ${this.url} has no timestamp for the commitment yet`,
-          {
-            cause: err,
-          }
+          { cause: err, status: 404, retryable: false }
         )
       }
       throw err
@@ -84,7 +87,15 @@ export class CalendarClient {
         `calendar response of ${data.length} bytes exceeds limit ${MAX_CALENDAR_RESPONSE_SIZE}`
       )
     }
-    return readCalendarTree(data, commitment)
+    try {
+      return readCalendarTree(data, commitment)
+    } catch (cause) {
+      // The parser's error says what is wrong with the bytes; this one says whose bytes they are.
+      throw new NetworkError(`calendar ${this.url} answered with bytes that are not a timestamp`, {
+        cause,
+        code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE',
+      })
+    }
   }
 }
 
@@ -151,12 +162,12 @@ export class UrlWhitelist {
    */
   add(url: string): void {
     if (typeof url !== 'string') {
-      throw new TypeError('UrlWhitelist: URL must be a string')
+      throw new ValidationError('UrlWhitelist: URL must be a string')
     }
     if (url.startsWith('http://') || url.startsWith('https://')) {
       const pattern = parseWhitelistPattern(url)
       if (pattern === undefined) {
-        throw new TypeError(`UrlWhitelist: invalid or unsupported pattern: "${url}"`)
+        throw new ValidationError(`UrlWhitelist: invalid or unsupported pattern: "${url}"`)
       }
       this.#patterns.set(url, pattern)
     } else {

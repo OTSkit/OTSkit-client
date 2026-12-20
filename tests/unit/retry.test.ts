@@ -3,6 +3,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { withRetry } from '../../src/network/retry.js'
+import { NetworkError } from '../../src/errors.js'
 import type { RetryOptions } from '../../src/types.js'
 
 type Backoff = RetryOptions['backoff']
@@ -80,7 +81,7 @@ describe('withRetry — attempts', () => {
   })
 
   it('does not retry an error marked retryable: false', async () => {
-    const clientError = Object.assign(new Error('HTTP 404'), { retryable: false })
+    const clientError = new NetworkError('HTTP 404', { retryable: false })
     const fn = vi.fn(() => Promise.reject(clientError))
     const log = logger()
     const { error } = await settle(withRetry(fn, options(), log))
@@ -92,24 +93,32 @@ describe('withRetry — attempts', () => {
   })
 
   it('needs no logger to stop at a non-retryable error', async () => {
-    const clientError = Object.assign(new Error('HTTP 404'), { retryable: false })
+    const clientError = new NetworkError('HTTP 404', { retryable: false })
     const { error } = await settle(withRetry(() => Promise.reject(clientError), options()))
     expect(error).toBe(clientError)
   })
 
   it('retries an error marked retryable: true like any other', async () => {
-    const serverError = Object.assign(new Error('HTTP 503'), { retryable: true })
+    const serverError = new NetworkError('HTTP 503', { retryable: true })
     const fn = vi.fn(() => Promise.reject(serverError))
     await settle(withRetry(fn, options({}, 2)))
     expect(fn).toHaveBeenCalledTimes(2)
   })
 
-  it('called directly with maxAttempts 0 never runs the operation', async () => {
+  it('called directly with maxAttempts 0 runs the operation once', async () => {
     // The public options reject 0; this is the internal function's own answer.
-    const fn = vi.fn(() => Promise.resolve('ok'))
+    const fn = vi.fn(() => Promise.reject(new Error('down')))
     const { error } = await settle(withRetry(fn, options({}, 0)))
-    expect(error).toEqual(new Error('Retry failed'))
-    expect(fn).not.toHaveBeenCalled()
+    expect(error).toEqual(new Error('down'))
+    expect(fn).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries when what was thrown is not an object, and ends with it wrapped as text', async () => {
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- the case under test
+    const fn = vi.fn(() => Promise.reject(null))
+    const { error } = await settle(withRetry(fn, options({}, 2)))
+    expect(error).toEqual(new Error('null'))
+    expect(fn).toHaveBeenCalledTimes(2)
   })
 
   it('logs each attempt and each wait', async () => {

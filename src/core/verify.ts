@@ -39,7 +39,8 @@ export async function orchestrateVerify(
     detached = DetachedTimestampFile.deserialize(proofBytes)
   } catch (cause) {
     throw new ValidationError('Invalid .ots proof format', {
-      ...(cause instanceof Error ? { cause } : {}),
+      cause,
+      code: 'OTS_CLIENT_INVALID_PROOF',
     })
   }
 

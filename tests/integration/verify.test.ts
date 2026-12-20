@@ -278,7 +278,7 @@ describe('verify() — arguments and logging', () => {
       .verify(Buffer.from([0xff, 0xff, 0xff]))
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(ValidationError)
-    expect((error as Error).message).toBe('Invalid .ots proof format')
+    expect(error).toHaveProperty('code', 'OTS_CLIENT_INVALID_PROOF')
     expect((error as ValidationError).cause).toBeInstanceOf(Error)
   })
 

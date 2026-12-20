@@ -75,6 +75,7 @@ describe('upgrade() - Integration', () => {
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(UpgradeError)
     expect((error as Error).message).toBe(NOT_YET)
+    expect(error).toHaveProperty('code', 'OTS_CLIENT_UPGRADE_FAILED')
     expect(requests).toEqual([queryOf(ALICE), queryOf(BOB)])
   })
 
@@ -96,6 +97,7 @@ describe('upgrade() - Integration', () => {
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(UpgradeError)
     expect((error as Error).message).toBe(NOT_YET)
+    expect(error).toHaveProperty('code', 'OTS_CLIENT_UPGRADE_FAILED')
     expect(requests).toEqual([queryOf(ALICE), queryOf(BOB)])
     expect(logger.lines.filter((l) => l.startsWith('warn'))).toEqual([
       `warn: Failed to query ${ALICE}: HTTP 503: Service Unavailable`,
@@ -137,7 +139,7 @@ describe('upgrade() - Integration', () => {
       .upgrade(Buffer.from('invalid binary data'))
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(ValidationError)
-    expect((error as Error).message).toBe('Invalid .ots proof format')
+    expect(error).toHaveProperty('code', 'OTS_CLIENT_INVALID_PROOF')
     expect((error as ValidationError).cause).toBeInstanceOf(Error)
   })
 

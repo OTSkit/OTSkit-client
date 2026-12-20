@@ -72,7 +72,12 @@ describe('ResilientNetworkLayer — HTTP status', () => {
         new ResilientNetworkLayer(constantRetries(3)).request(CAL, REQUEST)
       )
       expect(error).toBeInstanceOf(NetworkError)
-      expect(error).toMatchObject({ message: `HTTP ${code}: Nope`, status: code, retryable: false })
+      expect(error).toMatchObject({
+        code: 'OTS_CLIENT_HTTP_ERROR',
+        message: `HTTP ${code}: Nope`,
+        status: code,
+        retryable: false,
+      })
       expect(fetch).toHaveBeenCalledTimes(1)
     }
   )
@@ -85,7 +90,11 @@ describe('ResilientNetworkLayer — HTTP status', () => {
         new ResilientNetworkLayer(constantRetries(3)).request(CAL, REQUEST)
       )
       expect(error).toBeInstanceOf(NetworkError)
-      expect(error).toMatchObject({ message: `HTTP ${code}: Later`, status: code })
+      expect(error).toMatchObject({
+        code: 'OTS_CLIENT_HTTP_ERROR',
+        message: `HTTP ${code}: Later`,
+        status: code,
+      })
       expect(error).not.toHaveProperty('retryable')
       expect(fetch).toHaveBeenCalledTimes(3)
     }

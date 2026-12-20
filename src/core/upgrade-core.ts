@@ -36,8 +36,8 @@ export async function upgradeProofBytes(
     detached = DetachedTimestampFile.deserialize(proof)
   } catch (error) {
     throw new ValidationError('Invalid .ots proof format', {
-      /* v8 ignore next */
-      ...(error instanceof Error ? { cause: error } : {}),
+      cause: error,
+      code: 'OTS_CLIENT_INVALID_PROOF',
     })
   }
 

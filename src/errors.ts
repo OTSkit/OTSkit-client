@@ -1,29 +1,80 @@
 /**
- * Custom error classes for the OpenTimestamps Client SDK
+ * Error classes of the OpenTimestamps Client SDK.
  */
 
-/** Base class for all SDK-specific errors */
-export class OpenTimestampsClientError extends Error {
-  public readonly cause?: Error
+/**
+ * Stable identifier of a failure. It is the contract: a code keeps its meaning within a major
+ * version, while `message` is a diagnostic for people and may change in any release. New codes
+ * may be added in a minor version, so keep a default branch.
+ *
+ * The code says what failed for the caller of this SDK. When the failure started somewhere else
+ * (the proof parser of `@otskit/core`, `fetch`, DNS), that error is in `cause`, with its own
+ * code if it has one. `error.code` also works where `instanceof` does not: between the `import`
+ * and `require()` builds, between two installed copies and after a bundler renames the classes.
+ */
+export type ClientErrorCode =
+  /** An argument or option of the call is wrong. */
+  | 'OTS_CLIENT_INVALID_ARGUMENT'
+  /** The bytes given as a proof are not a readable .ots file. `cause` is the parser's error. */
+  | 'OTS_CLIENT_INVALID_PROOF'
+  /** A calendar URL is malformed, not http(s), carries credentials or points to a private address. */
+  | 'OTS_CLIENT_CALENDAR_URL_REJECTED'
+  /** The hostname of a calendar URL could not be resolved. */
+  | 'OTS_CLIENT_DNS_LOOKUP_FAILED'
+  /** The request got no response: connection, abort or time limit. */
+  | 'OTS_CLIENT_NETWORK_ERROR'
+  /** The server answered with an error status, available in `status`. */
+  | 'OTS_CLIENT_HTTP_ERROR'
+  /** The circuit breaker of that server is open; nothing was sent. */
+  | 'OTS_CLIENT_CIRCUIT_OPEN'
+  /** The calendar does not know the commitment yet (HTTP 404). */
+  | 'OTS_CLIENT_COMMITMENT_NOT_FOUND'
+  /** The response is larger than allowed. */
+  | 'OTS_CLIENT_RESPONSE_TOO_LARGE'
+  /** The calendar answered with bytes that are not a timestamp. `cause` is the parser's error. */
+  | 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE'
+  /** The block explorer answered with something that is not what was asked for. */
+  | 'OTS_CLIENT_INVALID_ESPLORA_RESPONSE'
+  /** Too few calendars accepted the digest. */
+  | 'OTS_CLIENT_STAMP_FAILED'
+  /** The proof could not be upgraded. */
+  | 'OTS_CLIENT_UPGRADE_FAILED'
 
-  constructor(message: string, options?: { cause?: Error }) {
-    super(message)
-    this.name = this.constructor.name
-    if (options?.cause !== undefined)
-      this.cause = options.cause
-      // captureStackTrace is a V8-only API absent from the DOM lib; access it defensively so the
-      // browser type-check (no @types/node) passes while staying a no-op in engines that lack it.
-    ;(
-      Error as { captureStackTrace?: (target: object, ctor?: unknown) => void }
-    ).captureStackTrace?.(this, this.constructor)
+/** What every error of this SDK accepts besides its message. */
+export interface ClientErrorOptions {
+  /** Whatever was caught. Any value, not only an `Error`. */
+  cause?: unknown
+  /** A narrower code than the default of the class. */
+  code?: ClientErrorCode
+}
+
+/**
+ * Base class for all SDK-specific errors. `name` and `code` are written out as literals, so
+ * they survive a minifier that renames the classes.
+ */
+export abstract class OpenTimestampsClientError extends Error {
+  abstract override readonly name: string
+  readonly code: ClientErrorCode
+
+  constructor(message: string, code: ClientErrorCode, options?: ClientErrorOptions) {
+    // Only forward a cause that was given: `{ cause: undefined }` would create the property.
+    super(message, options && 'cause' in options ? { cause: options.cause } : undefined)
+    this.code = options?.code ?? code
   }
 }
 
-/** Error during input validation */
-export class ValidationError extends OpenTimestampsClientError {}
+/** A wrong argument, option, URL or proof file. */
+export class ValidationError extends OpenTimestampsClientError {
+  override readonly name = 'ValidationError'
+
+  constructor(message: string, options?: ClientErrorOptions) {
+    super(message, 'OTS_CLIENT_INVALID_ARGUMENT', options)
+  }
+}
 
 /** Error during stamp operation */
 export class StampError extends OpenTimestampsClientError {
+  override readonly name = 'StampError'
   public readonly successfulSubmissions: Array<{ calendar: string; proof?: Uint8Array }>
   public readonly failedSubmissions: Array<{ calendar: string; error: Error }>
 
@@ -31,59 +82,104 @@ export class StampError extends OpenTimestampsClientError {
     message: string,
     successful: Array<{ calendar: string; proof?: Uint8Array }>,
     failed: Array<{ calendar: string; error: Error }>,
-    options?: { cause?: Error }
+    options?: ClientErrorOptions
   ) {
-    super(message, options)
+    super(message, 'OTS_CLIENT_STAMP_FAILED', options)
     this.successfulSubmissions = successful
     this.failedSubmissions = failed
   }
 }
 
 /** Error during upgrade operation */
-export class UpgradeError extends OpenTimestampsClientError {}
+export class UpgradeError extends OpenTimestampsClientError {
+  override readonly name = 'UpgradeError'
+
+  constructor(message: string, options?: ClientErrorOptions) {
+    super(message, 'OTS_CLIENT_UPGRADE_FAILED', options)
+  }
+}
+
+export interface NetworkErrorOptions extends ClientErrorOptions {
+  status?: number
+  retryable?: boolean
+}
 
 /** Network-related error (timeout, all retries failed, etc.) */
 export class NetworkError extends OpenTimestampsClientError {
+  override readonly name: string = 'NetworkError'
   /** HTTP status code when the failure originates from an HTTP response. */
-  public readonly status?: number
+  declare public readonly status?: number
+  /**
+   * `false` when repeating the same request cannot help (a 4xx answer). Absent when the SDK
+   * does not know.
+   */
+  declare public readonly retryable?: boolean
 
-  constructor(message: string, options?: { cause?: Error; status?: number }) {
-    super(message, options)
+  constructor(
+    message: string,
+    options?: NetworkErrorOptions,
+    code: ClientErrorCode = 'OTS_CLIENT_NETWORK_ERROR'
+  ) {
+    super(message, code, options)
     if (options?.status !== undefined) this.status = options.status
+    if (options?.retryable !== undefined) this.retryable = options.retryable
   }
+}
+
+/** True when the error says that repeating the request cannot help. */
+export function isNotRetryable(error: unknown): boolean {
+  return error instanceof NetworkError && error.retryable === false
 }
 
 /** Circuit breaker is open, request rejected */
 export class CircuitBreakerError extends NetworkError {
+  override readonly name = 'CircuitBreakerError'
+
   constructor(calendar: string) {
-    super(`Circuit breaker open for calendar: ${calendar}`)
+    super(`Circuit breaker open for calendar: ${calendar}`, undefined, 'OTS_CLIENT_CIRCUIT_OPEN')
   }
 }
 
 /** The calendar does not yet know the queried commitment (HTTP 404). */
-export class CommitmentNotFoundError extends NetworkError {}
+export class CommitmentNotFoundError extends NetworkError {
+  override readonly name = 'CommitmentNotFoundError'
+
+  constructor(message: string, options?: NetworkErrorOptions) {
+    super(message, options, 'OTS_CLIENT_COMMITMENT_NOT_FOUND')
+  }
+}
 
 /** The calendar response exceeds the allowed size limit (DoS defense). */
-export class CalendarResponseTooLargeError extends NetworkError {}
+export class CalendarResponseTooLargeError extends NetworkError {
+  override readonly name = 'CalendarResponseTooLargeError'
+
+  constructor(message: string, options?: NetworkErrorOptions) {
+    super(message, options, 'OTS_CLIENT_RESPONSE_TOO_LARGE')
+  }
+}
 
 /** Invalid Esplora response: empty, non-JSON, malformed, or too large (DoS defense). */
-export class EsploraResponseError extends NetworkError {}
+export class EsploraResponseError extends NetworkError {
+  override readonly name = 'EsploraResponseError'
+
+  constructor(message: string, options?: NetworkErrorOptions) {
+    super(message, options, 'OTS_CLIENT_INVALID_ESPLORA_RESPONSE')
+  }
+}
 
 /** Response exceeds the allowed byte limit (DoS defense). */
 export class SizeLimitExceededError extends NetworkError {
+  override readonly name = 'SizeLimitExceededError'
   public readonly maxBytes: number
-  public readonly actualBytes?: number
+  declare public readonly actualBytes?: number
 
-  constructor(
-    maxBytes: number,
-    actualBytes?: number,
-    options?: { cause?: Error; status?: number }
-  ) {
+  constructor(maxBytes: number, actualBytes?: number, options?: NetworkErrorOptions) {
     super(
       actualBytes === undefined
         ? `Response size exceeds limit of ${maxBytes} bytes`
         : `Response size ${actualBytes} bytes exceeds limit of ${maxBytes} bytes`,
-      options
+      options,
+      'OTS_CLIENT_RESPONSE_TOO_LARGE'
     )
     this.maxBytes = maxBytes
     if (actualBytes !== undefined) this.actualBytes = actualBytes

@@ -13,6 +13,10 @@ import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { ValidationError } from '../errors.js'
 
+function urlRejected(message: string): ValidationError {
+  return new ValidationError(message, { code: 'OTS_CLIENT_CALENDAR_URL_REJECTED' })
+}
+
 interface BlockedCidr4 {
   readonly network: number
   readonly mask: number
@@ -48,7 +52,7 @@ function assertNotPrivateIPv4(ip: string, calendarUrl: string): void {
   for (const cidr of BLOCKED_CIDRS_V4) {
     // >>> 0 normalizes to uint32 so comparisons work for networks >= 128.0.0.0
     if ((n & cidr.mask) >>> 0 === cidr.network) {
-      throw new ValidationError(
+      throw urlRejected(
         `Calendar URL "${calendarUrl}" resolves to a private/reserved IPv4 address ` +
           `(${ip} — ${cidr.label}). Set allowPrivateCalendars: true to override.`
       )
@@ -75,7 +79,7 @@ function assertNotPrivateIPv6(ip: string, calendarUrl: string): void {
   const lower = ip.toLowerCase()
   for (const { prefix, label } of BLOCKED_IPV6_PREFIXES) {
     if (lower === prefix || lower.startsWith(prefix)) {
-      throw new ValidationError(
+      throw urlRejected(
         `Calendar URL "${calendarUrl}" resolves to a private/reserved IPv6 address ` +
           `(${ip} — ${label}). Set allowPrivateCalendars: true to override.`
       )
@@ -98,15 +102,15 @@ export async function assertSafeCalendarUrl(
   try {
     parsed = new URL(url)
   } catch {
-    throw new ValidationError(`Calendar URL is not valid: "${url}"`)
+    throw urlRejected(`Calendar URL is not valid: "${url}"`)
   }
 
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new ValidationError(`Calendar URL must use http or https: "${url}"`)
+    throw urlRejected(`Calendar URL must use http or https: "${url}"`)
   }
 
   if (parsed.username || parsed.password) {
-    throw new ValidationError(`Calendar URL must not contain embedded credentials: "${url}"`)
+    throw urlRejected(`Calendar URL must not contain embedded credentials: "${url}"`)
   }
 
   if (options.allowPrivate) return
@@ -132,12 +136,15 @@ export async function assertSafeCalendarUrl(
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err)
     throw new ValidationError(
-      `Calendar URL hostname "${hostname}" could not be resolved: ${message}`
+      `Calendar URL hostname "${hostname}" could not be resolved: ${message}`,
+      { cause: err, code: 'OTS_CLIENT_DNS_LOOKUP_FAILED' }
     )
   }
 
   if (addresses.length === 0) {
-    throw new ValidationError(`Calendar URL hostname "${hostname}" resolved to no addresses`)
+    throw new ValidationError(`Calendar URL hostname "${hostname}" resolved to no addresses`, {
+      code: 'OTS_CLIENT_DNS_LOOKUP_FAILED',
+    })
   }
 
   for (const { address, family } of addresses) {

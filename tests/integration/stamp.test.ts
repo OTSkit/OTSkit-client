@@ -113,6 +113,23 @@ describe('stamp() - Integration', () => {
     }
   })
 
+  it('a calendar that answers with bytes that are not a timestamp is a failed submission of that calendar, with the parser error as cause', async () => {
+    const garbage = () => HttpResponse.arrayBuffer(Uint8Array.of(0x55, 0x55, 0x55).buffer)
+    server.use(http.post(`${ALICE}/digest`, garbage), http.post(`${BOB}/digest`, garbage))
+    const error = await clientWith([ALICE, BOB])
+      .stamp(TEST_HASH)
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(StampError)
+    expect(error).toHaveProperty('code', 'OTS_CLIENT_STAMP_FAILED')
+    for (const { error: failure } of (error as StampError).failedSubmissions) {
+      expect(failure).toBeInstanceOf(NetworkError)
+      expect(failure).toMatchObject({
+        code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE',
+        cause: { name: 'UnknownOperationError' },
+      })
+    }
+  })
+
   it('minimumSuccessfulSubmissions 3 is met by exactly 3 successes', async () => {
     server.use(down(CATALLAXY))
     const proof = await clientWith(ALL, { minimumSuccessfulSubmissions: 3 }).stamp(TEST_HASH)

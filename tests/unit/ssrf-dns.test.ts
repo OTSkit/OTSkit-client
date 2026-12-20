@@ -51,19 +51,24 @@ describe('assertSafeCalendarUrl — hostnames are resolved', () => {
   })
 
   it('rejects a hostname that cannot be resolved, quoting the resolver error', async () => {
-    resolver.mockRejectedValue(new Error('getaddrinfo ENOTFOUND calendar.example.com'))
-    await expect(check()).rejects.toThrow(
-      new ValidationError(
-        'Calendar URL hostname "calendar.example.com" could not be resolved: getaddrinfo ENOTFOUND calendar.example.com'
-      )
-    )
+    const notFound = new Error('getaddrinfo ENOTFOUND calendar.example.com')
+    resolver.mockRejectedValue(notFound)
+    const error = await check().catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(ValidationError)
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_DNS_LOOKUP_FAILED',
+      message:
+        'Calendar URL hostname "calendar.example.com" could not be resolved: getaddrinfo ENOTFOUND calendar.example.com',
+    })
+    expect((error as ValidationError).cause).toBe(notFound)
   })
 
   it('rejects a hostname that resolves to no address', async () => {
     resolvesTo()
-    await expect(check()).rejects.toThrow(
-      new ValidationError('Calendar URL hostname "calendar.example.com" resolved to no addresses')
-    )
+    await expect(check()).rejects.toMatchObject({
+      code: 'OTS_CLIENT_DNS_LOOKUP_FAILED',
+      message: 'Calendar URL hostname "calendar.example.com" resolved to no addresses',
+    })
   })
 
   it.each([

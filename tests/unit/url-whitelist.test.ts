@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { UrlWhitelist, DEFAULT_CALENDAR_WHITELIST } from '../../src/network/calendar.js'
+import { ValidationError } from '../../src/errors.js'
 
 describe('UrlWhitelist', () => {
   it('a subdomain wildcard accepts exactly one host label', () => {
@@ -83,11 +84,11 @@ describe('UrlWhitelist', () => {
 
   it('add throws when the entry is not a string', () => {
     // @ts-expect-error intentional invalid input
-    expect(() => new UrlWhitelist([123])).toThrow(TypeError)
+    expect(() => new UrlWhitelist([123])).toThrow(ValidationError)
   })
 
   it('add throws when the pattern is structurally invalid', () => {
-    expect(() => new UrlWhitelist(['https://not-*-valid.example.com'])).toThrow(TypeError)
+    expect(() => new UrlWhitelist(['https://not-*-valid.example.com'])).toThrow(ValidationError)
   })
 
   it('toString lists the entries', () => {

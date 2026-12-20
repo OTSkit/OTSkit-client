@@ -11,6 +11,7 @@ import {
   CalendarResponseTooLargeError,
   CommitmentNotFoundError,
   NetworkError,
+  ValidationError,
 } from '../../src/errors.js'
 import { ResilientNetworkLayer } from '../../src/network/resilience.js'
 import { bitcoinResponseFor, pendingResponseFor } from '../mocks/handlers.js'
@@ -93,6 +94,7 @@ describe('CalendarClient.submit', () => {
       .catch((e: unknown) => e)
     expect(tooLarge).toBeInstanceOf(CalendarResponseTooLargeError)
     expect((tooLarge as Error).message).toBe('calendar response of 10001 bytes exceeds limit 10000')
+    expect(tooLarge).toHaveProperty('code', 'OTS_CLIENT_RESPONSE_TOO_LARGE')
 
     respondWith(10_000) // within the limit: it now fails as a malformed timestamp instead
     const malformed = await newClient()
@@ -110,19 +112,24 @@ describe('CalendarClient.submit', () => {
     const error = await newClient()
       .submit(DIGEST)
       .catch((e: unknown) => e)
-    expect((error as Error).name).toBe('TrailingGarbageError')
+    expect(error).toBeInstanceOf(NetworkError)
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE',
+      cause: { name: 'TrailingGarbageError' },
+    })
   })
 
   it.each([
-    ['an array', [1, 2, 3], TypeError, 'commitment must be a Uint8Array'],
-    ['empty', new Uint8Array(0), RangeError, 'commitment length 0 is out of range (1..64)'],
-    ['65 bytes', new Uint8Array(65), RangeError, 'commitment length 65 is out of range (1..64)'],
-  ])('rejects a commitment that is %s without any request', async (_w, value, type, message) => {
+    ['an array', [1, 2, 3], 'commitment must be a Uint8Array'],
+    ['empty', new Uint8Array(0), 'commitment length 0 is out of range (1..64)'],
+    ['65 bytes', new Uint8Array(65), 'commitment length 65 is out of range (1..64)'],
+  ])('rejects a commitment that is %s without any request', async (_w, value, message) => {
     const requests = recordRequests()
     const error = await newClient()
       .submit(value as Uint8Array)
       .catch((e: unknown) => e)
-    expect(error).toBeInstanceOf(type)
+    expect(error).toBeInstanceOf(ValidationError)
+    expect(error).toHaveProperty('code', 'OTS_CLIENT_INVALID_ARGUMENT')
     expect((error as Error).message).toBe(message)
     expect(requests).toEqual([])
   })
@@ -183,7 +190,11 @@ describe('CalendarClient.getTimestamp', () => {
     const error = await newClient()
       .getTimestamp(DIGEST)
       .catch((e: unknown) => e)
-    expect((error as Error).name).toBe('TrailingGarbageError')
+    expect(error).toBeInstanceOf(NetworkError)
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE',
+      cause: { name: 'TrailingGarbageError' },
+    })
   })
 
   it('rejects a response cut short before the end of the timestamp', async () => {
@@ -192,7 +203,11 @@ describe('CalendarClient.getTimestamp', () => {
     const error = await newClient()
       .getTimestamp(DIGEST)
       .catch((e: unknown) => e)
-    expect((error as Error).name).toBe('TruncatedStreamError')
+    expect(error).toBeInstanceOf(NetworkError)
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE',
+      cause: { name: 'TruncatedStreamError' },
+    })
   })
 
   it('404 → CommitmentNotFoundError that names the calendar and keeps the HTTP error as cause', async () => {
@@ -202,7 +217,15 @@ describe('CalendarClient.getTimestamp', () => {
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(CommitmentNotFoundError)
     expect((error as Error).message).toBe(`calendar ${CAL} has no timestamp for the commitment yet`)
-    expect((error as CommitmentNotFoundError).cause).toMatchObject({ status: 404 })
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_COMMITMENT_NOT_FOUND',
+      status: 404,
+      retryable: false,
+    })
+    expect((error as CommitmentNotFoundError).cause).toMatchObject({
+      code: 'OTS_CLIENT_HTTP_ERROR',
+      status: 404,
+    })
   })
 
   it.each([400, 500, 503])(

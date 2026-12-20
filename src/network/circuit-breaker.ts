@@ -3,7 +3,7 @@
  */
 
 import { CircuitBreakerOptions, Logger } from '../types.js'
-import { CircuitBreakerError } from '../errors.js'
+import { CircuitBreakerError, isNotRetryable } from '../errors.js'
 
 export enum CircuitState {
   CLOSED = 'CLOSED',
@@ -68,8 +68,7 @@ export class CircuitBreaker {
     } catch (error) {
       // 4xx semantic errors (e.g., "commitment not found yet") are not infrastructure
       // failures — they must not open the circuit against an otherwise healthy calendar.
-      const is4xx = error instanceof Error && (error as { retryable?: boolean }).retryable === false
-      if (!is4xx) {
+      if (!isNotRetryable(error)) {
         this.onFailure(key, circuit)
       }
       throw error

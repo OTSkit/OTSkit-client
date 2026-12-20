@@ -1,5 +1,9 @@
 import { ValidationError } from '../errors.js'
 
+function urlRejected(message: string): ValidationError {
+  return new ValidationError(message, { code: 'OTS_CLIENT_CALENDAR_URL_REJECTED' })
+}
+
 /**
  * Browser URL guard: DNS/IP resolution is impossible and meaningless in a browser
  * (CORS is the trust boundary), so this validates only URL structure. Callers must
@@ -11,12 +15,12 @@ export async function assertSafeCalendarUrlStructural(url: string): Promise<void
   try {
     parsed = new URL(url)
   } catch {
-    throw new ValidationError(`Calendar URL is not valid: "${url}"`)
+    throw urlRejected(`Calendar URL is not valid: "${url}"`)
   }
   if (parsed.protocol !== 'https:') {
-    throw new ValidationError(`Calendar URL must use https: "${url}"`)
+    throw urlRejected(`Calendar URL must use https: "${url}"`)
   }
   if (parsed.username || parsed.password) {
-    throw new ValidationError(`Calendar URL must not contain embedded credentials: "${url}"`)
+    throw urlRejected(`Calendar URL must not contain embedded credentials: "${url}"`)
   }
 }

@@ -66,16 +66,16 @@ export class ResilientNetworkLayer {
               if (!response.ok) {
                 // 4xx = client error, don't retry
                 if (response.status >= 400 && response.status < 500) {
-                  const error = new NetworkError(
-                    `HTTP ${response.status}: ${response.statusText}`,
-                    { status: response.status }
-                  )
-                  ;(error as { retryable?: boolean }).retryable = false
-                  throw error
+                  throw new NetworkError(`HTTP ${response.status}: ${response.statusText}`, {
+                    code: 'OTS_CLIENT_HTTP_ERROR',
+                    status: response.status,
+                    retryable: false,
+                  })
                 }
 
                 // 5xx or other = server error, retryable
                 throw new NetworkError(`HTTP ${response.status}: ${response.statusText}`, {
+                  code: 'OTS_CLIENT_HTTP_ERROR',
                   status: response.status,
                 })
               }
