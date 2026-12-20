@@ -1,5 +1,6 @@
 import js from '@eslint/js'
 import tseslint from 'typescript-eslint'
+import vitest from '@vitest/eslint-plugin'
 
 // Node globals the plain JavaScript files use. e2e/ and scripts/ are not type-checked yet.
 const nodeGlobals = Object.fromEntries(
@@ -42,6 +43,16 @@ export default tseslint.config(
       '@typescript-eslint/no-unsafe-argument': 'off',
       '@typescript-eslint/no-unsafe-assignment': 'off',
       '@typescript-eslint/require-await': 'off',
+    },
+  },
+  {
+    // A test that cannot fail is worse than no test: every test asserts, and every expected
+    // throw names what it expects.
+    files: ['tests/**/*.test.ts'],
+    plugins: { vitest },
+    rules: {
+      ...vitest.configs.recommended.rules,
+      'vitest/require-to-throw-message': 'error',
     },
   },
   {

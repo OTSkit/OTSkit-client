@@ -44,6 +44,8 @@ describe('hashFile', () => {
   })
 
   it('rejects for a non-existent file', async () => {
-    await expect(hashFile('/does/not/exist/otskit-test.txt')).rejects.toThrow()
+    await expect(hashFile('/does/not/exist/otskit-test.txt')).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
   })
 })

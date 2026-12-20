@@ -21,12 +21,12 @@ describe('hexToBytes', () => {
   })
 
   it('rejects odd-length input', () => {
-    expect(() => hexToBytes('abc')).toThrow()
+    expect(() => hexToBytes('abc')).toThrow('Invalid hex string')
   })
 
   it('rejects non-hex characters', () => {
-    expect(() => hexToBytes('zz')).toThrow()
-    expect(() => hexToBytes('gg')).toThrow()
+    expect(() => hexToBytes('zz')).toThrow('Invalid hex string')
+    expect(() => hexToBytes('gg')).toThrow('Invalid hex string')
   })
 })
 

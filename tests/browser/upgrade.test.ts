@@ -11,44 +11,51 @@ import {
   bitcoinResponseFor,
   BITCOIN_HEIGHT,
 } from '../mocks/handlers.js'
+import { describeProof, recordRequests, recordingLogger } from '../mocks/inspect.js'
 
 const ALICE = 'https://alice.btc.calendar.opentimestamps.org'
-const arrayBufferOf = (b: Uint8Array) =>
-  b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
-const completeFromCalendar = (url: string) =>
-  http.get(`${url}/timestamp/:hex`, () =>
-    HttpResponse.arrayBuffer(
-      arrayBufferOf(bitcoinResponseFor(INCOMPLETE_COMMITMENT, BITCOIN_HEIGHT)),
-      {
-        status: 200,
-        headers: { 'Content-Type': 'application/octet-stream' },
-      }
-    )
-  )
+const BOB = 'https://bob.btc.calendar.opentimestamps.org'
+const COMMITMENT_HEX = Buffer.from(INCOMPLETE_COMMITMENT).toString('hex')
 
-const bytesEqual = (a: Uint8Array, b: Uint8Array) =>
-  a.length === b.length && a.every((v, i) => v === b[i])
+const confirms = (url: string) =>
+  http.get(`${url}/timestamp/${COMMITMENT_HEX}`, () => {
+    const b = bitcoinResponseFor(INCOMPLETE_COMMITMENT, BITCOIN_HEIGHT)
+    return HttpResponse.arrayBuffer(
+      b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
+    )
+  })
 
 describe('OpenTimestampsBrowserClient.upgrade()', () => {
-  it('upgrades and returns a plain Uint8Array when a calendar confirms', async () => {
-    server.use(completeFromCalendar(ALICE))
+  it('merges the Bitcoin attestation and returns a plain Uint8Array, not a Buffer', async () => {
+    server.use(confirms(ALICE))
     const upgraded = await new OpenTimestampsBrowserClient().upgrade(
       new Uint8Array(FAKE_INCOMPLETE_OTS)
     )
-    expect(upgraded).toBeInstanceOf(Uint8Array)
-    expect(bytesEqual(upgraded, new Uint8Array(FAKE_INCOMPLETE_OTS))).toBe(false) // proof changed
+    expect(Object.getPrototypeOf(upgraded)).toBe(Uint8Array.prototype)
+    expect(describeProof(upgraded)).toEqual({
+      fileDigest: 'aa'.repeat(32),
+      attestations: [`bitcoin ${BITCOIN_HEIGHT}`, `pending ${ALICE}`, `pending ${BOB}`],
+    })
   })
 
-  it('throws UpgradeError when no calendar has confirmed yet', async () => {
+  it('throws UpgradeError after asking both calendars when none has confirmed', async () => {
+    const requests = recordRequests()
     await expect(
       new OpenTimestampsBrowserClient().upgrade(new Uint8Array(FAKE_INCOMPLETE_OTS))
     ).rejects.toThrow(UpgradeError)
+    expect(requests).toEqual([
+      `GET ${ALICE}/timestamp/${COMMITMENT_HEX}`,
+      `GET ${BOB}/timestamp/${COMMITMENT_HEX}`,
+    ])
   })
 
-  it('returns the same proof unchanged when already complete', async () => {
+  it('returns a copy equal to the proof, without requests, when it is already complete', async () => {
+    const requests = recordRequests()
     const complete = new Uint8Array(FAKE_COMPLETE_OTS)
     const result = await new OpenTimestampsBrowserClient().upgrade(complete)
-    expect(bytesEqual(result, complete)).toBe(true)
+    expect(Array.from(result)).toEqual(Array.from(FAKE_COMPLETE_OTS))
+    expect(result).not.toBe(complete)
+    expect(requests).toEqual([])
   })
 
   it('throws ValidationError for an invalid .ots format', async () => {
@@ -57,10 +64,9 @@ describe('OpenTimestampsBrowserClient.upgrade()', () => {
     ).rejects.toThrow(ValidationError)
   })
 
-  it('accepts a custom logger and submission threshold', async () => {
-    const logger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
-    const complete = new Uint8Array(FAKE_COMPLETE_OTS)
-    const client = new OpenTimestampsBrowserClient({ logger, minimumSuccessfulSubmissions: 2 })
-    expect(bytesEqual(await client.upgrade(complete), complete)).toBe(true)
+  it('writes to the logger it is given', async () => {
+    const logger = recordingLogger()
+    await new OpenTimestampsBrowserClient({ logger }).upgrade(new Uint8Array(FAKE_COMPLETE_OTS))
+    expect(logger.lines).toEqual(['info: Proof already complete; nothing to upgrade'])
   })
 })

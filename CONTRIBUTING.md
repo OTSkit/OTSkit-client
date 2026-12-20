@@ -54,6 +54,9 @@ npm test
 # Run tests in watch mode
 npm run test:watch
 
+# Mutation testing: breaks the code on purpose and reports what no test notices (~2 min)
+npm run mutation
+
 # Build
 npm run build
 ```
@@ -93,6 +96,8 @@ test(circuit-breaker): add concurrent request tests
 - Maintain >80% code coverage
 - Use descriptive test names
 - Test both success and error paths
+- Assert what the code did (the proof's contents, the requests sent, the error and its data), not only that something came back or something was thrown; lint and `expect.requireAssertions` reject tests that cannot fail
+- No test waits on the real clock or asks a real DNS server
 
 ## Code Style
 

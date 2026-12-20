@@ -90,10 +90,11 @@ describe('UrlWhitelist', () => {
     expect(() => new UrlWhitelist(['https://not-*-valid.example.com'])).toThrow(TypeError)
   })
 
-  it('toString does not throw and lists the entries', () => {
-    const wl = new UrlWhitelist(['https://a.opentimestamps.org'])
-    expect(() => wl.toString()).not.toThrow()
-    expect(wl.toString()).toContain('https://a.opentimestamps.org')
+  it('toString lists the entries', () => {
+    const wl = new UrlWhitelist(['https://a.opentimestamps.org', 'https://*.example.org'])
+    expect(wl.toString()).toBe(
+      'UrlWhitelist([https://a.opentimestamps.org, https://*.example.org])'
+    )
   })
 
   it('default allowlist accepts the required official calendars', () => {

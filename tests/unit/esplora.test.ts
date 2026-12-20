@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from '../mocks/server.js'
+import { recordRequests, recordingLogger } from '../mocks/inspect.js'
 import {
   EsploraClient,
   PUBLIC_ESPLORA_URL,
@@ -32,7 +33,9 @@ const newClient = () => new EsploraClient(newLayer())
 describe('EsploraClient.blockHash', () => {
   it('GET /block-height/{height} → lowercase hash', async () => {
     server.use(
-      http.get(`${PUBLIC_ESPLORA_URL}/block-height/${HEIGHT}`, () => HttpResponse.text(BLOCKHASH))
+      http.get(`${PUBLIC_ESPLORA_URL}/block-height/${HEIGHT}`, () =>
+        HttpResponse.text(`  ${BLOCKHASH.toUpperCase()}\n`)
+      )
     )
     expect(await newClient().blockHash(HEIGHT)).toBe(BLOCKHASH)
   })
@@ -40,7 +43,9 @@ describe('EsploraClient.blockHash', () => {
   it.each([-1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])(
     'rejects invalid height (%p) with ValidationError without touching the network',
     async (h) => {
+      const requests = recordRequests()
       await expect(newClient().blockHash(h)).rejects.toBeInstanceOf(ValidationError)
+      expect(requests).toEqual([])
     }
   )
 
@@ -48,7 +53,9 @@ describe('EsploraClient.blockHash', () => {
     server.use(
       http.get(`${PUBLIC_ESPLORA_URL}/block-height/${HEIGHT}`, () => HttpResponse.text('nope'))
     )
-    await expect(newClient().blockHash(HEIGHT)).rejects.toBeInstanceOf(EsploraResponseError)
+    await expect(newClient().blockHash(HEIGHT)).rejects.toThrow(
+      'esplora returned an invalid block hash for height 700000'
+    )
   })
 
   it('response larger than the limit → SizeLimitExceededError (detected in transport)', async () => {
@@ -67,7 +74,12 @@ describe('EsploraClient.blockHash', () => {
         () => new HttpResponse(null, { status: 404 })
       )
     )
-    await expect(newClient().blockHash(HEIGHT)).rejects.toBeInstanceOf(NetworkError)
+    const error = await newClient()
+      .blockHash(HEIGHT)
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(NetworkError)
+    expect(error).not.toBeInstanceOf(EsploraResponseError)
+    expect(error).toMatchObject({ status: 404 })
   })
 })
 
@@ -94,21 +106,26 @@ describe('EsploraClient.block', () => {
         HttpResponse.text('<html>oops</html>')
       )
     )
-    await expect(newClient().block(BLOCKHASH)).rejects.toBeInstanceOf(EsploraResponseError)
+    await expect(newClient().block(BLOCKHASH)).rejects.toThrow(
+      'esplora returned a non-JSON block response'
+    )
   })
 
   it('JSON that is not an object → EsploraResponseError', async () => {
     server.use(http.get(`${PUBLIC_ESPLORA_URL}/block/${BLOCKHASH}`, () => HttpResponse.json(42)))
-    await expect(newClient().block(BLOCKHASH)).rejects.toBeInstanceOf(EsploraResponseError)
+    await expect(newClient().block(BLOCKHASH)).rejects.toThrow(
+      'esplora block response is not an object'
+    )
   })
 
-  it('missing or non-hex merkle_root → EsploraResponseError', async () => {
-    server.use(
-      http.get(`${PUBLIC_ESPLORA_URL}/block/${BLOCKHASH}`, () =>
-        HttpResponse.json({ ...okBody, merkle_root: 'not-hex' })
-      )
+  it.each([
+    ['non-hex', { ...okBody, merkle_root: 'not-hex' }],
+    ['missing', { id: okBody.id, height: okBody.height, timestamp: okBody.timestamp }],
+  ])('%s merkle_root → EsploraResponseError', async (_what, body) => {
+    server.use(http.get(`${PUBLIC_ESPLORA_URL}/block/${BLOCKHASH}`, () => HttpResponse.json(body)))
+    await expect(newClient().block(BLOCKHASH)).rejects.toThrow(
+      'esplora block merkle_root is not a 64-char hex string'
     )
-    await expect(newClient().block(BLOCKHASH)).rejects.toBeInstanceOf(EsploraResponseError)
   })
 
   it.each([0, -5, 1.5, '1700000000'])(
@@ -119,7 +136,9 @@ describe('EsploraClient.block', () => {
           HttpResponse.json({ ...okBody, timestamp: t })
         )
       )
-      await expect(newClient().block(BLOCKHASH)).rejects.toBeInstanceOf(EsploraResponseError)
+      await expect(newClient().block(BLOCKHASH)).rejects.toThrow(
+        'esplora block timestamp is not a positive integer'
+      )
     }
   )
 })
@@ -168,7 +187,9 @@ describe('EsploraClient.rawBlockHeader', () => {
         HttpResponse.text(Buffer.from(tampered).toString('hex'))
       )
     )
-    await expect(newClient().rawBlockHeader(hash)).rejects.toBeInstanceOf(EsploraResponseError)
+    await expect(newClient().rawBlockHeader(hash)).rejects.toThrow(
+      /^raw block header hash mismatch: expected [0-9a-f]{64}, got [0-9a-f]{64}$/
+    )
   })
 
   it('wrong size response → EsploraResponseError', async () => {
@@ -178,7 +199,9 @@ describe('EsploraClient.rawBlockHeader', () => {
         HttpResponse.text(Buffer.from(new Uint8Array(79)).toString('hex'))
       )
     )
-    await expect(newClient().rawBlockHeader(hash)).rejects.toBeInstanceOf(EsploraResponseError)
+    await expect(newClient().rawBlockHeader(hash)).rejects.toThrow(
+      'raw block header must be 80 bytes; got 79'
+    )
   })
 
   it('non-hex body → EsploraResponseError', async () => {
@@ -188,7 +211,9 @@ describe('EsploraClient.rawBlockHeader', () => {
         HttpResponse.text('not hex at all')
       )
     )
-    await expect(newClient().rawBlockHeader(hash)).rejects.toBeInstanceOf(EsploraResponseError)
+    await expect(newClient().rawBlockHeader(hash)).rejects.toThrow(
+      'esplora returned a non-hex raw block header'
+    )
   })
 
   it.each(['zz', 'a'.repeat(63), ''])('invalid hash (%p) → ValidationError', async (h) => {
@@ -256,24 +281,45 @@ describe('EsploraClient — UTF-8 decoding', () => {
           })
       )
     )
-    let error: unknown
-    try {
-      await newClient().blockHash(HEIGHT)
-    } catch (e) {
-      error = e
-    }
-    expect(error).toBeInstanceOf(EsploraResponseError)
-    expect((error as Error).message).toContain('invalid UTF-8')
+    await expect(newClient().blockHash(HEIGHT)).rejects.toThrow(
+      'esplora response contains invalid UTF-8 bytes'
+    )
   })
 })
 
 describe('EsploraClient — base URL validation', () => {
   it('rejects a non-http(s) base URL', () => {
     expect(() => new EsploraClient(newLayer(), { url: 'ftp://example.com' })).toThrow(
-      ValidationError
+      'Esplora URL must use http(s): ftp://example.com'
     )
   })
   it('rejects a malformed base URL', () => {
-    expect(() => new EsploraClient(newLayer(), { url: 'not a url' })).toThrow(ValidationError)
+    expect(() => new EsploraClient(newLayer(), { url: 'not a url' })).toThrow(
+      'invalid Esplora URL: not a url'
+    )
+  })
+})
+
+describe('EsploraClient — logging', () => {
+  it('logs each query at debug', async () => {
+    const logger = recordingLogger()
+    const client = new EsploraClient(newLayer(), { logger })
+    server.use(
+      http.get(`${PUBLIC_ESPLORA_URL}/block-height/${HEIGHT}`, () => HttpResponse.text(BLOCKHASH)),
+      http.get(`${PUBLIC_ESPLORA_URL}/block/${BLOCKHASH}`, () =>
+        HttpResponse.json({
+          id: BLOCKHASH,
+          height: HEIGHT,
+          merkle_root: 'aa'.repeat(32),
+          timestamp: TIME,
+        })
+      )
+    )
+    await client.blockHash(HEIGHT)
+    await client.block(BLOCKHASH)
+    expect(logger.lines).toEqual([
+      `debug: Esplora block-height ${HEIGHT}`,
+      `debug: Esplora block ${BLOCKHASH}`,
+    ])
   })
 })

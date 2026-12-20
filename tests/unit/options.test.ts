@@ -112,7 +112,13 @@ describe('resilience options', () => {
   })
 
   it('a rejected value is never interpolated into the message', () => {
-    expect(() => resolveResilience({ totalTimeoutMs: Symbol('x') })).toThrow(ValidationError)
+    // A Symbol would throw a TypeError if interpolated, and a secret would leak into logs.
+    expect(() => resolveResilience({ totalTimeoutMs: Symbol('x') })).toThrow(
+      new ValidationError(`resilience.totalTimeoutMs must be an integer from 1 to ${TIMER_MAX}`)
+    )
+    expect(() => resolveResilience({ totalTimeoutMs: 'hunter2' })).toThrow(
+      new ValidationError(`resilience.totalTimeoutMs must be an integer from 1 to ${TIMER_MAX}`)
+    )
   })
 
   it('building the network layer directly applies the same rules', () => {
@@ -124,7 +130,6 @@ describe('resilience options', () => {
 
 const A = 'https://a.example.com'
 const B = 'https://b.example.com'
-const silent = { debug() {}, info() {}, warn() {}, error() {} }
 
 describe('client options', () => {
   const build = (options: unknown) => () => new OpenTimestampsClient(options as never)
@@ -209,7 +214,8 @@ describe('client options', () => {
 
   it('nothing is logged when the options are invalid', () => {
     const lines: string[] = []
-    const logger = { ...silent, info: (m: string) => lines.push(m) }
+    const log = (m: string) => void lines.push(m)
+    const logger = { debug: log, info: log, warn: log, error: log }
     expect(build({ logger, resilience: { totalTimeoutMs: 0 } })).toThrow(ValidationError)
     expect(lines).toEqual([])
   })
@@ -223,8 +229,16 @@ describe('client options', () => {
   })
 
   it('a signal created in another realm is accepted', () => {
-    const foreign: unknown = runInNewContext('new AbortController().signal', { AbortController })
-    expect(build({ signal: foreign })).not.toThrow()
+    // Its prototype belongs to the other realm: instanceof fails here, the shape does not.
+    const foreign = Object.create(runInNewContext('Object.prototype') as object, {
+      aborted: { value: false },
+      addEventListener: { value: () => {} },
+      removeEventListener: { value: () => {} },
+    }) as unknown
+    expect(foreign instanceof AbortSignal).toBe(false)
+    expect(new OpenTimestampsClient({ signal: foreign as AbortSignal })).toBeInstanceOf(
+      OpenTimestampsClient
+    )
   })
 
   it('an invalid resilience value fails when the client is built', () => {

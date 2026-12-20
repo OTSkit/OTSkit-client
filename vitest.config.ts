@@ -4,7 +4,9 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
-    setupFiles: ['./vitest.setup.ts'], // ← LÍNEA NUEVA
+    setupFiles: ['./vitest.setup.ts'],
+    // A test that reaches its end without running a single assertion fails.
+    expect: { requireAssertions: true },
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html', 'lcov'],

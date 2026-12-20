@@ -1,0 +1,232 @@
+/**
+ * The fetch adapter: deadlines on a controlled clock, bounded bodies and error translation.
+ * fetch is replaced by a double, so nothing here touches the network.
+ */
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { executeRequest, createTimeoutController } from '../../src/adapters/fetch-adapter.js'
+import { NetworkError, SizeLimitExceededError } from '../../src/errors.js'
+
+const URL = 'https://calendar.example.com/digest'
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+/** Replaces fetch and returns the double, typed for reading back what it was called with. */
+function stubFetch(impl: (url: string, init: RequestInit) => Promise<Response>) {
+  const double = vi.fn(impl)
+  vi.stubGlobal('fetch', double)
+  return double
+}
+
+const chunked = (...chunks: number[]) =>
+  new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const size of chunks) controller.enqueue(new Uint8Array(size).fill(7))
+        controller.close()
+      },
+    })
+  )
+
+describe('createTimeoutController', () => {
+  it('aborts with a Timeout error exactly when the deadline is reached', () => {
+    vi.useFakeTimers()
+    const controller = createTimeoutController(100)
+    vi.advanceTimersByTime(99)
+    expect(controller.signal.aborted).toBe(false)
+    vi.advanceTimersByTime(1)
+    expect(controller.signal.aborted).toBe(true)
+    expect(controller.signal.reason).toEqual(new Error('Timeout'))
+  })
+
+  it('aborts with the parent reason as soon as the parent aborts', () => {
+    vi.useFakeTimers()
+    const parent = new AbortController()
+    const controller = createTimeoutController(100, parent.signal)
+    const reason = new Error('caller gave up')
+    parent.abort(reason)
+    expect(controller.signal.aborted).toBe(true)
+    expect(controller.signal.reason).toBe(reason)
+    expect(vi.getTimerCount()).toBe(0) // the deadline timer does not outlive the abort
+  })
+
+  it('is born aborted, with no timer, when the parent is already aborted', () => {
+    vi.useFakeTimers()
+    const parent = new AbortController()
+    const reason = new Error('too late')
+    parent.abort(reason)
+    const listening = vi.spyOn(parent.signal, 'addEventListener')
+    const controller = createTimeoutController(100, parent.signal)
+    expect(controller.signal.reason).toBe(reason)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(listening).not.toHaveBeenCalled()
+  })
+
+  it('releases its timer and its parent listener when the owner aborts it', () => {
+    vi.useFakeTimers()
+    const parent = new AbortController()
+    const added = vi.spyOn(parent.signal, 'addEventListener')
+    const removed = vi.spyOn(parent.signal, 'removeEventListener')
+    const controller = createTimeoutController(100, parent.signal)
+    expect(vi.getTimerCount()).toBe(1)
+
+    const done = new Error('Request complete')
+    controller.abort(done)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(removed).toHaveBeenCalledWith('abort', added.mock.calls[0]![1])
+
+    parent.abort(new Error('later'))
+    expect(controller.signal.reason).toBe(done) // a late parent abort changes nothing
+  })
+
+  it('releases its parent listener when the deadline fires', () => {
+    vi.useFakeTimers()
+    const parent = new AbortController()
+    const added = vi.spyOn(parent.signal, 'addEventListener')
+    const removed = vi.spyOn(parent.signal, 'removeEventListener')
+    createTimeoutController(100, parent.signal)
+    vi.advanceTimersByTime(100)
+    expect(removed).toHaveBeenCalledWith('abort', added.mock.calls[0]![1])
+  })
+
+  it('works without a parent', () => {
+    vi.useFakeTimers()
+    const controller = createTimeoutController(100)
+    controller.abort(new Error('done'))
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('executeRequest — what is sent', () => {
+  it('sends method, body, signal and headers, and refuses redirects', async () => {
+    const fetch = stubFetch(() => Promise.resolve(chunked(3)))
+    const signal = new AbortController().signal
+    const body = new Uint8Array([1, 2, 3])
+    await executeRequest({ url: URL, method: 'POST', body, signal, headers: { Accept: 'x/y' } }, 10)
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', Accept: 'x/y' },
+      body,
+      signal,
+      redirect: 'error',
+    })
+  })
+
+  it('the caller headers win over the default Content-Type', async () => {
+    const fetch = stubFetch(() => Promise.resolve(chunked(1)))
+    await executeRequest({ url: URL, method: 'GET', headers: { 'Content-Type': 'text/plain' } }, 10)
+    expect(fetch.mock.calls[0]![1]).toStrictEqual({
+      method: 'GET',
+      headers: { 'Content-Type': 'text/plain' },
+      redirect: 'error',
+    })
+  })
+
+  it('returns status, statusText and the body bytes, also for an error status', async () => {
+    stubFetch(() =>
+      Promise.resolve(new Response(new Uint8Array([9, 8]), { status: 503, statusText: 'Busy' }))
+    )
+    const response = await executeRequest({ url: URL, method: 'GET' }, 10)
+    expect(response).toEqual({
+      ok: false,
+      status: 503,
+      statusText: 'Busy',
+      data: new Uint8Array([9, 8]),
+    })
+  })
+})
+
+describe('executeRequest — bounded body', () => {
+  it('accepts a body of exactly the limit, across chunks', async () => {
+    stubFetch(() => Promise.resolve(chunked(4, 6)))
+    const response = await executeRequest({ url: URL, method: 'GET' }, 10)
+    expect(response.data).toEqual(new Uint8Array(10).fill(7))
+  })
+
+  it('rejects a stream one byte over the limit and cancels it', async () => {
+    const response = chunked(4, 7)
+    const cancel = vi.spyOn(ReadableStreamDefaultReader.prototype, 'cancel')
+    stubFetch(() => Promise.resolve(response))
+    const error = await executeRequest({ url: URL, method: 'GET' }, 10).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(SizeLimitExceededError)
+    expect(error).toMatchObject({ maxBytes: 10, actualBytes: 11, status: 200 })
+    expect(cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects on a declared Content-Length over the limit without reading the body', async () => {
+    const response = new Response(new Uint8Array(1), { headers: { 'content-length': '11' } })
+    const read = vi.spyOn(response.body!, 'getReader')
+    stubFetch(() => Promise.resolve(response))
+    const error = await executeRequest({ url: URL, method: 'GET' }, 10).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(SizeLimitExceededError)
+    expect(error).toMatchObject({ maxBytes: 10, actualBytes: 11, status: 200 })
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it.each(['10', 'abc', '-1', '1e9', ''])(
+    'a Content-Length of %j does not reject by itself',
+    async (declared) => {
+      stubFetch(() =>
+        Promise.resolve(
+          new Response(new Uint8Array(2), { headers: { 'content-length': declared } })
+        )
+      )
+      const response = await executeRequest({ url: URL, method: 'GET' }, 10)
+      expect(response.data).toHaveLength(2)
+    }
+  )
+
+  it('a response without a body yields no bytes', async () => {
+    stubFetch(() => Promise.resolve(new Response(null, { status: 204 })))
+    const response = await executeRequest({ url: URL, method: 'GET' }, 10)
+    expect(response).toMatchObject({ status: 204, data: new Uint8Array(0) })
+  })
+})
+
+describe('executeRequest — failures become NetworkError', () => {
+  const failing = async (thrown: unknown) => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(thrown))
+    return executeRequest({ url: URL, method: 'GET' }, 10).catch((e: unknown) => e)
+  }
+
+  it('an AbortError is reported as "Request aborted", with the cause kept', async () => {
+    const abort = new DOMException('This operation was aborted', 'AbortError')
+    const error = await failing(abort)
+    expect(error).toBeInstanceOf(NetworkError)
+    expect(error).toMatchObject({ message: 'Request aborted', cause: abort })
+  })
+
+  it('an error mentioning "timeout" is reported as "Request timeout"', async () => {
+    const timeout = new Error('connection timeout')
+    const error = await failing(timeout)
+    expect(error).toBeInstanceOf(NetworkError)
+    expect(error).toMatchObject({ message: 'Request timeout', cause: timeout })
+  })
+
+  it('any other Error keeps its message behind a prefix', async () => {
+    const refused = new TypeError('fetch failed')
+    const error = await failing(refused)
+    expect(error).toBeInstanceOf(NetworkError)
+    expect(error).toMatchObject({ message: 'Network request failed: fetch failed', cause: refused })
+  })
+
+  it('the deadline of createTimeoutController surfaces as "Network request failed: Timeout"', async () => {
+    // The reason is Error('Timeout'), capitalised: it does not match the lowercase "timeout" test.
+    const error = await failing(new Error('Timeout'))
+    expect(error).toMatchObject({ message: 'Network request failed: Timeout' })
+  })
+
+  it('a thrown non-Error is reported as "Unknown network error"', async () => {
+    const error = await failing('just a string')
+    expect(error).toBeInstanceOf(NetworkError)
+    expect(error).toMatchObject({ message: 'Unknown network error' })
+  })
+
+  it('a NetworkError thrown by fetch itself is passed through untouched', async () => {
+    const original = new NetworkError('already ours')
+    expect(await failing(original)).toBe(original)
+  })
+})

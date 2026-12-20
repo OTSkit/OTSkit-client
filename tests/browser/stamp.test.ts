@@ -4,31 +4,74 @@ import { http, HttpResponse } from 'msw'
 import { server } from '../mocks/server.js'
 import { pendingResponseFor } from '../mocks/handlers.js'
 import { OpenTimestampsBrowserClient, BROWSER_CALENDARS } from '../../src/browser.js'
-import { DetachedTimestampFile } from '@otskit/core'
+import { StampError } from '../../src/errors.js'
+import { describeProof } from '../mocks/inspect.js'
 
 const TEST_HASH = '1f02d20a78657fab24c5028383f23a45e11a8a25c102a86c6e768855b5059e3a'
-const arrayBufferOf = (b: Uint8Array) =>
-  b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
 
-/** Mock POST /digest for a browser calendar, returning a pending Timestamp for the sent digest. */
-const pendingFromCalendar = (url: string) =>
+// Written out on purpose: the test must notice if a browser calendar is swapped for another.
+const POOLS = [
+  'https://a.pool.opentimestamps.org',
+  'https://b.pool.opentimestamps.org',
+  'https://a.pool.eternitywall.com',
+]
+
+const up = (url: string) =>
   http.post(`${url}/digest`, async ({ request }) => {
-    const digest = new Uint8Array(await request.arrayBuffer())
-    return HttpResponse.arrayBuffer(arrayBufferOf(pendingResponseFor(digest, url)), {
-      status: 200,
-      headers: { 'Content-Type': 'application/octet-stream' },
+    const b = pendingResponseFor(new Uint8Array(await request.arrayBuffer()), url)
+    return HttpResponse.arrayBuffer(
+      b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
+    )
+  })
+const down = (url: string) =>
+  http.post(`${url}/digest`, () => new HttpResponse(null, { status: 404 }))
+
+describe('OpenTimestampsBrowserClient.stamp()', () => {
+  it('publishes exactly the three browser calendars', () => {
+    expect([...BROWSER_CALENDARS]).toEqual(POOLS)
+  })
+
+  it('stamps against the three pools and returns a plain Uint8Array proof of the hash', async () => {
+    server.use(...POOLS.map(up))
+    const proof = await new OpenTimestampsBrowserClient().stamp(TEST_HASH)
+    expect(Object.getPrototypeOf(proof)).toBe(Uint8Array.prototype)
+    expect(describeProof(proof)).toEqual({
+      fileDigest: TEST_HASH,
+      attestations: POOLS.map((url) => `pending ${url}`).sort(),
     })
   })
 
-describe('OpenTimestampsBrowserClient.stamp()', () => {
-  it('stamps against the fixed browser calendars and returns a pending .ots as Uint8Array', async () => {
-    // Submissions go to every calendar concurrently, so mock all of them to stay off the network.
-    server.use(...BROWSER_CALENDARS.map(pendingFromCalendar))
-    const proof = await new OpenTimestampsBrowserClient().stamp(TEST_HASH)
-    expect(proof).toBeInstanceOf(Uint8Array)
-    const dtf = DetachedTimestampFile.deserialize(proof)
-    expect(dtf.timestamp.getAttestations().filter((a) => a.kind === 'pending').length).toBe(
-      BROWSER_CALENDARS.length
+  it('accepts the hash as bytes', async () => {
+    server.use(...POOLS.map(up))
+    const proof = await new OpenTimestampsBrowserClient().stamp(
+      new Uint8Array(Buffer.from(TEST_HASH, 'hex'))
     )
+    expect(describeProof(proof).fileDigest).toBe(TEST_HASH)
+  })
+
+  it('needs two successes by default', async () => {
+    server.use(up(POOLS[0]!), up(POOLS[1]!), down(POOLS[2]!))
+    const proof = await new OpenTimestampsBrowserClient().stamp(TEST_HASH)
+    expect(describeProof(proof).attestations).toHaveLength(2)
+
+    server.use(down(POOLS[1]!))
+    await expect(new OpenTimestampsBrowserClient().stamp(TEST_HASH)).rejects.toThrow(
+      'Insufficient successful submissions (1/2 required)'
+    )
+  })
+
+  it('minimumSuccessfulSubmissions changes how many successes are needed', async () => {
+    server.use(up(POOLS[0]!), up(POOLS[1]!), down(POOLS[2]!))
+    const error = await new OpenTimestampsBrowserClient({ minimumSuccessfulSubmissions: 3 })
+      .stamp(TEST_HASH)
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(StampError)
+    expect((error as Error).message).toBe('Insufficient successful submissions (2/3 required)')
+
+    server.use(down(POOLS[1]!))
+    const proof = await new OpenTimestampsBrowserClient({ minimumSuccessfulSubmissions: 1 }).stamp(
+      TEST_HASH
+    )
+    expect(describeProof(proof).attestations).toEqual([`pending ${POOLS[0]!}`])
   })
 })

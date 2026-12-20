@@ -4,147 +4,280 @@ import { describe, it, expect } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from '../mocks/server.js'
 import { OpenTimestampsClient } from '../../src/client.js'
-import { DetachedTimestampFile, OpSHA256, OpSHA1, OpAppend, makeBitcoin } from '@otskit/core'
+import { ValidationError } from '../../src/errors.js'
+import type { ClientOptions } from '../../src/types.js'
+import {
+  DetachedTimestampFile,
+  OpSHA256,
+  OpSHA1,
+  OpAppend,
+  makeBitcoin,
+  makeLitecoin,
+} from '@otskit/core'
 import {
   FAKE_COMPLETE_OTS,
   FAKE_INCOMPLETE_OTS,
+  COMPLETE_BLOCK_HASH,
   BITCOIN_HEIGHT,
   BLOCK_TIME,
 } from '../mocks/handlers.js'
 import { MAX_BITCOIN_ATTESTATIONS } from '../../src/core/orchestration.js'
+import { recordRequests, recordingLogger } from '../mocks/inspect.js'
+
+const ESPLORA = 'https://blockstream.info/api'
+const complete = () => Buffer.from(FAKE_COMPLETE_OTS)
+
+// Retries off: a failing explorer costs one request and no real backoff wait.
+const client = (options: ClientOptions = {}) =>
+  new OpenTimestampsClient({ resilience: { retries: { enabled: false } }, ...options })
 
 const sha256d = (data: Uint8Array): Uint8Array => {
   const first = createHash('sha256').update(data).digest()
   return new Uint8Array(createHash('sha256').update(first).digest())
 }
 
-/** Builds a valid raw header whose merkle root (bytes 36..68) equals `merkleRootInternal`. */
-function rawHeaderFor(
-  merkleRootInternal: Uint8Array,
-  time: number
-): { header: Uint8Array; hash: string } {
+/** A valid raw header whose merkle root (bytes 36..68) is `merkleRoot`, and its block hash. */
+function rawHeaderFor(merkleRoot: Uint8Array, time: number): { hex: string; hash: string } {
   const header = new Uint8Array(80)
-  header.set(merkleRootInternal, 36)
-  header[68] = time & 0xff
-  header[69] = (time >> 8) & 0xff
-  header[70] = (time >> 16) & 0xff
-  header[71] = (time >> 24) & 0xff
-  const hash = Buffer.from(sha256d(header)).reverse().toString('hex')
-  return { header, hash }
+  header.set(merkleRoot, 36)
+  new DataView(header.buffer).setUint32(68, time, true)
+  return {
+    hex: Buffer.from(header).toString('hex'),
+    hash: Buffer.from(sha256d(header)).reverse().toString('hex'),
+  }
 }
 
-describe('verify() - Integration', () => {
-  it('verifies a complete proof against the chain', async () => {
-    const result = await new OpenTimestampsClient().verify(Buffer.from(FAKE_COMPLETE_OTS))
-    expect(result.status).toBe('verified')
-    if (result.status === 'verified') {
-      expect(result.blockHeight).toBe(BITCOIN_HEIGHT)
-      expect(result.blockTime).toBe(BLOCK_TIME)
-    }
+/** Serves a block at `height` whose header commits to `merkleRoot`, on the given explorer. */
+function serveBlock(height: number, merkleRoot: Uint8Array, time: number, base = ESPLORA) {
+  const { hex, hash } = rawHeaderFor(merkleRoot, time)
+  server.use(
+    http.get(`${base}/block-height/${height}`, () => HttpResponse.text(hash)),
+    http.get(`${base}/block/${hash}/header`, () => HttpResponse.text(hex))
+  )
+  return hash
+}
+const noBlockAt = (height: number) =>
+  http.get(`${ESPLORA}/block-height/${height}`, () => new HttpResponse(null, { status: 404 }))
+
+/** A proof with two Bitcoin attestations on separate leaves, in file order [first, second]. */
+function twoAttestations(first: number, second: number) {
+  const dtf = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0xcc))
+  const leafA = dtf.timestamp.add(new OpSHA256())
+  leafA.addAttestation(makeBitcoin(first))
+  const leafB = dtf.timestamp.add(new OpAppend(new Uint8Array([0x01]))).add(new OpSHA256())
+  leafB.addAttestation(makeBitcoin(second))
+  return {
+    proof: Buffer.from(dtf.serializeToBytes()),
+    rootA: Uint8Array.from(leafA.getDigest()),
+    rootB: Uint8Array.from(leafB.getDigest()),
+  }
+}
+
+describe('verify() — outcome', () => {
+  it('verifies a complete proof against the block header, asking for height then header', async () => {
+    const requests = recordRequests()
+    const result = await client().verify(complete())
+    expect(result).toEqual({
+      status: 'verified',
+      blockHeight: BITCOIN_HEIGHT,
+      blockTime: BLOCK_TIME,
+    })
+    expect(requests).toEqual([
+      `GET ${ESPLORA}/block-height/${BITCOIN_HEIGHT}`,
+      `GET ${ESPLORA}/block/${COMPLETE_BLOCK_HASH}/header`,
+    ])
   })
 
-  it('verifies with the correct original hash', async () => {
-    const result = await new OpenTimestampsClient().verify(
-      Buffer.from(FAKE_COMPLETE_OTS),
-      'aa'.repeat(32)
-    )
-    expect(result.status).toBe('verified')
+  it.each([
+    ['hex', 'aa'.repeat(32)],
+    ['a Buffer', Buffer.alloc(32, 0xaa)],
+  ])('verifies when the original hash, given as %s, is the one in the proof', async (_f, hash) => {
+    const result = await client().verify(complete(), hash)
+    expect(result).toMatchObject({ status: 'verified', blockHeight: BITCOIN_HEIGHT })
   })
 
-  it('returns invalid when the original hash does not match', async () => {
-    const result = await new OpenTimestampsClient().verify(
-      Buffer.from(FAKE_COMPLETE_OTS),
-      'bb'.repeat(32)
-    )
-    expect(result.status).toBe('invalid')
-    if (result.status === 'invalid') expect(result.reason).toContain('File hash does not match')
+  it('is invalid, without asking the explorer, when the original hash is another one', async () => {
+    const requests = recordRequests()
+    const result = await client().verify(complete(), 'bb'.repeat(32))
+    expect(result).toEqual({
+      status: 'invalid',
+      reason: 'File hash does not match proof — file may have been modified',
+    })
+    expect(requests).toEqual([])
   })
 
-  it('returns pending (no Bitcoin) for an incomplete proof', async () => {
-    const result = await new OpenTimestampsClient().verify(Buffer.from(FAKE_INCOMPLETE_OTS))
-    expect(result.status).toBe('pending')
-    if (result.status === 'pending') expect(result.reason).toContain('No Bitcoin attestation found')
+  it('is pending, without asking the explorer, when the proof has no Bitcoin attestation', async () => {
+    const requests = recordRequests()
+    const result = await client().verify(Buffer.from(FAKE_INCOMPLETE_OTS))
+    expect(result).toEqual({
+      status: 'pending',
+      reason: 'No Bitcoin attestation found — timestamp not yet confirmed',
+    })
+    expect(requests).toEqual([])
   })
 
-  it('throws ValidationError for an invalid .ots format', async () => {
-    const { ValidationError } = await import('../../src/errors.js')
-    await expect(
-      new OpenTimestampsClient().verify(Buffer.from([0xff, 0xff, 0xff]))
-    ).rejects.toThrow(ValidationError)
+  it('is pending, with its own reason, when the only attestation is Litecoin', async () => {
+    const dtf = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0xdd))
+    dtf.timestamp.add(new OpSHA256()).addAttestation(makeLitecoin(800000))
+    const result = await client().verify(Buffer.from(dtf.serializeToBytes()))
+    expect(result).toEqual({
+      status: 'pending',
+      reason: 'Litecoin-only attestation is not supported by this client',
+    })
   })
 
-  it('fail-closed: returns network_error when Esplora is unreachable', async () => {
-    server.use(
-      http.get('https://blockstream.info/api/block-height/:height', () => HttpResponse.error())
-    )
-    const result = await new OpenTimestampsClient().verify(Buffer.from(FAKE_COMPLETE_OTS))
-    expect(result.status).toBe('network_error')
-    if (result.status === 'network_error')
-      expect(result.reason).toContain('Could not reach Bitcoin blockchain')
-  })
-
-  it('throws ValidationError for an invalid hex hash', async () => {
-    const { ValidationError } = await import('../../src/errors.js')
-    await expect(
-      new OpenTimestampsClient().verify(Buffer.from(FAKE_COMPLETE_OTS), 'not-a-hex-string')
-    ).rejects.toThrow(ValidationError)
-  })
-
-  it('tries ALL Bitcoin attestations: valid if any one verifies even when another fails', async () => {
-    // Two leaves with Bitcoin attestations at different heights. The first points to a
-    // non-existent block (404); the second is valid. verify must return verified via the second.
-    const dtf = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0xcc))
-    const leafBad = dtf.timestamp.add(new OpSHA256()) // 32 bytes
-    leafBad.addAttestation(makeBitcoin(111111))
-    const leafGood = dtf.timestamp.add(new OpAppend(new Uint8Array([0x01]))).add(new OpSHA256()) // 32 bytes
-    leafGood.addAttestation(makeBitcoin(222222))
-    // Build a self-authenticating raw header for the good block. The header stores the
-    // merkle root in the same internal byte order as the OTS tree digest (no reversal).
-    const goodMerkleRootInternal = Uint8Array.from(leafGood.getDigest())
-    const { header: goodRawHeader, hash: goodHash } = rawHeaderFor(
-      goodMerkleRootInternal,
-      1700000000
-    )
-    server.use(
-      http.get(
-        'https://blockstream.info/api/block-height/111111',
-        () => new HttpResponse(null, { status: 404 })
-      ),
-      http.get('https://blockstream.info/api/block-height/222222', () =>
-        HttpResponse.text(goodHash)
-      ),
-      http.get(`https://blockstream.info/api/block/${goodHash}/header`, () =>
-        HttpResponse.text(Buffer.from(goodRawHeader).toString('hex'))
-      )
-    )
-    const result = await new OpenTimestampsClient().verify(Buffer.from(dtf.serializeToBytes()))
-    expect(result.status).toBe('verified')
-    if (result.status === 'verified') expect(result.blockHeight).toBe(222222)
-  })
-
-  it('returns invalid with a helpful message for a SHA-1 legacy proof', async () => {
+  it('is invalid, without asking the explorer, for a SHA-1 proof', async () => {
     const dtf = DetachedTimestampFile.fromHash(new OpSHA1(), new Uint8Array(20).fill(0xaa))
     dtf.timestamp.add(new OpSHA256()).addAttestation(makeBitcoin(800000))
-    const result = await new OpenTimestampsClient().verify(Buffer.from(dtf.serializeToBytes()))
+    const requests = recordRequests()
+    const result = await client().verify(Buffer.from(dtf.serializeToBytes()))
+    expect(result).toEqual({
+      status: 'invalid',
+      reason:
+        'This proof uses sha1 (a weak hash algorithm). ' +
+        'Re-stamp the original file with SHA-256 to get a verifiable proof.',
+    })
+    expect(requests).toEqual([])
+  })
+
+  it('is invalid when the block at that height does not commit to the proof', async () => {
+    serveBlock(BITCOIN_HEIGHT, new Uint8Array(32).fill(0x99), BLOCK_TIME)
+    const result = await client().verify(complete())
     expect(result.status).toBe('invalid')
-    if (result.status === 'invalid') {
-      expect(result.reason).toContain('sha1')
-      expect(result.reason).toContain('weak hash algorithm')
+    expect((result as { reason: string }).reason).toMatch(
+      /^Cryptographic verification failed: .*does not match/
+    )
+  })
+})
+
+describe('verify() — explorer failures are not a verdict on the proof', () => {
+  it('is network_error when the explorer cannot be reached', async () => {
+    server.use(http.get(`${ESPLORA}/block-height/:height`, () => HttpResponse.error()))
+    const result = await client().verify(complete())
+    expect(result.status).toBe('network_error')
+    expect((result as { reason: string }).reason).toMatch(
+      /^Could not reach Bitcoin blockchain: Network request failed: /
+    )
+  })
+
+  it('is network_error when the explorer has no block at that height (today: see V2)', async () => {
+    server.use(noBlockAt(BITCOIN_HEIGHT))
+    const logger = recordingLogger()
+    const result = await client({ logger }).verify(complete())
+    expect(result).toEqual({
+      status: 'network_error',
+      reason: 'Could not reach Bitcoin blockchain: HTTP 404: Not Found',
+    })
+    expect(logger.lines).toContain(
+      `warn: Network error at block ${BITCOIN_HEIGHT}: HTTP 404: Not Found`
+    )
+  })
+
+  it('is network_error when the explorer serves a header that is not the block it asked for', async () => {
+    server.use(
+      http.get(`${ESPLORA}/block/${COMPLETE_BLOCK_HASH}/header`, () =>
+        HttpResponse.text('00'.repeat(80))
+      )
+    )
+    const result = await client().verify(complete())
+    expect(result.status).toBe('network_error')
+    expect((result as { reason: string }).reason).toContain('raw block header hash mismatch')
+  })
+
+  it('asks the explorer given in esploraUrl instead of the public one', async () => {
+    const own = 'https://esplora.example.com/api'
+    const leaf = DetachedTimestampFile.deserialize(FAKE_COMPLETE_OTS)
+      .timestamp.allAttestations()
+      .map(({ msg }) => Uint8Array.from(msg))[0]!
+    const hash = serveBlock(BITCOIN_HEIGHT, leaf, 1_650_000_000, own)
+    const requests = recordRequests()
+    const result = await client({ esploraUrl: own }).verify(complete())
+    expect(result).toEqual({
+      status: 'verified',
+      blockHeight: BITCOIN_HEIGHT,
+      blockTime: 1_650_000_000,
+    })
+    expect(requests).toEqual([
+      `GET ${own}/block-height/${BITCOIN_HEIGHT}`,
+      `GET ${own}/block/${hash}/header`,
+    ])
+  })
+})
+
+describe('verify() — several Bitcoin attestations', () => {
+  it('goes on to the second attestation when the first cannot be checked', async () => {
+    const { proof, rootB } = twoAttestations(111111, 222222)
+    server.use(noBlockAt(111111))
+    serveBlock(222222, rootB, 1_700_000_000)
+    const requests = recordRequests()
+    const result = await client().verify(proof)
+    expect(result).toEqual({ status: 'verified', blockHeight: 222222, blockTime: 1_700_000_000 })
+    expect(requests.slice(0, 2)).toEqual([
+      `GET ${ESPLORA}/block-height/111111`,
+      `GET ${ESPLORA}/block-height/222222`,
+    ])
+  })
+
+  it('stops at the first attestation that verifies, in file order', async () => {
+    const { proof, rootA, rootB } = twoAttestations(111111, 222222)
+    serveBlock(111111, rootA, 1_600_000_000)
+    serveBlock(222222, rootB, 1_700_000_000)
+    const requests = recordRequests()
+    const result = await client().verify(proof)
+    expect(result).toEqual({ status: 'verified', blockHeight: 111111, blockTime: 1_600_000_000 })
+    expect(requests.filter((r) => r.includes('222222'))).toEqual([])
+  })
+
+  it('is invalid when one attestation does not match and the other cannot be checked (today: see V2)', async () => {
+    const { proof } = twoAttestations(111111, 222222)
+    serveBlock(111111, new Uint8Array(32).fill(0x99), 1_600_000_000)
+    server.use(noBlockAt(222222))
+    const result = await client().verify(proof)
+    expect(result.status).toBe('invalid')
+  })
+
+  it(`checks at most ${MAX_BITCOIN_ATTESTATIONS} attestations of a proof and warns about the rest`, async () => {
+    expect(MAX_BITCOIN_ATTESTATIONS).toBe(10)
+    const dtf = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0xee))
+    for (let i = 0; i < 12; i++) {
+      dtf.timestamp
+        .add(new OpAppend(new Uint8Array([i + 1])))
+        .add(new OpSHA256())
+        .addAttestation(makeBitcoin(500000 + i))
     }
+    server.use(
+      http.get(`${ESPLORA}/block-height/:height`, () => new HttpResponse(null, { status: 404 }))
+    )
+    const requests = recordRequests()
+    const logger = recordingLogger()
+    const result = await client({ logger }).verify(Buffer.from(dtf.serializeToBytes()))
+    expect(result.status).toBe('network_error')
+    expect(requests).toHaveLength(10)
+    expect(logger.lines).toContain(
+      'warn: Proof has 12 unique Bitcoin attestations; verifying only the first 10'
+    )
+  })
+})
+
+describe('verify() — arguments and logging', () => {
+  it('throws ValidationError, with the parser error as cause, for bytes that are not a proof', async () => {
+    const error = await client()
+      .verify(Buffer.from([0xff, 0xff, 0xff]))
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(ValidationError)
+    expect((error as Error).message).toBe('Invalid .ots proof format')
+    expect((error as ValidationError).cause).toBeInstanceOf(Error)
   })
 
-  it('MAX_BITCOIN_ATTESTATIONS is exported and has a reasonable value', () => {
-    expect(MAX_BITCOIN_ATTESTATIONS).toBeGreaterThan(0)
-    expect(MAX_BITCOIN_ATTESTATIONS).toBeLessThanOrEqual(20)
+  it('throws ValidationError for an original hash that is not a hash', async () => {
+    await expect(client().verify(complete(), 'not-a-hex-string')).rejects.toThrow(
+      'Hash must be a 64-character hex string (SHA-256)'
+    )
   })
 
-  it('Litecoin attestation → not supported by this client', async () => {
-    const { makeLitecoin } = await import('@otskit/core')
-    const dtf = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0xdd))
-    const leaf = dtf.timestamp.add(new OpSHA256())
-    leaf.addAttestation(makeLitecoin(800000))
-    const result = await new OpenTimestampsClient().verify(Buffer.from(dtf.serializeToBytes()))
-    expect(result.status).toBe('pending')
-    if (result.status === 'pending') expect(result.reason).toContain('Litecoin')
+  it('logs the block it verified against', async () => {
+    const logger = recordingLogger()
+    await client({ logger }).verify(complete())
+    expect(logger.lines).toContain(`info: Verified against Bitcoin block ${BITCOIN_HEIGHT}`)
   })
 })

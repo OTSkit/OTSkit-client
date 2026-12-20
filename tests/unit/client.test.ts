@@ -1,55 +1,149 @@
 /**
- * Unit tests for OpenTimestampsClient
+ * OpenTimestampsClient: which calendars it uses and its circuit-breaker controls, plus what the
+ * package entry exports.
  */
-
 import { describe, it, expect } from 'vitest'
+import { http, HttpResponse } from 'msw'
+import { server } from '../mocks/server.js'
+import * as entry from '../../src/index.js'
 import { OpenTimestampsClient } from '../../src/client.js'
-import { ValidationError } from '../../src/errors.js'
-import { DEFAULT_CALENDARS } from '../../src/types.js'
+import { describeProof, recordRequests, recordingLogger } from '../mocks/inspect.js'
 
-describe('OpenTimestampsClient', () => {
-  it('should initialize with default calendars', () => {
-    const client = new OpenTimestampsClient()
-    expect(client).toBeDefined()
+const HASH = 'a'.repeat(64)
+const DEFAULTS = [
+  'https://alice.btc.calendar.opentimestamps.org',
+  'https://bob.btc.calendar.opentimestamps.org',
+  'https://finney.calendar.eternitywall.com',
+  'https://btc.calendar.catallaxy.com',
+]
+
+// allowPrivateCalendars skips the DNS lookup so the handlers alone decide the scenario.
+const offline = { allowPrivateCalendars: true, resilience: { retries: { enabled: false } } }
+
+describe('OpenTimestampsClient — calendars', () => {
+  it('stamps against the four default calendars when none are given', async () => {
+    const requests = recordRequests()
+    const proof = await new OpenTimestampsClient(offline).stamp(HASH)
+    expect(requests.sort()).toEqual(DEFAULTS.map((url) => `POST ${url}/digest`).sort())
+    expect(describeProof(proof).attestations).toEqual(DEFAULTS.map((u) => `pending ${u}`).sort())
   })
 
-  it('should initialize with custom calendars', () => {
+  it('stamps against the given calendars and no others', async () => {
+    const custom = 'https://custom.calendar.example.com'
+    server.use(http.post(`${custom}/digest`, () => new HttpResponse(null, { status: 503 })))
+    const requests = recordRequests()
+    await expect(
+      new OpenTimestampsClient({
+        ...offline,
+        calendars: [custom],
+        minimumSuccessfulSubmissions: 1,
+      }).stamp(HASH)
+    ).rejects.toThrow('Insufficient successful submissions (0/1 required)')
+    expect(requests).toEqual([`POST ${custom}/digest`])
+  })
+
+  it('logs how many calendars it starts with, and that it fell back to the defaults', () => {
+    const logger = recordingLogger()
+    new OpenTimestampsClient({ logger })
+    expect(logger.lines).toEqual([
+      'info: No calendars provided, using defaults',
+      'info: OpenTimestamps client initialized with 4 calendars',
+    ])
+
+    const given = recordingLogger()
+    new OpenTimestampsClient({ logger: given, calendars: DEFAULTS.slice(0, 2) })
+    expect(given.lines).toEqual(['info: OpenTimestamps client initialized with 2 calendars'])
+  })
+})
+
+describe('OpenTimestampsClient — circuit breaker controls', () => {
+  const CAL = 'https://flaky.example.com'
+  const OTHER = 'https://also-flaky.example.com'
+
+  /** A client whose two calendars are down and whose circuits open at the first failure. */
+  async function withOpenCircuits(logger = recordingLogger()) {
+    server.use(
+      ...[CAL, OTHER].map((url) =>
+        http.post(`${url}/digest`, () => new HttpResponse(null, { status: 503 }))
+      )
+    )
     const client = new OpenTimestampsClient({
-      calendars: ['https://custom.calendar.example.com'],
-      minimumSuccessfulSubmissions: 1,
+      allowPrivateCalendars: true,
+      calendars: [CAL, OTHER],
+      logger,
+      resilience: { retries: { enabled: false }, circuitBreaker: { failureThreshold: 1 } },
     })
-    expect(client).toBeDefined()
+    await client.stamp(HASH).catch(() => {})
+    return client
+  }
+
+  it('getCircuitState is undefined for a calendar that was never contacted', () => {
+    expect(new OpenTimestampsClient().getCircuitState(CAL)).toBeUndefined()
   })
 
-  it('should reject invalid hash in stamp()', async () => {
-    const client = new OpenTimestampsClient({ calendars: DEFAULT_CALENDARS })
-
-    // Too short
-    await expect(client.stamp('abc')).rejects.toThrow(ValidationError)
-
-    // Invalid characters
-    await expect(client.stamp('z'.repeat(64))).rejects.toThrow(ValidationError)
-
-    // Wrong length buffer
-    await expect(client.stamp(Buffer.alloc(16))).rejects.toThrow(ValidationError)
+  it('getCircuitState reports a calendar that keeps failing as OPEN', async () => {
+    const client = await withOpenCircuits()
+    expect([client.getCircuitState(CAL), client.getCircuitState(OTHER)]).toEqual(['OPEN', 'OPEN'])
   })
 
-  it('should accept valid hash formats', async () => {
-    const client = new OpenTimestampsClient({ calendars: DEFAULT_CALENDARS })
-
-    const validHash = 'a'.repeat(64)
-    const validBuffer = Buffer.from(validHash, 'hex')
-
-    // Should succeed with valid formats (mocked calendars respond 200)
-    await expect(client.stamp(validHash)).resolves.toBeInstanceOf(Buffer)
-    await expect(client.stamp(validBuffer)).resolves.toBeInstanceOf(Buffer)
+  it('resetCircuit clears that calendar only, and says so', async () => {
+    const logger = recordingLogger()
+    const client = await withOpenCircuits(logger)
+    client.resetCircuit(CAL)
+    expect([client.getCircuitState(CAL), client.getCircuitState(OTHER)]).toEqual([
+      undefined,
+      'OPEN',
+    ])
+    expect(logger.lines).toContain(`info: Manually resetting circuit breaker for ${CAL}`)
   })
 
-  it('should provide circuit breaker management methods', () => {
-    const client = new OpenTimestampsClient({ calendars: DEFAULT_CALENDARS })
+  it('resetAllCircuits clears every calendar, and says so', async () => {
+    const logger = recordingLogger()
+    const client = await withOpenCircuits(logger)
+    client.resetAllCircuits()
+    expect([client.getCircuitState(CAL), client.getCircuitState(OTHER)]).toEqual([
+      undefined,
+      undefined,
+    ])
+    expect(logger.lines).toContain('info: Manually resetting all circuit breakers')
+  })
 
-    expect(typeof client.getCircuitState).toBe('function')
-    expect(typeof client.resetCircuit).toBe('function')
-    expect(typeof client.resetAllCircuits).toBe('function')
+  it('the controls work without a logger', async () => {
+    const client = new OpenTimestampsClient()
+    client.resetCircuit(CAL)
+    client.resetAllCircuits()
+    expect(client.getCircuitState(CAL)).toBeUndefined()
+  })
+})
+
+describe('package entry', () => {
+  it('exports the client, the error classes and the core types it re-exports', () => {
+    const functions = Object.entries(entry)
+      .filter(([, value]) => typeof value === 'function')
+      .map(([name]) => name)
+    expect(functions).toEqual(
+      expect.arrayContaining([
+        'OpenTimestampsClient',
+        'EsploraClient',
+        'CalendarClient',
+        'UrlWhitelist',
+        'NetworkError',
+        'ValidationError',
+        'StampError',
+        'UpgradeError',
+        'EsploraResponseError',
+        'verifyTimestampAttestation',
+        'DetachedTimestampFile',
+        'Timestamp',
+        'isVerified',
+      ])
+    )
+  })
+
+  it('isVerified is true only for a verified result', () => {
+    expect(entry.isVerified({ status: 'verified', blockHeight: 1, blockTime: 2 })).toBe(true)
+    expect(entry.isVerified({ status: 'pending', reason: 'r' })).toBe(false)
+    expect(entry.isVerified({ status: 'invalid', reason: 'r' })).toBe(false)
+    expect(entry.isVerified({ status: 'network_error', reason: 'r' })).toBe(false)
   })
 })

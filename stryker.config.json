@@ -1,0 +1,11 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "vitest",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "mutate": ["src/**/*.ts"],
+  "ignorePatterns": ["dist", "coverage", "e2e", "e2e-proof"],
+  "reporters": ["clear-text", "progress"],
+  "clearTextReporter": { "logTests": false, "maxTestsToLog": 0 },
+  "concurrency": 8,
+  "timeoutMS": 20000
+}

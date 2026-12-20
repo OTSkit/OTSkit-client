@@ -28,11 +28,21 @@ describe('canonical calendar wiring (client ← core)', () => {
     expect(Object.isFrozen(DEFAULT_CALENDARS)).toBe(false)
   })
 
-  it('default whitelist is built from the canonical patterns and admits every default calendar', () => {
-    expect(TRUSTED_CALENDAR_WHITELIST_PATTERNS.length).toBeGreaterThan(0)
-    for (const url of DEFAULT_CALENDARS) {
-      expect(DEFAULT_CALENDAR_WHITELIST.contains(url)).toBe(true)
-    }
+  it('default whitelist admits every default calendar', () => {
+    expect(DEFAULT_CALENDARS.map((url) => DEFAULT_CALENDAR_WHITELIST.contains(url))).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ])
+  })
+
+  it('default whitelist is built from the canonical patterns, not from the list of defaults', () => {
+    expect(TRUSTED_CALENDAR_WHITELIST_PATTERNS).toContain('https://*.calendar.opentimestamps.org')
+    // Matches a canonical wildcard pattern but is not one of the default calendars.
+    const host = 'https://zed.calendar.opentimestamps.org'
+    expect(DEFAULT_CALENDARS).not.toContain(host)
+    expect(DEFAULT_CALENDAR_WHITELIST.contains(host)).toBe(true)
   })
 
   it('default whitelist rejects an untrusted calendar host', () => {
