@@ -10,6 +10,8 @@ export enum CircuitState {
   OPEN = 'OPEN',
   HALF_OPEN = 'HALF_OPEN',
 }
+// An enum is a plain object at run time; callers compare against these values.
+Object.freeze(CircuitState)
 
 interface CircuitStats {
   consecutiveFailures: number

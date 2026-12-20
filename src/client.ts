@@ -42,7 +42,7 @@ import {
  * ```
  */
 export class OpenTimestampsClient {
-  private readonly calendars: string[]
+  private readonly calendars: readonly string[]
   private readonly networkLayer: ResilientNetworkLayer
   private readonly logger?: ClientOptions['logger']
   private readonly globalSignal?: AbortSignal

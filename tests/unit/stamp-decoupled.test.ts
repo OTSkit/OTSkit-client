@@ -202,3 +202,21 @@ describe('orchestrateStamp — submissions', () => {
     ])
   })
 })
+
+describe('orchestrateStamp — the list is read once', () => {
+  it('contacts the calendars that were validated when the caller swaps one during validation', async () => {
+    const calendars = [A, B]
+    const net = layer()
+    // The validator stands for the DNS wait: the caller's code runs while it is pending.
+    const validate = vi.fn((_url: string) => {
+      calendars[0] = 'http://169.254.169.254'
+      calendars.push(C)
+      return Promise.resolve()
+    })
+
+    await stamp(calendars, net, validate, 2)
+
+    expect(validate.mock.calls.map((call) => call[0])).toEqual([A, B])
+    expect(net.contacted()).toEqual([A, B])
+  })
+})

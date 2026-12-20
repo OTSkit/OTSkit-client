@@ -26,10 +26,6 @@ describe('default calendar lists', () => {
     ])
   })
 
-  it('DEFAULT_CALENDARS is not frozen (today: see X1)', () => {
-    expect(Object.isFrozen(DEFAULT_CALENDARS)).toBe(false)
-  })
-
   it('default whitelist admits every default calendar', () => {
     expect(DEFAULT_CALENDARS.map((url) => DEFAULT_CALENDAR_WHITELIST.contains(url))).toEqual([
       true,

@@ -16,11 +16,11 @@ export { hashBytes, hashBlob } from './utils/hash-web.js'
 export { bytesToHex } from './utils/hex.js'
 
 /** Calendars confirmed to accept browser-origin CORS requests (verified 2026-07-28). */
-export const BROWSER_CALENDARS = [
+export const BROWSER_CALENDARS = Object.freeze([
   'https://a.pool.opentimestamps.org',
   'https://b.pool.opentimestamps.org',
   'https://a.pool.eternitywall.com',
-] as const
+] as const)
 
 export interface BrowserClientOptions {
   minimumSuccessfulSubmissions?: number
@@ -32,7 +32,7 @@ export class OpenTimestampsBrowserClient {
   // Immutable allowlist: no arbitrary-URL option is exposed on purpose. An attacker-supplied URL
   // could make a visitor's browser fire requests into their own local network (CORS blocks
   // reading the response, not sending the request).
-  private readonly calendars: string[] = [...BROWSER_CALENDARS]
+  private readonly calendars: readonly string[] = BROWSER_CALENDARS
   private readonly minSubs: number
   private readonly layer: ResilientNetworkLayer
   private readonly logger?: Logger

@@ -187,15 +187,20 @@ export function checkSignal(value: unknown, path = 'signal'): AbortSignal | unde
   return value as AbortSignal
 }
 
-/** `undefined` selects `defaults`. An empty list is rejected: it never means "the public ones". */
-export function resolveCalendars(value: unknown, defaults: string[]): string[] {
+/**
+ * `undefined` selects `defaults`. An empty list is rejected: it never means "the public ones".
+ * The result is a copy, and the copy is what gets validated: a client keeps the URLs accepted
+ * here even if the caller changes their array afterwards.
+ */
+export function resolveCalendars(value: unknown, defaults: readonly string[]): readonly string[] {
   if (value === undefined) return defaults
   if (!Array.isArray(value) || value.length === 0) {
     reject('calendars', 'a non-empty array of URLs')
   }
-  // Index loop: a hole in a sparse array reads as undefined here, forEach would skip it.
-  for (let i = 0; i < value.length; i++) {
-    const url: unknown = value[i]
+  // Array.from turns a hole of a sparse array into undefined, which is rejected below.
+  const list: unknown[] = Array.from(value as unknown[])
+  for (let i = 0; i < list.length; i++) {
+    const url = list[i]
     let protocol: string | undefined
     if (typeof url === 'string') {
       try {
@@ -206,7 +211,7 @@ export function resolveCalendars(value: unknown, defaults: string[]): string[] {
     }
     if (protocol !== 'http:' && protocol !== 'https:') reject(`calendars[${i}]`, 'an http(s) URL')
   }
-  return value as string[]
+  return list as string[]
 }
 
 /** The stamp threshold: an integer from 1 to the number of calendars. */

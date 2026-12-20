@@ -62,7 +62,7 @@ export interface ResilienceInput {
 /** Client configuration options */
 export interface ClientOptions {
   /** List of OpenTimestamps calendar URLs */
-  calendars?: string[]
+  calendars?: readonly string[]
 
   /** Network resilience configuration */
   resilience?: ResilienceInput
@@ -141,32 +141,37 @@ export type VerificationResult =
 export const isVerified = (r: VerificationResult): r is VerificationSuccess =>
   r.status === 'verified'
 
-/** Default calendar servers. */
-export const DEFAULT_CALENDARS: string[] = [
+type DeepReadonly<T> = { readonly [K in keyof T]: T[K] extends object ? DeepReadonly<T[K]> : T[K] }
+
+// The exported defaults are frozen: every importer in the process holds the same objects, so a
+// write to one would reconfigure the clients of all of them. To change a value, pass options.
+
+/** Default calendar servers. Read-only: pass `calendars` to a client to use others. */
+export const DEFAULT_CALENDARS: readonly string[] = Object.freeze([
   'https://alice.btc.calendar.opentimestamps.org', // Peter Todd
   'https://bob.btc.calendar.opentimestamps.org', // Peter Todd
   'https://finney.calendar.eternitywall.com', // Eternity Wall
   'https://btc.calendar.catallaxy.com', // Catallaxy
-]
+])
 
-/** Default resilience configuration */
-export const DEFAULT_RESILIENCE: ResilienceOptions = {
+/** Default resilience configuration. Read-only at every level (Object.freeze is shallow). */
+export const DEFAULT_RESILIENCE: DeepReadonly<ResilienceOptions> = Object.freeze({
   totalTimeoutMs: 30000,
   connectTimeoutMs: 5000,
-  retries: {
+  retries: Object.freeze({
     enabled: true,
     maxAttempts: 3,
-    backoff: {
+    backoff: Object.freeze({
       strategy: 'exponential',
       initialDelayMs: 200,
       maxDelayMs: 5000,
       jitter: 'full',
-    },
-  },
-  circuitBreaker: {
+    }),
+  }),
+  circuitBreaker: Object.freeze({
     enabled: true,
     failureThreshold: 5,
     recoveryTimeoutMs: 15000,
     halfOpenMaxAttempts: 1,
-  },
-}
+  }),
+})

@@ -82,12 +82,12 @@ describe('UrlWhitelist', () => {
     expect(wl.contains('not a url')).toBe(false)
   })
 
-  it('add throws when the entry is not a string', () => {
+  it('rejects an entry that is not a string', () => {
     // @ts-expect-error intentional invalid input
     expect(() => new UrlWhitelist([123])).toThrow(ValidationError)
   })
 
-  it('add throws when the pattern is structurally invalid', () => {
+  it('rejects a structurally invalid pattern', () => {
     expect(() => new UrlWhitelist(['https://not-*-valid.example.com'])).toThrow(ValidationError)
   })
 

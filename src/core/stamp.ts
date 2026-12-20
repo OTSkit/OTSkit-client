@@ -17,7 +17,7 @@ export type CalendarUrlValidator = (url: string) => Promise<void>
 
 export async function orchestrateStamp(
   hash: Uint8Array | string,
-  calendars: string[],
+  calendarList: readonly string[],
   networkLayer: ResilientNetworkLayer,
   validateCalendarUrl: CalendarUrlValidator,
   logger?: Logger,
@@ -27,6 +27,9 @@ export async function orchestrateStamp(
   // Before the first await: a bad hash costs no DNS lookup, and the caller cannot change the
   // bytes while the calendars are being validated.
   const digest = validateHash(hash)
+  // Own copy, also before the first await: the URL that passes validation is the URL contacted,
+  // whatever the caller does to their array while DNS is being resolved.
+  const calendars = [...calendarList]
   if (calendars.length === 0) {
     throw new ValidationError('at least one calendar is required to stamp')
   }

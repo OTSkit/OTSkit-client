@@ -9,7 +9,7 @@ import { upgradeProofBytes } from './upgrade-core.js'
 
 export async function orchestrateUpgrade(
   incompleteProof: Buffer,
-  _calendars: string[],
+  _calendars: readonly string[],
   networkLayer: ResilientNetworkLayer,
   logger?: Logger,
   signal?: AbortSignal

@@ -26,7 +26,8 @@ function assertCommitment(bytes: Uint8Array): void {
   }
 }
 
-const OTS_HEADERS: Record<string, string> = {
+// Each request gets its own copy: a network layer may add or change headers of its request.
+const OTS_HEADERS: Readonly<Record<string, string>> = {
   Accept: 'application/vnd.opentimestamps.v1',
   'Content-Type': 'application/x-www-form-urlencoded',
 }
@@ -50,7 +51,12 @@ export class CalendarClient {
     this.logger?.debug(`Submitting digest to ${this.url}/digest`)
     const response = await this.networkLayer.request(
       this.url,
-      { url: joinUrl(this.url, '/digest'), method: 'POST', headers: OTS_HEADERS, body: digest },
+      {
+        url: joinUrl(this.url, '/digest'),
+        method: 'POST',
+        headers: { ...OTS_HEADERS },
+        body: digest,
+      },
       signal
     )
     return this.#parseTimestamp(response.data, digest)
@@ -65,7 +71,7 @@ export class CalendarClient {
     try {
       response = await this.networkLayer.request(
         this.url,
-        { url: joinUrl(this.url, path), method: 'GET', headers: OTS_HEADERS },
+        { url: joinUrl(this.url, path), method: 'GET', headers: { ...OTS_HEADERS } },
         signal
       )
     } catch (err) {
@@ -146,34 +152,32 @@ function hostnameMatchesPattern(hostname: string, pattern: WhitelistPattern): bo
   return label.length > 0 && !label.includes('.')
 }
 
-/** Allowlist of trusted calendar URLs. */
+/**
+ * Allowlist of trusted calendar URLs. Immutable: the patterns are fixed when it is built, so a
+ * list that is shared (the default one is) cannot be widened by whoever holds a reference.
+ */
 export class UrlWhitelist {
   readonly #patterns = new Map<string, WhitelistPattern>()
 
-  constructor(urls?: readonly string[]) {
-    if (urls) {
-      for (const u of urls) this.add(u)
-    }
-  }
-
   /**
-   * Adds a pattern. If the URL has no scheme, both http:// and https:// variants are added.
-   * Throws TypeError if the pattern is not a valid string or is structurally invalid.
+   * A pattern without a scheme is taken in both its http:// and https:// variants.
+   * Throws ValidationError if a pattern is not a string or is structurally invalid.
    */
-  add(url: string): void {
-    if (typeof url !== 'string') {
-      throw new ValidationError('UrlWhitelist: URL must be a string')
-    }
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      const pattern = parseWhitelistPattern(url)
-      if (pattern === undefined) {
-        throw new ValidationError(`UrlWhitelist: invalid or unsupported pattern: "${url}"`)
+  constructor(urls: readonly string[] = []) {
+    for (const url of urls) {
+      if (typeof url !== 'string') {
+        throw new ValidationError('UrlWhitelist: URL must be a string')
       }
-      this.#patterns.set(url, pattern)
-    } else {
-      this.add('http://' + url)
-      this.add('https://' + url)
+      const hasScheme = url.startsWith('http://') || url.startsWith('https://')
+      for (const variant of hasScheme ? [url] : ['http://' + url, 'https://' + url]) {
+        const pattern = parseWhitelistPattern(variant)
+        if (pattern === undefined) {
+          throw new ValidationError(`UrlWhitelist: invalid or unsupported pattern: "${variant}"`)
+        }
+        this.#patterns.set(variant, pattern)
+      }
     }
+    Object.freeze(this)
   }
 
   /** Returns true if `url` matches any pattern in the allowlist. */
@@ -205,6 +209,8 @@ export class UrlWhitelist {
     return `UrlWhitelist([${[...this.#patterns.keys()].join(', ')}])`
   }
 }
+// The patterns are private; this keeps `contains` itself from being swapped for every list.
+Object.freeze(UrlWhitelist.prototype)
 
 /** Default trusted calendars for verification/upgrade. `*` covers one DNS label. */
 export const DEFAULT_CALENDAR_WHITELIST = new UrlWhitelist([
@@ -215,9 +221,9 @@ export const DEFAULT_CALENDAR_WHITELIST = new UrlWhitelist([
 ])
 
 /** Default aggregators to submit digests to when stamping. */
-export const DEFAULT_AGGREGATORS: readonly string[] = [
+export const DEFAULT_AGGREGATORS: readonly string[] = Object.freeze([
   'https://a.pool.opentimestamps.org', // Peter Todd
   'https://b.pool.opentimestamps.org', // Peter Todd
   'https://a.pool.eternitywall.com', // Eternity Wall
   'https://ots.btc.catallaxy.com', // Catallaxy
-]
+])
