@@ -8,6 +8,7 @@ import { describe, it, expect } from 'vitest'
 import { createHash } from 'node:crypto'
 import { http, HttpResponse } from 'msw'
 import { server } from '../mocks/server.js'
+import { recordRequests } from '../mocks/inspect.js'
 import { DetachedTimestampFile, OpSHA256, OpAppend, makeBitcoin } from '@otskit/core'
 import { bytesToHex } from '../../src/utils/hex.js'
 import { orchestrateVerify } from '../../src/core/orchestration.js'
@@ -75,5 +76,44 @@ describe('orchestrateVerify — two commitments at the same block height', () =>
     const result = await orchestrateVerify(Buffer.from(detached.serializeToBytes()), layer)
 
     expect(result).toMatchObject({ status: 'verified', blockHeight: HEIGHT, blockTime: BLOCK_TIME })
+  })
+
+  it('checks once an attestation that two paths of the proof reach', async () => {
+    // Appending 41 then 42, and appending 4142 at once, end in the same message: the same
+    // attestation, at the same height, twice in the proof.
+    const detached = DetachedTimestampFile.fromHash(new OpSHA256(), FILE_DIGEST)
+    const inTwoSteps = detached.timestamp
+      .add(new OpAppend(new Uint8Array([0x41])))
+      .add(new OpAppend(new Uint8Array([0x42])))
+    inTwoSteps.addAttestation(makeBitcoin(HEIGHT))
+    detached.timestamp
+      .add(new OpAppend(new Uint8Array([0x41, 0x42])))
+      .addAttestation(makeBitcoin(HEIGHT))
+
+    // A block that commits to something else: nothing stops at a first match.
+    const header = headerFor(new Uint8Array(32).fill(0x55))
+    const blockHash = Buffer.from(sha256d(header)).reverse().toString('hex')
+    server.use(
+      ...['https://blockstream.info/api', 'https://mempool.space/api'].map((explorer) =>
+        http.get(`${explorer}/block-height/:height`, () => HttpResponse.text(blockHash))
+      ),
+      http.get('https://blockstream.info/api/block/:hash/header', () =>
+        HttpResponse.text(bytesToHex(header))
+      )
+    )
+    const requests = recordRequests()
+
+    const layer = new ResilientNetworkLayer({
+      ...DEFAULT_RESILIENCE,
+      retries: { ...DEFAULT_RESILIENCE.retries, enabled: false },
+    })
+    const result = await orchestrateVerify(Buffer.from(detached.serializeToBytes()), layer)
+
+    expect(result).toMatchObject({ status: 'invalid', code: 'OTS_CLIENT_ATTESTATION_MISMATCH' })
+    expect(requests).toEqual([
+      `GET https://blockstream.info/api/block-height/${HEIGHT}`,
+      `GET https://mempool.space/api/block-height/${HEIGHT}`,
+      `GET https://blockstream.info/api/block/${blockHash}/header`,
+    ])
   })
 })

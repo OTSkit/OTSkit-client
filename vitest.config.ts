@@ -16,10 +16,10 @@ export default defineConfig({
       // Regression floor set just below the current measured coverage. Vitest 4 only reads these
       // under `thresholds`; placed directly on `coverage` they are silently ignored.
       thresholds: {
-        lines: 96,
-        branches: 90,
-        functions: 98,
-        statements: 95,
+        lines: 99,
+        branches: 97,
+        functions: 100,
+        statements: 99,
       },
       exclude: ['node_modules/', 'dist/', 'tests/', 'vitest.config.ts', 'vitest.setup.ts'],
     },

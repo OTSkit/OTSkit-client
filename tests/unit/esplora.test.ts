@@ -379,7 +379,10 @@ describe('EsploraClient — built by a caller', () => {
         return new HttpResponse(null, { status: 503 })
       })
     )
-    const client = new EsploraClient({ url: OWN, resilience: { retries: { maxAttempts: 2 } } })
+    const client = new EsploraClient({
+      url: OWN,
+      resilience: { retries: { maxAttempts: 2, backoff: { initialDelayMs: 0 } } },
+    })
     await expect(client.blockHash(HEIGHT)).rejects.toBeInstanceOf(NetworkError)
     expect(calls).toBe(2)
   })

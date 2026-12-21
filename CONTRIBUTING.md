@@ -98,7 +98,8 @@ test(circuit-breaker): add concurrent request tests
 ## Testing
 
 - Write tests for all new features
-- Maintain >80% code coverage
+- Keep `npm run coverage` passing: its floors (in `vitest.config.ts`) sit just under what is measured
+- A test never leaves the machine: a request without a handler, or a name that is not `localhost`, fails it
 - Use descriptive test names
 - Test both success and error paths
 - Assert what the code did (the proof's contents, the requests sent, the error and its data), not only that something came back or something was thrown; lint and `expect.requireAssertions` reject tests that cannot fail

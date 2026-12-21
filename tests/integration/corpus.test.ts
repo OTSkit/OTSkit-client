@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { OpenTimestampsClient } from '../../src/client.js'
-import { server as msw } from '../mocks/server.js'
+import { listen, server as msw } from '../mocks/server.js'
 
 const FIXTURES = new URL('../fixtures/ots/', import.meta.url)
 const HEADERS = JSON.parse(readFileSync(new URL('headers.json', FIXTURES), 'utf8')) as Record<
@@ -173,7 +173,7 @@ beforeAll(async () => {
 afterAll(async () => {
   explorer.closeAllConnections()
   await new Promise((done) => explorer.close(done))
-  msw.listen({ onUnhandledFrame: 'warn' })
+  listen()
 })
 
 describe('the example files of the OpenTimestamps projects', () => {

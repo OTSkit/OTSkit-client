@@ -11,7 +11,7 @@ import { OpenTimestampsClient } from '../../src/client.js'
 import { EsploraClient } from '../../src/network/esplora.js'
 import { StampError } from '../../src/errors.js'
 import { bytesToHex } from '../../src/utils/hex.js'
-import { server as msw } from '../mocks/server.js'
+import { listen, server as msw } from '../mocks/server.js'
 import {
   BITCOIN_HEIGHT,
   BLOCK_TIME,
@@ -56,7 +56,7 @@ beforeAll(async () => {
 afterAll(async () => {
   local.closeAllConnections()
   await new Promise((done) => local.close(done))
-  msw.listen({ onUnhandledFrame: 'warn' })
+  listen()
 })
 afterEach(() => {
   connections = 0

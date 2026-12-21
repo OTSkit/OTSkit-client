@@ -76,7 +76,6 @@ export async function orchestrateStamp(
   results.forEach((r, i) => {
     const calendar = calendars[i]!
     if (r.status === 'rejected') {
-      /* v8 ignore next */
       const error = r.reason instanceof Error ? r.reason : new Error(String(r.reason))
       failed.push({ calendar, error })
       logger?.warn(`Failed to submit to ${calendar}: ${error.message}`)

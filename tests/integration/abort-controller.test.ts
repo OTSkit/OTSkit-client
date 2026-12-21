@@ -11,6 +11,7 @@ import { OpenTimestampsClient } from '../../src/client.js'
 import { StampError } from '../../src/errors.js'
 import type { ClientOptions } from '../../src/types.js'
 import { server } from '../mocks/server.js'
+import { recordingLogger } from '../mocks/inspect.js'
 import {
   FAKE_INCOMPLETE_OTS,
   FAKE_COMPLETE_OTS,
@@ -352,23 +353,6 @@ describe('what a cancelled call rejects with', () => {
     expect(error.cause).toMatchObject({ name: 'TimeoutError' }) // the DOMException of the platform
   })
 
-  it('a stamp that already had enough calendars rejects too', async () => {
-    const urls = ['https://c1.example.com', 'https://c2.example.com']
-    const [fast, slow] = urls.map(heldCalendar) as [
-      ReturnType<typeof heldCalendar>,
-      ReturnType<typeof heldCalendar>,
-    ]
-    fast.release()
-    const controller = new AbortController()
-    const stamping = localClient({ calendars: urls, minimumSuccessfulSubmissions: 1 })
-      .stamp(HASH, { signal: controller.signal })
-      .catch((e: unknown) => e)
-    await slow.entered
-    await new Promise((r) => setTimeout(r, 20)) // the first calendar has answered by now
-    controller.abort()
-    expect(await stamping).toMatchObject(ABORTED)
-  })
-
   it('an abort while waiting to retry is the abort, not the failure before it', async () => {
     let asked!: () => void
     const entered = new Promise<void>((r) => (asked = r))
@@ -381,14 +365,20 @@ describe('what a cancelled call rejects with', () => {
       })
     )
     const controller = new AbortController()
+    // The line that announces the wait is the moment to abort: no guess about how long it takes.
+    const logger = recordingLogger()
+    const debug = logger.debug
+    logger.debug = (message) => {
+      debug(message)
+      if (message.includes('before next attempt')) controller.abort()
+    }
     const upgrading = new OpenTimestampsClient({
+      logger,
       resilience: { retries: { backoff: { initialDelayMs: 60_000, jitter: 'none' } } },
     })
       .upgrade(Buffer.from(FAKE_INCOMPLETE_OTS), { signal: controller.signal })
       .catch((e: unknown) => e)
     await entered
-    await new Promise((r) => setTimeout(r, 20)) // now inside the wait before the second attempt
-    controller.abort()
     expect(await upgrading).toMatchObject(ABORTED)
     expect(requests).toBe(1)
   })

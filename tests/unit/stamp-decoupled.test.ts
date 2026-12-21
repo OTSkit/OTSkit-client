@@ -329,4 +329,29 @@ describe('orchestrateStamp — cancellation', () => {
     )
     expect(net.contacted()).toEqual([])
   })
+
+  it('a stamp that already had enough calendars rejects too', async () => {
+    // A has answered, and one answer is all that was asked for, when the caller gives up on B.
+    const net = layer()
+    const controller = new AbortController()
+    const answer = net.request.getMockImplementation()!
+    net.request.mockImplementation(async (calendar, ...rest) => {
+      if (calendar === A) return answer(calendar, ...rest)
+      controller.abort()
+      throw new Error('the request was cut')
+    })
+    await expect(stamp([A, B], net, 1, { signal: controller.signal })).rejects.toMatchObject(
+      ABORTED
+    )
+    expect(net.contacted()).toEqual([A, B])
+  })
+})
+
+describe('orchestrateStamp — a failure that is not an Error', () => {
+  it('lists it as an Error that says what was thrown', async () => {
+    const net = layer({ [B]: 'the socket fell' as unknown as Error })
+    const error = (await stamp([A, B], net, 2).catch((e: unknown) => e)) as StampError
+    expect(error).toBeInstanceOf(StampError)
+    expect(error.failedSubmissions).toEqual([{ calendar: B, error: new Error('the socket fell') }])
+  })
 })

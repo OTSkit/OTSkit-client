@@ -27,16 +27,25 @@ export interface FetchResponse {
   retryAfterMs?: number
 }
 
+// The one HTTP date without a zone in it (RFC 9110 §5.6.7): "Sun Nov  6 08:49:37 1994", in GMT.
+const ASCTIME = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}$/
+
 /**
- * Reads `Retry-After` (RFC 9110 §10.2.3): a number of seconds or an HTTP date. Anything else
- * is no indication at all.
+ * Reads `Retry-After` (RFC 9110 §10.2.3): a number of seconds or an HTTP date in any of its
+ * three formats. Anything else is no indication at all.
  */
 export function parseRetryAfter(value: string | null | undefined): number | undefined {
   if (value == null) return undefined
-  if (/^\d+$/.test(value)) return Number(value) * 1000
-  // Every HTTP date the standard still lets a server send ends in GMT; Date.parse alone would
-  // also take "-5" or "2026".
-  const date = /GMT$/.test(value) ? Date.parse(value) : NaN
+  if (/^\d+$/.test(value)) {
+    const ms = Number(value) * 1000
+    return Number.isFinite(ms) ? ms : undefined
+  }
+  // The other two formats end in GMT; Date.parse alone would also take "-5" or "2026".
+  const date = /GMT$/.test(value)
+    ? Date.parse(value)
+    : ASCTIME.test(value)
+      ? Date.parse(`${value} GMT`)
+      : NaN
   return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now())
 }
 

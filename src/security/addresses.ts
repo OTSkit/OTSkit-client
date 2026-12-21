@@ -9,7 +9,7 @@
  * In IPv6 only 2000::/3 is allocated as global unicast
  * (https://www.iana.org/assignments/ipv6-address-space/), so nothing outside it is taken.
  */
-import { BlockList } from 'node:net'
+import { BlockList, isIP } from 'node:net'
 
 const refused4 = new BlockList()
 for (const [network, prefix] of [
@@ -48,6 +48,8 @@ const mapped = new BlockList()
 mapped.addSubnet('::ffff:0:0', 96, 'ipv6')
 
 export function isPublicAddress(address: string, family: 4 | 6): boolean {
+  // BlockList answers "not in the list" for text that is no address: that must not read as public.
+  if (isIP(address) !== family) return false
   if (family === 4) return !refused4.check(address, 'ipv4')
   // BlockList matches an IPv4-mapped address against the IPv4 rules.
   if (mapped.check(address, 'ipv6')) return !refused4.check(address, 'ipv6')

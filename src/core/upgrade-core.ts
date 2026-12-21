@@ -21,18 +21,6 @@ import { Logger, UpgradeFailure, UpgradeResult } from '../types.js'
 import { copyBytes, oversize } from './shared.js'
 import { bytesToHex } from '../utils/hex.js'
 
-/** Byte comparison for public data where timing does not matter. Accumulates instead of
- * short-circuiting so a single length check is the only branch. */
-function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false
-  let diff = 0
-  for (let i = 0; i < a.length; i++) {
-    // Both indices are in range: the loop is bounded by a.length and the lengths match.
-    diff |= a[i]! ^ b[i]!
-  }
-  return diff === 0
-}
-
 /**
  * How many calendars one call asks. A proof made by `stamp` names four; the limit is what keeps
  * a proof from elsewhere from sending the client to the public calendars thousands of times.
@@ -175,7 +163,8 @@ export async function upgradeProofBytes(
   }
 
   const after = detached.serializeToBytes()
-  const changed = !bytesEqual(before, after)
+  // A merge only ever adds, and what it adds takes bytes: longer means changed.
+  const changed = after.length !== before.length
   // A calendar that could not be heard may be the one that knows: without anything new, the
   // round says nothing about the proof. An answer the browser kept from the page is listed but
   // does not reject: it is how a public calendar says "not yet" to a page.

@@ -2,8 +2,12 @@
  * The fetch adapter: deadlines on a controlled clock, bounded bodies and error translation.
  * fetch is replaced by a double, so nothing here touches the network.
  */
-import { describe, it, expect, vi, afterEach } from 'vitest'
-import { executeRequest, createTimeoutController } from '../../src/adapters/fetch-adapter.js'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import {
+  executeRequest,
+  createTimeoutController,
+  parseRetryAfter,
+} from '../../src/adapters/fetch-adapter.js'
 import { NetworkError, SizeLimitExceededError, TimeoutError } from '../../src/errors.js'
 
 const URL = 'https://calendar.example.com/digest'
@@ -456,4 +460,37 @@ describe('executeRequest — an answer a browser keeps from the page', () => {
     )
     expect(fetch).toHaveBeenCalledTimes(1)
   })
+})
+
+describe('parseRetryAfter', () => {
+  const NOW = Date.UTC(2094, 10, 6, 8, 49, 27)
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // RFC 9110 §5.6.7: whoever reads an HTTP date "MUST accept all three HTTP-date formats".
+  it.each([
+    ['IMF-fixdate', 'Fri, 06 Nov 2094 08:49:37 GMT'],
+    ['asctime', 'Sat Nov  6 08:49:37 2094'],
+  ])('reads a date ten seconds ahead written as %s', (_name, header) => {
+    expect(parseRetryAfter(header)).toBe(10_000)
+  })
+
+  it('reads the obsolete RFC 850 date, which is in the past, as no wait', () => {
+    expect(parseRetryAfter('Sunday, 06-Nov-94 08:49:37 GMT')).toBe(0)
+  })
+
+  it('takes a number of seconds too large to wait for as no indication', () => {
+    expect(parseRetryAfter('9'.repeat(400))).toBeUndefined()
+  })
+
+  it.each(['-5', ' 5', '1.5', 'soon', 'Sat Nov  6 08:49:37 2094 PST', ''])(
+    'takes %j as no indication',
+    (header) => {
+      expect(parseRetryAfter(header)).toBeUndefined()
+    }
+  )
 })

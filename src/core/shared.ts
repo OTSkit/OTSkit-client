@@ -45,11 +45,9 @@ export function validateHash(hash: Uint8Array | string): Uint8Array {
 /** Cryptographically secure nonce (no Math.random fallback). */
 export function secureNonce(n: number): Uint8Array {
   const bytes = new Uint8Array(n)
-  /* c8 ignore start */
   if (!globalThis.crypto?.getRandomValues) {
     throw new Error('secure RNG unavailable: globalThis.crypto.getRandomValues is required')
   }
-  /* c8 ignore stop */
   globalThis.crypto.getRandomValues(bytes)
   return bytes
 }

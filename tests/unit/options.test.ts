@@ -102,8 +102,8 @@ describe('resilience options', () => {
     ['retries.backoff.maxDelayMs', 0, TIMER_MAX],
     ['circuitBreaker.recoveryTimeoutMs', 0, TIMER_MAX],
   ])('%s is an integer from %d to %d', (path, min, max) => {
-    it.each([min, max])('accepts the bound %d', (value) => {
-      expect(() => resolveResilience(at(path, value))).not.toThrow()
+    it.each([min, max])('takes the bound %d as given', (value) => {
+      expect(resolveResilience(at(path, value))).toMatchObject(at(path, value))
     })
 
     it.each([min - 1, max + 1, ...notIntegers])('rejects %s', (value) => {
@@ -114,7 +114,9 @@ describe('resilience options', () => {
   })
 
   it.each(['retries.enabled', 'circuitBreaker.enabled'])('%s is a real boolean', (path) => {
-    expect(() => resolveResilience(at(path, false))).not.toThrow()
+    for (const value of [true, false]) {
+      expect(resolveResilience(at(path, value))).toMatchObject(at(path, value))
+    }
     for (const value of ['false', 0, 1, null]) {
       expect(() => resolveResilience(at(path, value))).toThrow(
         new ValidationError(`resilience.${path} must be a boolean`)
@@ -126,7 +128,9 @@ describe('resilience options', () => {
     ['retries.backoff.strategy', ['exponential', 'linear', 'constant']],
     ['retries.backoff.jitter', ['none', 'full', 'equal']],
   ])('%s is one of its published values', (path, allowed) => {
-    for (const value of allowed) expect(() => resolveResilience(at(path, value))).not.toThrow()
+    for (const value of allowed) {
+      expect(resolveResilience(at(path, value))).toMatchObject(at(path, value))
+    }
     for (const value of ['bogus', 'Full', 5, null]) {
       expect(() => resolveResilience(at(path, value))).toThrow(
         new ValidationError(`resilience.${path} must be one of: ${allowed.join(', ')}`)

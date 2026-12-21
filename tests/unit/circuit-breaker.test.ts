@@ -119,6 +119,19 @@ describe('CircuitBreaker — closed', () => {
     expect(cb.getState(KEY)).toBe(CircuitState.OPEN)
   })
 
+  // The edges of "the server answered": 400 to 499, and nothing next to them.
+  it.each<[number, CircuitState]>([
+    [399, CircuitState.OPEN],
+    [400, CircuitState.CLOSED],
+    [499, CircuitState.CLOSED],
+    [500, CircuitState.OPEN],
+  ])('a final %i leaves the circuit %s', async (status, state) => {
+    const cb = breaker({ failureThreshold: 1 })
+    const error = new NetworkError(`HTTP ${status}`, { status, retryable: false })
+    await expect(cb.execute(KEY, () => Promise.reject(error))).rejects.toBe(error)
+    expect(cb.getState(KEY)).toBe(state)
+  })
+
   it('errors marked retryable: true count as failures', async () => {
     const cb = breaker({ failureThreshold: 1 })
     const unavailable = new NetworkError('HTTP 503', { retryable: true })

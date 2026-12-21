@@ -97,4 +97,18 @@ describe('isPublicAddress', () => {
     expect(check('FD00:EC2:0:0:0:0:0:254')).toBe(false)
     expect(check('2606:4700:4700:0:0:0:0:1111')).toBe(true)
   })
+
+  it.each(['', 'example.com', '8.8.8.8 ', '1.2.3.4.5', '010.0.0.1'])(
+    'refuses %j: what is not an address of the family is not a public one',
+    (text) => {
+      expect([isPublicAddress(text, 4), isPublicAddress(text, 6)]).toEqual([false, false])
+    }
+  )
+
+  it('refuses an address given under the other family', () => {
+    expect([isPublicAddress('2606:4700:4700::1111', 4), isPublicAddress('8.8.8.8', 6)]).toEqual([
+      false,
+      false,
+    ])
+  })
 })

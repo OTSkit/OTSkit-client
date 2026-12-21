@@ -599,19 +599,20 @@ Contributions are welcome. Please open an issue before starting significant work
 git clone https://github.com/OTSkit/OTSkit-client.git
 cd OTSkit-client
 npm install
-npm test        # 160 unit + integration tests
+npm test        # unit + integration tests
 npm run lint    # ESLint
 npm run build   # tsup → dist/
 ```
 
 ### Testing
 
-The test suite uses [Vitest](https://vitest.dev), [MSW](https://mswjs.io) for HTTP mocking, and [fast-check](https://fast-check.dev) for property-based testing. The tests run in Node.js; `npm run browser:check` runs the fetch transport and the file hashing in a real Chrome (set `CHROME_PATH` if it is not in the usual place). Neither reaches the network: `npm run live:check` runs the client against the public calendars and explorers, and CI does so once a week.
+The test suite uses [Vitest](https://vitest.dev), [MSW](https://mswjs.io) for HTTP mocking, and [fast-check](https://fast-check.dev) for property-based testing. The tests run in Node.js; `npm run browser:check` runs the fetch transport and the file hashing in a real Chrome (set `CHROME_PATH` if it is not in the usual place). Neither reaches the network, and a test that tries to fails: `npm run live:check` runs the client against the public calendars and explorers, and CI does so once a week.
 
 ```bash
 npm test                    # run all tests once
 npm run test:watch          # watch mode
-npm test -- --coverage      # with coverage report (100% threshold enforced)
+npm run coverage            # with coverage report; fails under 99% lines and statements, 97% branches, 100% functions
+npm run mutation            # mutation testing (minutes); fails under a 90% score
 ```
 
 ### Commit convention

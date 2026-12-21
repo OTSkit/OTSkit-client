@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createHash } from 'crypto'
-import { writeFileSync, rmSync } from 'fs'
+import { mkdtempSync, writeFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { hashBuffer, hashFile } from '../../src/index.js'
@@ -44,14 +44,15 @@ describe('hashBuffer — input', () => {
 
 describe('hashFile', () => {
   it('returns SHA-256 of a file as Buffer', async () => {
-    const path = join(tmpdir(), 'otskit-test-hash.txt')
+    const dir = mkdtempSync(join(tmpdir(), 'otskit-'))
+    const path = join(dir, 'hash.txt')
     writeFileSync(path, 'hello')
     try {
       const result = await hashFile(path)
       expect(result).toBeInstanceOf(Buffer)
       expect(result.toString('hex')).toBe(sha256('hello').toString('hex'))
     } finally {
-      rmSync(path)
+      rmSync(dir, { recursive: true })
     }
   })
 

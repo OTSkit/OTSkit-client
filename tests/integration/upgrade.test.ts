@@ -261,6 +261,28 @@ describe('upgrade() - Integration', () => {
     expect(result).toEqual({ proof: incomplete(), complete: false, changed: false, failures: [] })
   })
 
+  it('gives back the bytes it was given when no calendar adds anything, not a rewriting', async () => {
+    // Two branches at the root, written here in the order a writer is not supposed to use:
+    // the proof is read all the same, and "changed" is about what it holds, not how it is written.
+    const dtf = proofOver(0xaa)
+    dtf.timestamp.add(new OpAppend(new Uint8Array([1]))).addAttestation(makePending(ALICE))
+    dtf.timestamp.add(new OpAppend(new Uint8Array([2]))).addAttestation(makePending(BOB))
+    const ordered = bytesOf(dtf)
+    const first = ordered.indexOf(Buffer.from([0xff, 0xf0, 0x01, 0x01])) + 1
+    const second = ordered.indexOf(Buffer.from([0xf0, 0x01, 0x02]), first)
+    const swapped = Buffer.concat([
+      ordered.subarray(0, first),
+      ordered.subarray(second),
+      ordered.subarray(first, second),
+    ])
+    expect(swapped).toHaveLength(ordered.length)
+    server.use(answers(ALICE, 404), answers(BOB, 404))
+
+    const result = await client().upgrade(swapped)
+
+    expect(result).toEqual({ proof: swapped, complete: false, changed: false, failures: [] })
+  })
+
   it('names the calendar that failed, with its error, next to what another calendar gave', async () => {
     server.use(
       http.get(`${ALICE}/timestamp/:hex`, () =>

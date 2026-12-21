@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { validateHash, copyBytes, secureNonce } from '../../src/core/shared.js'
 import { runInNewContext } from 'node:vm'
 import { ValidationError } from '../../src/errors.js'
@@ -95,20 +95,25 @@ describe('what counts as bytes', () => {
 })
 
 describe('secureNonce', () => {
-  it('returns exactly n bytes', () => {
-    expect(secureNonce(16)).toHaveLength(16)
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('returns exactly the n bytes the random source of the platform wrote', () => {
+    const getRandomValues = vi.fn((bytes: Uint8Array) => bytes.fill(7))
+    vi.stubGlobal('crypto', { getRandomValues })
+    expect(secureNonce(4)).toEqual(new Uint8Array([7, 7, 7, 7]))
     expect(secureNonce(0)).toHaveLength(0)
+    expect(getRandomValues).toHaveBeenCalledTimes(2)
   })
 
-  it('does not return an all-zero buffer', () => {
-    // A stubbed/broken RNG would leave the freshly-allocated zeros in place.
-    const nonce = secureNonce(32)
-    expect(nonce.some((b) => b !== 0)).toBe(true)
-  })
-
-  it('returns different bytes on successive calls', () => {
-    const a = secureNonce(32)
-    const b = secureNonce(32)
-    expect(Buffer.from(a).equals(Buffer.from(b))).toBe(false)
-  })
+  it.each([undefined, {}])(
+    'throws rather than give predictable bytes when crypto is %j',
+    (crypto) => {
+      vi.stubGlobal('crypto', crypto)
+      expect(() => secureNonce(16)).toThrow(
+        'secure RNG unavailable: globalThis.crypto.getRandomValues is required'
+      )
+    }
+  )
 })

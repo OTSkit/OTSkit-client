@@ -6,6 +6,7 @@
   "ignorePatterns": ["dist", "coverage"],
   "reporters": ["clear-text", "progress"],
   "clearTextReporter": { "logTests": false, "maxTestsToLog": 0 },
+  "thresholds": { "high": 95, "low": 90, "break": 90 },
   "concurrency": 8,
   "timeoutMS": 20000
 }

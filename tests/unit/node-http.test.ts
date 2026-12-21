@@ -7,7 +7,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { nodeTransport, type Lookup } from '../../src/adapters/node-http.js'
 import { AbortError, NetworkError, SizeLimitExceededError } from '../../src/errors.js'
-import { server as msw } from '../mocks/server.js'
+import { listen, server as msw } from '../mocks/server.js'
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse, body: Buffer) => void
 let handler: Handler = (_req, res) => res.end('ok')
@@ -44,7 +44,7 @@ beforeAll(async () => {
 afterAll(async () => {
   local.closeAllConnections()
   await new Promise((done) => local.close(done))
-  msw.listen({ onUnhandledFrame: 'warn' })
+  listen()
 })
 afterEach(() => {
   received.length = 0
