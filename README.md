@@ -11,7 +11,7 @@
 [![npm version](https://img.shields.io/npm/v/@otskit/client.svg)](https://www.npmjs.com/package/@otskit/client)
 [![npm downloads](https://img.shields.io/npm/dt/@otskit/client.svg)](https://www.npmjs.com/package/@otskit/client)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-blue.svg)](https://www.typescriptlang.org/)
-[![Node ≥20](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](https://nodejs.org)
+[![Node ≥22.12](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen)](https://nodejs.org)
 [![Coverage](https://codecov.io/gh/OTSkit/OTSkit-client/branch/main/graph/badge.svg)](https://codecov.io/gh/OTSkit/OTSkit-client)
 [![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=OTSkit_OTSkit-client&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=OTSkit_OTSkit-client)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -36,7 +36,7 @@
 
 ### Developer Experience
 - **TypeScript-first** — Strict types throughout; full IntelliSense for every option and error
-- **Node.js 20+** — Requires Node.js; uses native `crypto`, `dns`, and `net` APIs not available in browsers or edge runtimes
+- **Node.js 22.12+** (tested on 22, 24 and 26) — Requires Node.js; uses native `crypto`, `dns`, and `net` APIs not available in browsers or edge runtimes
 - **Tree-shakeable** — Dual ESM/CJS build; `@otskit/core` is the only runtime dependency, no third-party packages
 - **`AbortSignal` support** — Cancel any call, per call or for the whole client; a cancelled call rejects with `AbortError` (`OTS_CLIENT_ABORTED`)
 - **Observable** — Drop-in `Logger` interface compatible with `console`, `pino`, `winston`, etc.

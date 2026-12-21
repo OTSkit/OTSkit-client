@@ -36,9 +36,9 @@ Be respectful, inclusive, and professional in all interactions.
 
 ## Development Setup
 
-Use Node.js 24.11+ (24.x LTS recommended) to install development dependencies and build the SDK. The tsup 9 toolchain supports Node.js `^22.18.0 || ^24.11.0 || >=26.0.0`.
+Use Node.js 24.15+ (24.x LTS recommended) to install development dependencies and build the SDK. The development toolchain supports Node.js `^22.22.2 || >=24.15`.
 
-The published SDK continues to support Node.js 20+. Builds explicitly target Node.js 20, and CI checks both the ESM and CommonJS outputs on Node.js 20 without running the development toolchain there.
+The published SDK supports Node.js 22.12+, the same as `@otskit/core`. CI runs the tests on Node.js 22, 24 and 26 and loads the built ESM and CommonJS outputs on Node.js 22.12.0, the lowest version accepted.
 
 ```bash
 # Clone repository

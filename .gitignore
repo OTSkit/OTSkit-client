@@ -40,3 +40,5 @@ lerna-debug.log*
 
 # Local end-to-end sealing proofs (scratch artifacts, not shipped)
 e2e-proof/
+# Packed tarballs (the local @otskit/core the branch depends on until core 1.0.0 is on npm)
+*.tgz

@@ -1,8 +1,7 @@
 /**
  * Remote OpenTimestamps calendar client (real OTS protocol).
  */
-import type { Timestamp } from '@otskit/core'
-import { readCalendarTree } from '../core/timestamp-tree.js'
+import { Timestamp } from '@otskit/core'
 import { bytesToHex } from '../utils/hex.js'
 import { ResilientNetworkLayer } from './resilience.js'
 import { Logger } from '../types.js'
@@ -109,7 +108,8 @@ export class CalendarClient {
       )
     }
     try {
-      return readCalendarTree(response.data, commitment)
+      // Fail-closed: core refuses a tree that does not take up the whole answer.
+      return Timestamp.deserialize(response.data, commitment)
     } catch (cause) {
       // The parser's error says what is wrong with the bytes; this one says whose bytes they are.
       throw new NetworkError(`calendar ${this.url} answered with bytes that are not a timestamp`, {

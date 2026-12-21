@@ -4,7 +4,6 @@
  */
 import { describe, it, expect } from 'vitest'
 import { Timestamp, OpSHA256 } from '@otskit/core'
-import { readCalendarTree } from '../../src/core/timestamp-tree.js'
 import {
   FAKE_INCOMPLETE_OTS,
   FAKE_COMPLETE_OTS,
@@ -38,7 +37,7 @@ describe('canonical fixtures', () => {
   })
 
   it('bitcoinResponseFor is a complete calendar response: SHA-256 of the commitment, attested by Bitcoin', () => {
-    const timestamp = readCalendarTree(
+    const timestamp = Timestamp.deserialize(
       bitcoinResponseFor(INCOMPLETE_COMMITMENT, 700000),
       INCOMPLETE_COMMITMENT
     )
@@ -51,7 +50,7 @@ describe('canonical fixtures', () => {
   })
 
   it('pendingResponseFor is a calendar response that attests the commitment itself as pending', () => {
-    const timestamp = readCalendarTree(
+    const timestamp = Timestamp.deserialize(
       pendingResponseFor(INCOMPLETE_COMMITMENT, ALICE),
       INCOMPLETE_COMMITMENT
     )
