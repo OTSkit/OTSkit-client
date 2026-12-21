@@ -4,6 +4,6 @@
     "rootDir": "..",
     "noEmit": true
   },
-  "include": ["./**/*.ts", "../examples/**/*.ts", "../*.ts"],
+  "include": ["./**/*.ts", "../*.ts"],
   "exclude": ["../node_modules", "../dist"]
 }

@@ -1,4 +1,4 @@
-// Refuses to publish while @otskit/core is anything but a version range of the registry.
+// Refuses to publish while @otskit/core is anything but a caret range such as ^1.0.0.
 // @otskit/client 1.0.0 went out depending on `file:../otskit-core` and could not be installed.
 import { readFileSync } from 'node:fs'
 import { argv, exit, stderr } from 'node:process'

@@ -3,7 +3,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -114,7 +114,22 @@ describe('package — documentation', () => {
     expect(files).toContain('MIGRATION.md')
   })
 
-  it('has its examples compiled against the packed package on every change', () => {
+  it('has the examples of its documentation compiled against the packed package on every change', () => {
     expect(read('.github/workflows/ci.yml')).toMatch(/^ {8}run: node scripts\/docs-smoke\.mjs$/m)
+  })
+
+  // A second API reference or a loose example file is a copy nothing compiles: it goes stale.
+  it.each(['docs', 'examples'])('keeps no %s folder beside the README', (folder) => {
+    expect(existsSync(new URL(`../../${folder}`, import.meta.url))).toBe(false)
+  })
+
+  it('says of each 1.0.x entry of the changelog that it was published by mistake', () => {
+    const changelog = read('CHANGELOG.md')
+    expect(changelog).not.toContain('Unreleased')
+    const mistaken = changelog
+      .split(/^##? (?=\[?\d)/m)
+      .filter((entry) => /^\[?1\.0\.\d/.test(entry))
+    expect(mistaken).toHaveLength(5)
+    for (const entry of mistaken) expect(entry).toContain('Published by mistake')
   })
 })

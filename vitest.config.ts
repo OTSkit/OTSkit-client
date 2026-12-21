@@ -13,7 +13,7 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'json', 'html', 'lcov'],
       include: ['src/**'],
-      // Regression floor set just below the current measured coverage. Vitest 4 only reads these
+      // Regression floor set just below the current measured coverage. Vitest only reads these
       // under `thresholds`; placed directly on `coverage` they are silently ignored.
       thresholds: {
         lines: 99,
