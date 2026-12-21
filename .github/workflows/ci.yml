@@ -110,15 +110,21 @@ jobs:
         run: npm run api:check
       - name: Verify the browser transport and file hashing in a real browser
         run: npm run browser:check
-      - run: |
+      - name: Verify the build is one ES module build
+        run: |
           test -f dist/index.js
-          test -f dist/index.cjs
           test -f dist/index.d.ts
+          test -f dist/browser.js
+          test -f dist/browser.d.ts
+          test ! -e dist/index.cjs
+          test ! -e dist/index.d.cts
+      - name: Verify TypeScript consumers compile against the packed package
+        run: node scripts/types-smoke.mjs
       - name: Use minimum supported runtime
         uses: actions/setup-node@v7
         with:
           node-version: '22.12.0'
-      - name: Verify built ESM and CommonJS on Node.js 22.12.0
+      - name: Verify import and require() load one copy on Node.js 22.12.0
         run: node scripts/runtime-smoke.mjs
 
   release:

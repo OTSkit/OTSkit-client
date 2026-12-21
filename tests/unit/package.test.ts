@@ -3,12 +3,16 @@
  */
 import { describe, it, expect } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 interface Manifest {
   engines: { node: string }
+  main: string
+  module: string
+  types: string
+  exports: Record<string, Record<string, unknown>>
 }
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')
 const manifest = JSON.parse(read('package.json')) as Manifest
@@ -30,6 +34,39 @@ describe('package — Node.js version', () => {
   })
 })
 
+// The SDK tells its errors apart with `instanceof`, so a process must hold one copy of each
+// class. The package therefore ships one build: `import` and `require()` get the same file.
+describe('package — entry points', () => {
+  it('each entry is one file, the same for import and require()', () => {
+    expect(manifest.exports).toEqual({
+      '.': { types: './dist/index.d.ts', default: './dist/index.js' },
+      './browser': { types: './dist/browser.d.ts', default: './dist/browser.js' },
+    })
+  })
+
+  it('tools that still read "main" or "module" get that same file', () => {
+    expect([manifest.main, manifest.module, manifest.types]).toEqual([
+      './dist/index.js',
+      './dist/index.js',
+      './dist/index.d.ts',
+    ])
+  })
+
+  it('the build writes ES modules only', () => {
+    expect(read('tsup.config.ts')).not.toMatch(/cjs|iife/)
+  })
+
+  it('no source file awaits while loading, so require() can load the build', () => {
+    const awaiting = readdirSync(new URL('../../src/', import.meta.url), {
+      recursive: true,
+      encoding: 'utf8',
+    })
+      .filter((name) => name.endsWith('.ts'))
+      .filter((name) => /^(?!\/\/)(?=\S).*\bawait\b/m.test(read(`src/${name}`)))
+    expect(awaiting).toEqual([])
+  })
+})
+
 describe('package — publishing', () => {
   const publishable = (core: string): string => {
     const file = join(mkdtempSync(join(tmpdir(), 'otskit-')), 'package.json')
@@ -46,12 +83,16 @@ describe('package — publishing', () => {
     expect(publishable('^1.0.0')).toBe('published')
   })
 
-  it.each(['file:otskit-core-0.2.0.tgz', 'file:../otskit-core', 'link:../core', '../otskit-core', '*', ''])(
-    'is not published while @otskit/core is %j',
-    (core) => {
-      expect(publishable(core)).toBe('refused')
-    },
-  )
+  it.each([
+    'file:otskit-core-0.2.0.tgz',
+    'file:../otskit-core',
+    'link:../core',
+    '../otskit-core',
+    '*',
+    '',
+  ])('is not published while @otskit/core is %j', (core) => {
+    expect(publishable(core)).toBe('refused')
+  })
 
   it('runs that check before every publish', () => {
     expect(JSON.parse(read('package.json'))).toMatchObject({

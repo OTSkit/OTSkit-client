@@ -38,7 +38,7 @@ Be respectful, inclusive, and professional in all interactions.
 
 Use Node.js 24.15+ (24.x LTS recommended) to install development dependencies and build the SDK. The development toolchain supports Node.js `^22.22.2 || >=24.15`.
 
-The published SDK supports Node.js 22.12+, the same as `@otskit/core`. CI runs the tests on Node.js 22, 24 and 26 and loads the built ESM and CommonJS outputs on Node.js 22.12.0, the lowest version accepted.
+The published SDK supports Node.js 22.12+, the same as `@otskit/core`. CI runs the tests on Node.js 22, 24 and 26 and loads the built package with `import` and with `require()` on Node.js 22.12.0, the lowest version accepted.
 
 ```bash
 # Clone repository
