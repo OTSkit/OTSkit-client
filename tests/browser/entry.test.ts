@@ -65,14 +65,11 @@ describe('browser bundle', () => {
     expect(loaded.filter((specifier) => builtins.has(specifier))).toEqual([])
   })
 
-  it('exports the browser client, the helpers, the three calendars and every error class', async () => {
+  it('exports the browser client, the helpers, the three calendars and the error classes a page can receive', async () => {
     const mod = (await import('../../dist/browser.js')) as Record<string, unknown>
     expect(Object.keys(mod).sort()).toEqual([
       'AbortError',
       'BROWSER_CALENDARS',
-      'CircuitBreakerError',
-      'CommitmentNotFoundError',
-      'EsploraResponseError',
       'NetworkError',
       'OpenTimestampsBrowserClient',
       'OpenTimestampsClientError',

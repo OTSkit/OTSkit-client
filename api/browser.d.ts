@@ -23,6 +23,11 @@ type ClientErrorCode =
  * the client was not told to allow that. Nothing was sent.
  */
  | 'OTS_CLIENT_ADDRESS_REFUSED'
+/**
+ * Browser only: the server answered, but without CORS permission, so the page cannot read the
+ * status or the body. A public calendar answers so while a timestamp is not confirmed yet.
+ */
+ | 'OTS_CLIENT_ANSWER_UNREADABLE'
 /** The caller's signal aborted the call. `cause` is the reason the signal gave. */
  | 'OTS_CLIENT_ABORTED'
 /** A server did not answer within a time limit of this SDK (`resilience.*TimeoutMs`). */
@@ -169,21 +174,6 @@ declare class TimeoutError extends NetworkError {
     readonly name = "TimeoutError";
     constructor(message: string, options?: NetworkErrorOptions);
 }
-/** Circuit breaker is open, request rejected */
-declare class CircuitBreakerError extends NetworkError {
-    readonly name = "CircuitBreakerError";
-    constructor(calendar: string);
-}
-/** The calendar does not yet know the queried commitment (HTTP 404). */
-declare class CommitmentNotFoundError extends NetworkError {
-    readonly name = "CommitmentNotFoundError";
-    constructor(message: string, options?: NetworkErrorOptions);
-}
-/** Invalid Esplora response: empty, non-JSON, malformed, or too large (DoS defense). */
-declare class EsploraResponseError extends NetworkError {
-    readonly name = "EsploraResponseError";
-    constructor(message: string, options?: NetworkErrorOptions);
-}
 /** Response exceeds the allowed byte limit (DoS defense). */
 declare class SizeLimitExceededError extends NetworkError {
     readonly name = "SizeLimitExceededError";
@@ -237,9 +227,13 @@ interface UpgradeResult<Bytes extends Uint8Array = Uint8Array> {
     failures: readonly UpgradeFailure[];
 }
 
-/** SHA-256 via the platform Web Crypto — identical in Node 20+ and browsers. */
+/** SHA-256 of the bytes: Web Crypto where the page has it, the same digest in JavaScript where not. */
 declare function hashBytes(data: Uint8Array): Promise<Uint8Array>;
-/** Hash a user-selected File/Blob without a Node stream. */
+/**
+ * SHA-256 of a user-selected File/Blob of any size. Up to 64 MiB it is loaded whole and hashed as
+ * `hashBytes` does; a larger one is read piece by piece with a fixed memory cost, about four
+ * times slower.
+ */
 declare function hashBlob(blob: Blob): Promise<Uint8Array>;
 
 declare function bytesToHex(bytes: Uint8Array): string;
@@ -264,12 +258,15 @@ declare class OpenTimestampsBrowserClient {
      * resolves with the proof to keep, whether it now holds a Bitcoin attestation (`complete`),
      * whether the round added anything (`changed`) and the calendars that failed (`failures`).
      * "Not yet" is `complete: false, changed: false`, the normal state until Bitcoin mines the
-     * commitment (typically an hour or more after stamping). Throws UpgradeError when nothing new
-     * came and a calendar failed, or when the proof names no calendar that may be asked.
+     * commitment (typically an hour or more after stamping). The public calendars say "not yet"
+     * without CORS permission, so a page cannot read it: such a calendar is listed in `failures`
+     * with `OTS_CLIENT_ANSWER_UNREADABLE` and the round still resolves. Throws UpgradeError when
+     * nothing new came and a calendar failed any other way, or when the proof names no calendar
+     * that may be asked.
      * `options.signal` cancels the round: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`).
      */
     upgrade(proof: Uint8Array, options?: OperationOptions): Promise<UpgradeResult>;
 }
 
-export { AbortError, BROWSER_CALENDARS, CircuitBreakerError, CommitmentNotFoundError, EsploraResponseError, NetworkError, OpenTimestampsBrowserClient, OpenTimestampsClientError, SizeLimitExceededError, StampError, TimeoutError, UpgradeError, ValidationError, bytesToHex, hashBlob, hashBytes };
+export { AbortError, BROWSER_CALENDARS, NetworkError, OpenTimestampsBrowserClient, OpenTimestampsClientError, SizeLimitExceededError, StampError, TimeoutError, UpgradeError, ValidationError, bytesToHex, hashBlob, hashBytes };
 export type { BrowserClientOptions, ClientErrorCode, ClientErrorOptions, Logger, NetworkErrorOptions, OperationOptions, StampErrorOptions, UpgradeFailure, UpgradeResult };

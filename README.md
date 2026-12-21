@@ -458,7 +458,7 @@ All errors extend `OpenTimestampsClientError extends Error`.
 | `StampError` | `stamp()` did not reach `minimumSuccessfulSubmissions`, or no calendar could be used. Has `.successfulSubmissions`, `.failedSubmissions` and, when something arrived, `.partialProof` |
 | `UpgradeError` | No calendar confirmed the timestamp yet |
 | `AbortError` | The caller's signal aborted the call (`OTS_CLIENT_ABORTED`). `.cause` is the signal's reason |
-| `NetworkError` | A server could not be reached, was at an address the client does not connect to (`OTS_CLIENT_ADDRESS_REFUSED`), or its answer could not be used. Has `.status?`, `.retryable?` (`true` for a failure that may pass) and `.retryAfterMs?` (what `Retry-After` asked) |
+| `NetworkError` | A server could not be reached, was at an address the client does not connect to (`OTS_CLIENT_ADDRESS_REFUSED`), its answer could not be used, or (in a browser) the server answered without CORS permission and the page cannot read it (`OTS_CLIENT_ANSWER_UNREADABLE`: how the public calendars say "not yet" to a page; `upgrade()` lists it in `failures` and still resolves). Has `.status?`, `.retryable?` (`true` for a failure that may pass) and `.retryAfterMs?` (what `Retry-After` asked) |
 | `TimeoutError extends NetworkError` | A server did not answer within `requestTimeoutMs` or `attemptTimeoutMs` (`OTS_CLIENT_TIMEOUT`) |
 | `CircuitBreakerError extends NetworkError` | Request rejected because the circuit is OPEN, or probing with another request. Only with the circuit breaker enabled |
 | `CommitmentNotFoundError extends NetworkError` | Calendar returned 404 for a commitment |
@@ -600,7 +600,7 @@ npm run build   # tsup → dist/
 
 ### Testing
 
-The test suite uses [Vitest](https://vitest.dev), [MSW](https://mswjs.io) for HTTP mocking, and [fast-check](https://fast-check.dev) for property-based testing. All tests run in Node.js (no browser required).
+The test suite uses [Vitest](https://vitest.dev), [MSW](https://mswjs.io) for HTTP mocking, and [fast-check](https://fast-check.dev) for property-based testing. The tests run in Node.js; `npm run browser:check` runs the fetch transport and the file hashing in a real Chrome (set `CHROME_PATH` if it is not in the usual place).
 
 ```bash
 npm test                    # run all tests once

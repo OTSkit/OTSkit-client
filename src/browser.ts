@@ -17,7 +17,9 @@ export { hashBytes, hashBlob } from './utils/hash-web.js'
 export { bytesToHex } from './utils/hex.js'
 export type { Logger, OperationOptions, UpgradeFailure, UpgradeResult } from './types.js'
 
-// Every error this entry can throw, so a page can tell them apart with instanceof or .code.
+// Every error class this entry can hand a page, to tell them apart with instanceof or .code.
+// The circuit breaker is off here, a block explorer is never asked and "not found" is the
+// `complete: false` of upgrade, so their classes are not among them.
 export type {
   ClientErrorCode,
   ClientErrorOptions,
@@ -32,9 +34,6 @@ export {
   AbortError,
   NetworkError,
   TimeoutError,
-  CircuitBreakerError,
-  CommitmentNotFoundError,
-  EsploraResponseError,
   SizeLimitExceededError,
 } from './errors.js'
 
@@ -96,8 +95,11 @@ export class OpenTimestampsBrowserClient {
    * resolves with the proof to keep, whether it now holds a Bitcoin attestation (`complete`),
    * whether the round added anything (`changed`) and the calendars that failed (`failures`).
    * "Not yet" is `complete: false, changed: false`, the normal state until Bitcoin mines the
-   * commitment (typically an hour or more after stamping). Throws UpgradeError when nothing new
-   * came and a calendar failed, or when the proof names no calendar that may be asked.
+   * commitment (typically an hour or more after stamping). The public calendars say "not yet"
+   * without CORS permission, so a page cannot read it: such a calendar is listed in `failures`
+   * with `OTS_CLIENT_ANSWER_UNREADABLE` and the round still resolves. Throws UpgradeError when
+   * nothing new came and a calendar failed any other way, or when the proof names no calendar
+   * that may be asked.
    * `options.signal` cancels the round: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`).
    */
   async upgrade(proof: Uint8Array, options?: OperationOptions): Promise<UpgradeResult> {

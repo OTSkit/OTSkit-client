@@ -3,7 +3,8 @@
  * Queries, once, the calendars named by the pending attestations of a proof without Bitcoin
  * (those the client's allowlist admits), merges the returned Timestamps, and returns the proof to
  * keep with what the round found. A calendar that answers 404 has nothing yet: that is not a
- * failure. Throws UpgradeError if nothing changed and a calendar failed, or if none can be asked.
+ * failure. Throws UpgradeError if nothing changed and a calendar failed (an answer a browser kept
+ * from the page is listed in `failures` but does not make the round throw), or if none can be asked.
  * No Buffer here, so the browser bundle stays free of node: built-ins.
  */
 import { DetachedTimestampFile, type Timestamp } from '@otskit/core'
@@ -24,6 +25,9 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   }
   return diff === 0
 }
+
+const isUnreadable = (error: Error): boolean =>
+  (error as { code?: unknown }).code === 'OTS_CLIENT_ANSWER_UNREADABLE'
 
 /**
  * Every pending attestation of the tree with the node that holds it, at any depth and whatever
@@ -111,8 +115,9 @@ export async function upgradeProofBytes(
   const after = detached.serializeToBytes()
   const changed = !bytesEqual(before, after)
   // A calendar that could not be heard may be the one that knows: without anything new, the
-  // round says nothing about the proof.
-  if (!changed && failures.length > 0) {
+  // round says nothing about the proof. An answer the browser kept from the page is listed but
+  // does not reject: it is how a public calendar says "not yet" to a page.
+  if (!changed && failures.some((failure) => !isUnreadable(failure.error))) {
     throw new UpgradeError(
       `${failures.length} calendar(s) failed and none gave anything new`,
       failures

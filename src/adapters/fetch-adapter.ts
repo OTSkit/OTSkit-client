@@ -130,6 +130,24 @@ export function redirectRefused(
 }
 
 /**
+ * A browser rejects a request the same way when the server is down and when the server answered
+ * without CORS permission. Asked again with `no-cors`, an answer comes back as an opaque response
+ * (Fetch: status 0, no body) and a dead server still rejects. Only a GET is asked twice. Outside a
+ * browser there is no opaque response, so this is always false.
+ */
+async function answersBlind(request: FetchRequest): Promise<boolean> {
+  try {
+    const probe = await globalThis.fetch(request.url, {
+      mode: 'no-cors',
+      ...(request.signal !== undefined ? { signal: request.signal } : {}),
+    })
+    return probe.type === 'opaque'
+  } catch {
+    return false
+  }
+}
+
+/**
  * Executes an HTTP request and returns the response. Only the body of a success is read, up to
  * `maxBytes`; the body of any other status is discarded unread.
  */
@@ -168,6 +186,14 @@ export async function executeRequest(
     if (error instanceof NetworkError) throw error
     // Whoever aborted the signal says why the request ended; what fetch threw is that reason.
     if (request.signal?.aborted) throw interruption(request.signal)
+    const answered = request.method === 'GET' && (await answersBlind(request))
+    if (request.signal?.aborted) throw interruption(request.signal)
+    if (answered) {
+      throw new NetworkError(
+        `${new URL(request.url).host} answered, but the browser did not let this page read the answer (no CORS permission)`,
+        { code: 'OTS_CLIENT_ANSWER_UNREADABLE', cause: error, retryable: false }
+      )
+    }
     const detail = error instanceof Error ? error.message : String(error)
     // No answer came, so nothing says the same request would fail again.
     throw new NetworkError(`Network request failed: ${detail}`, { cause: error, retryable: true })

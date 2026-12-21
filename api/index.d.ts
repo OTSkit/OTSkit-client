@@ -26,6 +26,11 @@ type ClientErrorCode =
  * the client was not told to allow that. Nothing was sent.
  */
  | 'OTS_CLIENT_ADDRESS_REFUSED'
+/**
+ * Browser only: the server answered, but without CORS permission, so the page cannot read the
+ * status or the body. A public calendar answers so while a timestamp is not confirmed yet.
+ */
+ | 'OTS_CLIENT_ANSWER_UNREADABLE'
 /** The caller's signal aborted the call. `cause` is the reason the signal gave. */
  | 'OTS_CLIENT_ABORTED'
 /** A server did not answer within a time limit of this SDK (`resilience.*TimeoutMs`). */
