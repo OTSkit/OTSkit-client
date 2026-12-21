@@ -117,11 +117,13 @@ try {
         join(dir, 'tsconfig.json'),
         JSON.stringify({ compilerOptions, files: Object.keys(consumers) })
       )
+      // Any failure of the compiler counts, also one that says nothing on stdout.
       let diagnostics = ''
       try {
-        execFileSync(execPath, [tsc, '-p', dir], { encoding: 'utf8' })
+        execFileSync(execPath, [tsc, '-p', dir], { encoding: 'utf8', stdio: 'pipe' })
       } catch (error) {
-        diagnostics = error.stdout
+        diagnostics =
+          `${error.stdout}${error.stderr}` || `tsc ended with ${error.status ?? error.signal}`
       }
       assert.equal(
         diagnostics,

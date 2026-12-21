@@ -19,7 +19,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "SECURITY.md"
   ],
   "engines": {
     "node": ">=22.12.0"
@@ -38,6 +39,7 @@
     "test:watch": "vitest",
     "lint": "eslint --max-warnings 0 .",
     "format": "prettier --write src tests",
+    "format:check": "prettier --check src tests",
     "semantic-release": "semantic-release",
     "prepublishOnly": "node scripts/publishable.mjs"
   },

@@ -10,7 +10,9 @@ Be respectful, inclusive, and professional in all interactions.
 
 ### Reporting Bugs
 
-1. Check if the bug already exists in [Issues](https://github.com/alexalves87/opentimestamps-client/issues)
+A suspected vulnerability is not a bug report: do not open an issue for it, follow the [security policy](https://github.com/OTSkit/OTSkit-client/blob/main/SECURITY.md).
+
+1. Check if the bug already exists in [Issues](https://github.com/OTSkit/OTSkit-client/issues)
 2. Include:
    - Clear description
    - Steps to reproduce
@@ -42,8 +44,8 @@ The published SDK supports Node.js 22.12+, the same as `@otskit/core`. CI runs t
 
 ```bash
 # Clone repository
-git clone https://github.com/alexalves87/opentimestamps-client.git
-cd opentimestamps-client
+git clone https://github.com/OTSkit/OTSkit-client.git
+cd OTSkit-client
 
 # Install dependencies
 npm install

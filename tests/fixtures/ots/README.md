@@ -10,11 +10,11 @@ the npm package ships `dist` and nothing from this folder.
 The same twenty files, the same `LICENSE` and the same `headers.json` as
 `test/fixtures/ots/` of [OTSkit-core](https://github.com/OTSkit/OTSkit-core), copied on 2026-12-21.
 
-| Folder | Repository | Commit | Files |
-| --- | --- | --- | --- |
-| `opentimestamps-client/` | <https://github.com/opentimestamps/opentimestamps-client> | `f3a9e92e4dcb89ed93396d71ec808b3290a438c4` | everything in `examples/`, `examples/sha1/` and `examples/invalid/` (17) |
-| `java-opentimestamps/` | <https://github.com/opentimestamps/java-opentimestamps> | `81863915ea218354e9c84cae0c522b85d1dc9f91` | `examples/hello-world.txt.eth.ots` |
-| `javascript-opentimestamps/` | <https://github.com/opentimestamps/javascript-opentimestamps> | `c07ba8be0dae4e8721a84f32820abf7b2547a6ce` | `examples/osdsp.txt.ots` and `examples/ripemd160/README.md.ots` |
+| Folder                       | Repository                                                    | Commit                                     | Files                                                                    |
+| ---------------------------- | ------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------ |
+| `opentimestamps-client/`     | <https://github.com/opentimestamps/opentimestamps-client>     | `f3a9e92e4dcb89ed93396d71ec808b3290a438c4` | everything in `examples/`, `examples/sha1/` and `examples/invalid/` (17) |
+| `java-opentimestamps/`       | <https://github.com/opentimestamps/java-opentimestamps>       | `81863915ea218354e9c84cae0c522b85d1dc9f91` | `examples/hello-world.txt.eth.ots`                                       |
+| `javascript-opentimestamps/` | <https://github.com/opentimestamps/javascript-opentimestamps> | `c07ba8be0dae4e8721a84f32820abf7b2547a6ce` | `examples/osdsp.txt.ots` and `examples/ripemd160/README.md.ots`          |
 
 ## Licence
 

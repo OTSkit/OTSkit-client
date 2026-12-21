@@ -215,9 +215,7 @@ export interface VerificationPending {
 export interface VerificationInvalid {
   readonly status: 'invalid'
   readonly code:
-    | 'OTS_CLIENT_INVALID_PROOF'
-    | 'OTS_CLIENT_FILE_HASH_MISMATCH'
-    | 'OTS_CLIENT_ATTESTATION_MISMATCH'
+    'OTS_CLIENT_INVALID_PROOF' | 'OTS_CLIENT_FILE_HASH_MISMATCH' | 'OTS_CLIENT_ATTESTATION_MISMATCH'
   readonly reason: string
 }
 
@@ -247,10 +245,7 @@ export interface VerificationIndeterminate {
 
 /** Result of verify(). Switch on result.status for exhaustive narrowing. */
 export type VerificationResult =
-  | VerificationSuccess
-  | VerificationPending
-  | VerificationInvalid
-  | VerificationIndeterminate
+  VerificationSuccess | VerificationPending | VerificationInvalid | VerificationIndeterminate
 
 /** Type guard: true when verification succeeded. */
 export const isVerified = (r: VerificationResult): r is VerificationSuccess =>

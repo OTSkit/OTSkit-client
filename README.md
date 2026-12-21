@@ -628,6 +628,10 @@ This repository uses [Conventional Commits](https://www.conventionalcommits.org)
 
 ---
 
+## Security
+
+To report a vulnerability, follow the [security policy](https://github.com/OTSkit/OTSkit-client/blob/main/SECURITY.md): it gives the private channel, the versions that receive fixes and what is in scope.
+
 ## Links
 
 - [OpenTimestamps Protocol](https://opentimestamps.org)
