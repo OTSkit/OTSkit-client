@@ -418,7 +418,7 @@ All errors extend `OpenTimestampsClientError extends Error`.
 | `NetworkError` | Network failure (timeout, all retries exhausted). Has `.status?: number` |
 | `CircuitBreakerError extends NetworkError` | Request rejected because the circuit is OPEN |
 | `CommitmentNotFoundError extends NetworkError` | Calendar returned 404 for a commitment |
-| `CalendarResponseTooLargeError extends NetworkError` | Calendar response exceeded the 10 KB size limit |
+| `SizeLimitExceededError extends NetworkError` | A response exceeded its size limit (10 000 bytes for a calendar). Has `.maxBytes`, `.actualBytes?` and `.status?` |
 | `EsploraResponseError extends NetworkError` | Esplora returned an invalid, malformed, or oversized response |
 
 ---

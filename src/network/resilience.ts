@@ -14,14 +14,26 @@ import {
 } from '../adapters/fetch-adapter.js'
 import { NetworkError } from '../errors.js'
 
+/**
+ * How the SDK names itself to calendars and explorers from Node, as the reference clients do
+ * ("python-opentimestamps", "javascript-opentimestamps"). No version: it would tell each server
+ * which release every user runs.
+ */
+export const USER_AGENT = 'otskit-client'
+
 export class ResilientNetworkLayer {
   private readonly circuitBreaker: CircuitBreaker
   private readonly options: ResilienceOptions
 
-  /** `options` are validated and completed with the defaults. */
+  /**
+   * `options` are validated and completed with the defaults. `userAgent` is sent with every
+   * request; a browser gives none, because there the header would need a CORS preflight that
+   * the calendars do not answer.
+   */
   constructor(
     options?: ResilienceInput,
-    private readonly logger?: Logger
+    private readonly logger?: Logger,
+    private readonly userAgent?: string
   ) {
     this.options = resolveResilience(options)
     this.circuitBreaker = new CircuitBreaker(this.options.circuitBreaker, logger)
@@ -36,6 +48,14 @@ export class ResilientNetworkLayer {
     parentSignal?: AbortSignal
   ): Promise<FetchResponse> {
     const startTime = Date.now()
+    const maxBytes = Math.min(
+      this.options.maxResponseBytes ?? 100_000,
+      request.maxResponseBytes ?? Infinity
+    )
+    const headers = {
+      ...request.headers,
+      ...(this.userAgent === undefined ? {} : { 'User-Agent': this.userAgent }),
+    }
 
     // Create timeout controller for total operation
     const totalController = createTimeoutController(this.options.totalTimeoutMs, parentSignal)
@@ -54,8 +74,8 @@ export class ResilientNetworkLayer {
 
             try {
               const response = await executeRequest(
-                { ...request, signal: attemptController.signal },
-                this.options.maxResponseBytes ?? 100_000
+                { ...request, headers, signal: attemptController.signal },
+                maxBytes
               )
 
               // Log success

@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto'
 import { verifyAgainstRawHeader, VerificationError } from '@otskit/core'
 import type { Attestation } from '@otskit/core'
-import { ResilientNetworkLayer } from './resilience.js'
+import { ResilientNetworkLayer, USER_AGENT } from './resilience.js'
 import { hexToBytes } from '../utils/hex.js'
 import type { Logger, ResilienceInput } from '../types.js'
 import {
@@ -92,7 +92,8 @@ export class EsploraClient {
       throw new ValidationError(`Esplora URL must use http(s): ${raw}`)
     }
     this.#networkLayer =
-      (options as WithLayer)[LAYER] ?? new ResilientNetworkLayer(options.resilience, options.logger)
+      (options as WithLayer)[LAYER] ??
+      new ResilientNetworkLayer(options.resilience, options.logger, USER_AGENT)
     this.#url = raw.replace(/\/+$/, '')
     this.#logger = options.logger
   }

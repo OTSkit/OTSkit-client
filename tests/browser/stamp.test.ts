@@ -1,5 +1,5 @@
 /** Integration test for the browser client's stamp() — Uint8Array in/out against fixed calendars. */
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, onTestFinished, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from '../mocks/server.js'
 import { CALENDAR_BEHIND, pendingResponseFor } from '../mocks/handlers.js'
@@ -32,6 +32,26 @@ const down = (url: string) =>
 describe('OpenTimestampsBrowserClient.stamp()', () => {
   it('publishes exactly the three browser calendars', () => {
     expect([...BROWSER_CALENDARS]).toEqual(POOLS)
+  })
+
+  it('sends only headers a browser may send to another origin without a preflight', async () => {
+    // fetch itself is replaced, to see what the client sets before the runtime adds its own.
+    const fetch = vi.fn((url: string, init: RequestInit) => {
+      const pool = new URL(url).origin
+      const answer = pendingResponseFor(init.body as Uint8Array, CALENDAR_BEHIND[pool]!)
+      return Promise.resolve(new Response(answer as Uint8Array<ArrayBuffer>))
+    })
+    vi.stubGlobal('fetch', fetch)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    await new OpenTimestampsBrowserClient().stamp(TEST_HASH)
+    expect(fetch.mock.calls.map(([, init]) => init.headers)).toEqual(
+      POOLS.map(() => ({
+        Accept: 'application/vnd.opentimestamps.v1',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      }))
+    )
   })
 
   it('stamps against the three pools and returns a plain Uint8Array proof of the hash', async () => {

@@ -27,6 +27,8 @@ type ClientErrorCode =
  | 'OTS_CLIENT_NETWORK_ERROR'
 /** The server answered with an error status, available in `status`. */
  | 'OTS_CLIENT_HTTP_ERROR'
+/** The server answered with a redirect, which is never followed. `status` has it, except in a browser. */
+ | 'OTS_CLIENT_REDIRECT_REFUSED'
 /** The circuit breaker of that server is open; nothing was sent. */
  | 'OTS_CLIENT_CIRCUIT_OPEN'
 /** The calendar does not know the commitment yet (HTTP 404). */
@@ -135,11 +137,6 @@ declare class CommitmentNotFoundError extends NetworkError {
     readonly name = "CommitmentNotFoundError";
     constructor(message: string, options?: NetworkErrorOptions);
 }
-/** The calendar response exceeds the allowed size limit (DoS defense). */
-declare class CalendarResponseTooLargeError extends NetworkError {
-    readonly name = "CalendarResponseTooLargeError";
-    constructor(message: string, options?: NetworkErrorOptions);
-}
 /** Invalid Esplora response: empty, non-JSON, malformed, or too large (DoS defense). */
 declare class EsploraResponseError extends NetworkError {
     readonly name = "EsploraResponseError";
@@ -192,7 +189,10 @@ interface ResilienceOptions {
     connectTimeoutMs: number;
     retries: RetryOptions;
     circuitBreaker: CircuitBreakerOptions;
-    /** Maximum bytes allowed in the response body. Defaults to 100 KB. */
+    /**
+     * Maximum bytes allowed in the response body. Defaults to 100 KB. A calendar response is
+     * never read past 10 000 bytes, whatever this says.
+     */
     maxResponseBytes?: number;
 }
 /**
@@ -206,7 +206,10 @@ interface ResilienceInput {
         backoff?: Partial<RetryOptions['backoff']>;
     };
     circuitBreaker?: Partial<CircuitBreakerOptions>;
-    /** Maximum bytes allowed in the response body. Defaults to 100 KB. */
+    /**
+     * Maximum bytes allowed in the response body. Defaults to 100 KB. A calendar response is
+     * never read past 10 000 bytes, whatever this says.
+     */
     maxResponseBytes?: number;
 }
 /** Client configuration options */
@@ -537,5 +540,5 @@ declare function verifyTimestampAttestation(digest: Uint8Array, attestation: Att
 declare function hashBuffer(data: Uint8Array): Buffer;
 declare function hashFile(path: string): Promise<Buffer>;
 
-export { CalendarResponseTooLargeError, CircuitBreakerError, CircuitState, CommitmentNotFoundError, DEFAULT_CALENDARS, DEFAULT_RESILIENCE, EsploraClient, EsploraResponseError, NetworkError, OpenTimestampsClient, OpenTimestampsClientError, PUBLIC_ESPLORA_URL, SizeLimitExceededError, StampError, UpgradeError, ValidationError, hashBuffer, hashFile, isVerified, verifyTimestampAttestation };
+export { CircuitBreakerError, CircuitState, CommitmentNotFoundError, DEFAULT_CALENDARS, DEFAULT_RESILIENCE, EsploraClient, EsploraResponseError, NetworkError, OpenTimestampsClient, OpenTimestampsClientError, PUBLIC_ESPLORA_URL, SizeLimitExceededError, StampError, UpgradeError, ValidationError, hashBuffer, hashFile, isVerified, verifyTimestampAttestation };
 export type { BackoffStrategy, CircuitBreakerOptions, ClientErrorCode, ClientErrorOptions, ClientOptions, EsploraClientOptions, JitterType, Logger, NetworkErrorOptions, OperationOptions, ResilienceInput, ResilienceOptions, RetryOptions, UpgradeFailure, UpgradeResult, VerificationIndeterminate, VerificationInvalid, VerificationPending, VerificationResult, VerificationSuccess };

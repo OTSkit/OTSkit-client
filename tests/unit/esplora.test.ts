@@ -337,6 +337,18 @@ describe('EsploraClient — built by a caller', () => {
     expect(calls).toBe(2)
   })
 
+  it('a client built on its own names itself to the explorer as otskit-client', async () => {
+    let agent: string | null = null
+    server.use(
+      http.get(`${OWN}/block-height/${HEIGHT}`, ({ request }) => {
+        agent = request.headers.get('user-agent')
+        return HttpResponse.text(BLOCKHASH)
+      })
+    )
+    await new EsploraClient({ url: OWN }).blockHash(HEIGHT)
+    expect(agent).toBe('otskit-client')
+  })
+
   it('queries the public explorer when no options are given', async () => {
     const requests = recordRequests()
     server.use(

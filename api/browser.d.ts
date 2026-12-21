@@ -24,6 +24,8 @@ type ClientErrorCode =
  | 'OTS_CLIENT_NETWORK_ERROR'
 /** The server answered with an error status, available in `status`. */
  | 'OTS_CLIENT_HTTP_ERROR'
+/** The server answered with a redirect, which is never followed. `status` has it, except in a browser. */
+ | 'OTS_CLIENT_REDIRECT_REFUSED'
 /** The circuit breaker of that server is open; nothing was sent. */
  | 'OTS_CLIENT_CIRCUIT_OPEN'
 /** The calendar does not know the commitment yet (HTTP 404). */
@@ -132,11 +134,6 @@ declare class CommitmentNotFoundError extends NetworkError {
     readonly name = "CommitmentNotFoundError";
     constructor(message: string, options?: NetworkErrorOptions);
 }
-/** The calendar response exceeds the allowed size limit (DoS defense). */
-declare class CalendarResponseTooLargeError extends NetworkError {
-    readonly name = "CalendarResponseTooLargeError";
-    constructor(message: string, options?: NetworkErrorOptions);
-}
 /** Invalid Esplora response: empty, non-JSON, malformed, or too large (DoS defense). */
 declare class EsploraResponseError extends NetworkError {
     readonly name = "EsploraResponseError";
@@ -216,5 +213,5 @@ declare class OpenTimestampsBrowserClient {
     upgrade(proof: Uint8Array): Promise<UpgradeResult>;
 }
 
-export { BROWSER_CALENDARS, CalendarResponseTooLargeError, CircuitBreakerError, CommitmentNotFoundError, EsploraResponseError, NetworkError, OpenTimestampsBrowserClient, OpenTimestampsClientError, SizeLimitExceededError, StampError, UpgradeError, ValidationError, bytesToHex, hashBlob, hashBytes };
+export { BROWSER_CALENDARS, CircuitBreakerError, CommitmentNotFoundError, EsploraResponseError, NetworkError, OpenTimestampsBrowserClient, OpenTimestampsClientError, SizeLimitExceededError, StampError, UpgradeError, ValidationError, bytesToHex, hashBlob, hashBytes };
 export type { BrowserClientOptions, ClientErrorCode, ClientErrorOptions, Logger, NetworkErrorOptions, UpgradeFailure, UpgradeResult };

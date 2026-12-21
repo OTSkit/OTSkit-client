@@ -46,7 +46,7 @@ export {
 export { CircuitState } from './network/circuit-breaker.js'
 
 // Errors a calendar or the explorer can answer with
-export { CommitmentNotFoundError, CalendarResponseTooLargeError } from './errors.js'
+export { CommitmentNotFoundError } from './errors.js'
 
 // Checking one attestation against one explorer
 export { EsploraClient, verifyTimestampAttestation, PUBLIC_ESPLORA_URL } from './network/esplora.js'

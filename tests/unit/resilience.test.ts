@@ -223,6 +223,52 @@ describe('ResilientNetworkLayer — response size', () => {
   })
 })
 
+describe('ResilientNetworkLayer — a limit for one request', () => {
+  const sized = (bytes: number) => () => Promise.resolve(new Response(new Uint8Array(bytes)))
+
+  it('a request can lower the limit of the layer', async () => {
+    stubFetch(sized(11))
+    const { error } = await settle(
+      new ResilientNetworkLayer(noRetries).request(CAL, { ...REQUEST, maxResponseBytes: 10 })
+    )
+    expect(error).toBeInstanceOf(SizeLimitExceededError)
+    expect(error).toMatchObject({ maxBytes: 10, actualBytes: 11, status: 200 })
+  })
+
+  it('a request cannot raise the limit the layer was configured with', async () => {
+    stubFetch(sized(51))
+    const { error } = await settle(
+      new ResilientNetworkLayer({ ...noRetries, maxResponseBytes: 50 }).request(CAL, {
+        ...REQUEST,
+        maxResponseBytes: 10_000,
+      })
+    )
+    expect(error).toMatchObject({ maxBytes: 50, actualBytes: 51 })
+  })
+})
+
+describe('ResilientNetworkLayer — User-Agent', () => {
+  const sentHeaders = (fetch: ReturnType<typeof stubFetch>) =>
+    fetch.mock.calls.map(([, init]) => init.headers)
+
+  it('a layer given a product name sends it in every request, next to the request headers', async () => {
+    const fetch = stubFetch(() => status(200))
+    const layer = new ResilientNetworkLayer(noRetries, undefined, 'otskit-client')
+    await settle(layer.request(CAL, { ...REQUEST, headers: { Accept: 'x/y' } }))
+    await settle(layer.request(CAL, REQUEST))
+    expect(sentHeaders(fetch)).toEqual([
+      { Accept: 'x/y', 'User-Agent': 'otskit-client' },
+      { 'User-Agent': 'otskit-client' },
+    ])
+  })
+
+  it('a layer given none sends none: in a browser the header would need a preflight', async () => {
+    const fetch = stubFetch(() => status(200))
+    await settle(new ResilientNetworkLayer(noRetries).request(CAL, REQUEST))
+    expect(sentHeaders(fetch)).toEqual([{}])
+  })
+})
+
 describe('ResilientNetworkLayer — circuit breaker', () => {
   const opensAfterOne: ResilienceInput = { ...noRetries, circuitBreaker: { failureThreshold: 1 } }
 

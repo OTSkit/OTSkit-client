@@ -101,41 +101,105 @@ describe('createTimeoutController', () => {
 })
 
 describe('executeRequest — what is sent', () => {
-  it('sends method, body, signal and headers, and refuses redirects', async () => {
+  it('sends method, body, signal and the caller headers, and does not follow redirects', async () => {
     const fetch = stubFetch(() => Promise.resolve(chunked(3)))
     const signal = new AbortController().signal
     const body = new Uint8Array([1, 2, 3])
     await executeRequest({ url: URL, method: 'POST', body, signal, headers: { Accept: 'x/y' } }, 10)
     expect(fetch).toHaveBeenCalledExactlyOnceWith(URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream', Accept: 'x/y' },
+      headers: { Accept: 'x/y' },
       body,
       signal,
-      redirect: 'error',
+      redirect: 'manual',
     })
   })
 
-  it('the caller headers win over the default Content-Type', async () => {
+  it('adds no Content-Type of its own: a request without content does not describe one', async () => {
     const fetch = stubFetch(() => Promise.resolve(chunked(1)))
-    await executeRequest({ url: URL, method: 'GET', headers: { 'Content-Type': 'text/plain' } }, 10)
+    await executeRequest({ url: URL, method: 'GET' }, 10)
     expect(fetch.mock.calls[0]![1]).toStrictEqual({
       method: 'GET',
-      headers: { 'Content-Type': 'text/plain' },
-      redirect: 'error',
+      headers: {},
+      redirect: 'manual',
     })
   })
 
-  it('returns status, statusText and the body bytes, also for an error status', async () => {
+  it('returns status, statusText and the body bytes of a success', async () => {
     stubFetch(() =>
-      Promise.resolve(new Response(new Uint8Array([9, 8]), { status: 503, statusText: 'Busy' }))
+      Promise.resolve(new Response(new Uint8Array([9, 8]), { status: 200, statusText: 'OK' }))
     )
     const response = await executeRequest({ url: URL, method: 'GET' }, 10)
     expect(response).toEqual({
-      ok: false,
-      status: 503,
-      statusText: 'Busy',
+      ok: true,
+      status: 200,
+      statusText: 'OK',
       data: new Uint8Array([9, 8]),
     })
+  })
+})
+
+describe('executeRequest — the status decides before the body', () => {
+  it.each([404, 500])(
+    'a %i is returned with no bytes and its body, however large, is discarded unread',
+    async (status) => {
+      const answer = new Response(new Uint8Array(50), {
+        status,
+        statusText: 'Nope',
+        headers: { 'content-length': '50' },
+      })
+      const read = vi.spyOn(answer.body!, 'getReader')
+      const cancel = vi.spyOn(answer.body!, 'cancel')
+      stubFetch(() => Promise.resolve(answer))
+      const response = await executeRequest({ url: URL, method: 'GET' }, 10)
+      expect(response).toEqual({ ok: false, status, statusText: 'Nope', data: new Uint8Array(0) })
+      expect(read).not.toHaveBeenCalled()
+      expect(cancel).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it.each([301, 302, 303, 307, 308])(
+    'a %i is refused with its own code, says where it pointed and is not retryable',
+    async (status) => {
+      stubFetch(() =>
+        Promise.resolve(new Response(null, { status, headers: { location: '/moved here' } }))
+      )
+      const error = await executeRequest({ url: URL, method: 'POST' }, 10).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(NetworkError)
+      expect(error).toMatchObject({
+        code: 'OTS_CLIENT_REDIRECT_REFUSED',
+        status,
+        retryable: false,
+        message: `${URL} redirects to https://calendar.example.com/moved%20here; redirects are not followed`,
+      })
+    }
+  )
+
+  it('a redirect without a usable Location is refused all the same', async () => {
+    stubFetch(() => Promise.resolve(new Response(null, { status: 302 })))
+    const error = await executeRequest({ url: URL, method: 'GET' }, 10).catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_REDIRECT_REFUSED',
+      status: 302,
+      message: `${URL} redirects elsewhere; redirects are not followed`,
+    })
+  })
+
+  it('the opaque redirect a browser hands over is refused too, without a status', async () => {
+    const opaque = Object.defineProperties(new Response(null), {
+      type: { value: 'opaqueredirect' },
+      status: { value: 0 },
+    })
+    stubFetch(() => Promise.resolve(opaque))
+    const error = await executeRequest({ url: URL, method: 'GET' }, 10).catch((e: unknown) => e)
+    expect(error).toMatchObject({ code: 'OTS_CLIENT_REDIRECT_REFUSED', retryable: false })
+    expect(error).not.toHaveProperty('status')
+  })
+
+  it('a 304 is not a redirect: it is returned as any other status', async () => {
+    stubFetch(() => Promise.resolve(new Response(null, { status: 304 })))
+    const response = await executeRequest({ url: URL, method: 'GET' }, 10)
+    expect(response).toMatchObject({ ok: false, status: 304 })
   })
 })
 

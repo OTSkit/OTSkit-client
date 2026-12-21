@@ -10,7 +10,7 @@ import {
   DEFAULT_CALENDARS,
 } from './types.js'
 import { ValidationError } from './errors.js'
-import { ResilientNetworkLayer } from './network/resilience.js'
+import { ResilientNetworkLayer, USER_AGENT } from './network/resilience.js'
 import { orchestrateStamp, orchestrateUpgrade, orchestrateVerify } from './core/orchestration.js'
 import { assertSafeCalendarUrl } from './security/ssrf.js'
 import {
@@ -93,7 +93,7 @@ export class OpenTimestampsClient {
     }
     this.#esploraUrl = given.esploraUrl
     const signal = checkSignal(given.signal)
-    this.#networkLayer = new ResilientNetworkLayer(options.resilience, logger)
+    this.#networkLayer = new ResilientNetworkLayer(options.resilience, logger, USER_AGENT)
     this.#logger = logger
     this.#globalSignal = signal
     if (given.calendars === undefined) this.#logger?.info('No calendars provided, using defaults')

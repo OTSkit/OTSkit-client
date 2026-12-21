@@ -44,7 +44,10 @@ export interface ResilienceOptions {
   connectTimeoutMs: number
   retries: RetryOptions
   circuitBreaker: CircuitBreakerOptions
-  /** Maximum bytes allowed in the response body. Defaults to 100 KB. */
+  /**
+   * Maximum bytes allowed in the response body. Defaults to 100 KB. A calendar response is
+   * never read past 10 000 bytes, whatever this says.
+   */
   maxResponseBytes?: number
 }
 
@@ -57,7 +60,10 @@ export interface ResilienceInput {
   connectTimeoutMs?: number
   retries?: Partial<Omit<RetryOptions, 'backoff'>> & { backoff?: Partial<RetryOptions['backoff']> }
   circuitBreaker?: Partial<CircuitBreakerOptions>
-  /** Maximum bytes allowed in the response body. Defaults to 100 KB. */
+  /**
+   * Maximum bytes allowed in the response body. Defaults to 100 KB. A calendar response is
+   * never read past 10 000 bytes, whatever this says.
+   */
   maxResponseBytes?: number
 }
 

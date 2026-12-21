@@ -25,6 +25,8 @@ export type ClientErrorCode =
   | 'OTS_CLIENT_NETWORK_ERROR'
   /** The server answered with an error status, available in `status`. */
   | 'OTS_CLIENT_HTTP_ERROR'
+  /** The server answered with a redirect, which is never followed. `status` has it, except in a browser. */
+  | 'OTS_CLIENT_REDIRECT_REFUSED'
   /** The circuit breaker of that server is open; nothing was sent. */
   | 'OTS_CLIENT_CIRCUIT_OPEN'
   /** The calendar does not know the commitment yet (HTTP 404). */
@@ -168,15 +170,6 @@ export class CommitmentNotFoundError extends NetworkError {
 
   constructor(message: string, options?: NetworkErrorOptions) {
     super(message, options, 'OTS_CLIENT_COMMITMENT_NOT_FOUND')
-  }
-}
-
-/** The calendar response exceeds the allowed size limit (DoS defense). */
-export class CalendarResponseTooLargeError extends NetworkError {
-  override readonly name = 'CalendarResponseTooLargeError'
-
-  constructor(message: string, options?: NetworkErrorOptions) {
-    super(message, options, 'OTS_CLIENT_RESPONSE_TOO_LARGE')
   }
 }
 

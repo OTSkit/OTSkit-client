@@ -91,6 +91,19 @@ describe('stamp() - Integration', () => {
     expect(describeProof(proof).fileDigest).toBe(TEST_HASH)
   })
 
+  it('names itself to every calendar as otskit-client, without a version', async () => {
+    const agents: (string | null)[] = []
+    const listener = ({ request }: { request: Request }) => {
+      agents.push(request.headers.get('user-agent'))
+    }
+    server.events.on('request:start', listener)
+    onTestFinished(() => {
+      server.events.removeListener('request:start', listener)
+    })
+    await clientWith([ALICE, BOB]).stamp(TEST_HASH)
+    expect(agents).toEqual(['otskit-client', 'otskit-client'])
+  })
+
   it('with 2 of 4 calendars down, the default threshold of 2 is met by the other two', async () => {
     server.use(down(FINNEY), down(CATALLAXY))
     const proof = await clientWith(ALL).stamp(TEST_HASH)

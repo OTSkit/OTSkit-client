@@ -69,7 +69,6 @@ describe('browser bundle', () => {
     const mod = (await import('../../dist/browser.js')) as Record<string, unknown>
     expect(Object.keys(mod).sort()).toEqual([
       'BROWSER_CALENDARS',
-      'CalendarResponseTooLargeError',
       'CircuitBreakerError',
       'CommitmentNotFoundError',
       'EsploraResponseError',

@@ -10,6 +10,8 @@ export interface FetchRequest {
   body?: Uint8Array
   headers?: Record<string, string>
   signal?: AbortSignal
+  /** Lowers the layer's response limit for this request; it never raises it. */
+  maxResponseBytes?: number
 }
 
 export interface FetchResponse {
@@ -80,11 +82,34 @@ async function readResponseBody(response: Response, maxBytes: number): Promise<U
   return readStreamLimited(response.body, maxBytes, response.status)
 }
 
+// The statuses the Fetch standard calls redirects; 304 is not one of them.
+const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
+
 /**
- * Executes an HTTP request and returns the response with a bounded body.
- *
- * @param maxBytes Maximum bytes allowed in the response body.
- *                 Pass `MAX_CALENDAR_RESPONSE_SIZE` (10 KB) or `MAX_ESPLORA_RESPONSE_SIZE` (100 KB).
+ * A redirect is refused, never followed: the destination was checked before the request and the
+ * new one was not. It gets its own error so that it does not look like a server that is down.
+ */
+function refuseRedirect(request: FetchRequest, response: Response): never {
+  let target = 'elsewhere'
+  const location = response.headers.get('location')
+  if (location !== null) {
+    try {
+      target = `to ${new URL(location, request.url).href}`
+    } catch {
+      // An unparseable Location is not worth quoting.
+    }
+  }
+  throw new NetworkError(`${request.url} redirects ${target}; redirects are not followed`, {
+    code: 'OTS_CLIENT_REDIRECT_REFUSED',
+    retryable: false,
+    // A browser hides the status of a redirect it was told not to follow.
+    ...(response.status === 0 ? {} : { status: response.status }),
+  })
+}
+
+/**
+ * Executes an HTTP request and returns the response. Only the body of a success is read, up to
+ * `maxBytes`; the body of any other status is discarded unread.
  */
 export async function executeRequest(
   request: FetchRequest,
@@ -93,13 +118,24 @@ export async function executeRequest(
   try {
     const response = await globalThis.fetch(request.url, {
       method: request.method,
-      headers: { 'Content-Type': 'application/octet-stream', ...request.headers },
+      headers: { ...request.headers },
       ...(request.body !== undefined ? { body: request.body as Uint8Array<ArrayBuffer> } : {}),
       ...(request.signal !== undefined ? { signal: request.signal } : {}),
-      redirect: 'error',
+      redirect: 'manual',
     })
 
-    const data = await readResponseBody(response, maxBytes)
+    if (response.type === 'opaqueredirect' || REDIRECT_STATUSES.has(response.status)) {
+      await response.body?.cancel()
+      refuseRedirect(request, response)
+    }
+
+    let data: Uint8Array
+    if (response.ok) {
+      data = await readResponseBody(response, maxBytes)
+    } else {
+      await response.body?.cancel()
+      data = new Uint8Array(0)
+    }
 
     return { ok: response.ok, status: response.status, statusText: response.statusText, data }
   } catch (error) {

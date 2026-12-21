@@ -27,7 +27,6 @@ export {
   NetworkError,
   CircuitBreakerError,
   CommitmentNotFoundError,
-  CalendarResponseTooLargeError,
   EsploraResponseError,
   SizeLimitExceededError,
 } from './errors.js'

@@ -6,31 +6,34 @@ import { readCalendarTree } from '../core/timestamp-tree.js'
 import { bytesToHex } from '../utils/hex.js'
 import { ResilientNetworkLayer } from './resilience.js'
 import { Logger } from '../types.js'
-import {
-  CommitmentNotFoundError,
-  CalendarResponseTooLargeError,
-  NetworkError,
-  ValidationError,
-} from '../errors.js'
+import type { FetchResponse } from '../adapters/fetch-adapter.js'
+import { CommitmentNotFoundError, NetworkError, ValidationError } from '../errors.js'
 
-/** Maximum response size from a calendar server (DoS defense). */
+/** No more than this is read from a calendar (DoS defense); the reference client reads the same. */
 export const MAX_CALENDAR_RESPONSE_SIZE = 10000
 
-/** Validates a commitment at the boundary (fail-closed): Uint8Array of reasonable length. */
-function assertCommitment(bytes: Uint8Array): void {
+/** The longest digest a calendar takes for timestamping (`MAX_DIGEST_LENGTH` of the server). */
+const MAX_DIGEST_LENGTH = 64
+
+/** The longest message a node of a proof can hold, and so the longest commitment to ask for. */
+const MAX_COMMITMENT_LENGTH = 4096
+
+/** Validates a commitment at the boundary (fail-closed): Uint8Array of 1..`max` bytes. */
+function assertCommitment(bytes: Uint8Array, max: number): void {
   if (!(bytes instanceof Uint8Array)) {
     throw new ValidationError('commitment must be a Uint8Array')
   }
-  if (bytes.length === 0 || bytes.length > 64) {
-    throw new ValidationError(`commitment length ${bytes.length} is out of range (1..64)`)
+  if (bytes.length === 0 || bytes.length > max) {
+    throw new ValidationError(`commitment length ${bytes.length} is out of range (1..${max})`)
   }
 }
 
-// Each request gets its own copy: a network layer may add or change headers of its request.
-const OTS_HEADERS: Readonly<Record<string, string>> = {
-  Accept: 'application/vnd.opentimestamps.v1',
-  'Content-Type': 'application/x-www-form-urlencoded',
-}
+const ACCEPT = 'application/vnd.opentimestamps.v1'
+
+// The digest travels as raw bytes, which this type does not describe. It is what every client
+// sends, and one of the few a browser may send to another origin without a preflight, which the
+// calendars do not answer.
+const DIGEST_CONTENT_TYPE = 'application/x-www-form-urlencoded'
 
 /** Joins the calendar base URL with an absolute path, avoiding double slashes. */
 function joinUrl(base: string, path: string): string {
@@ -47,31 +50,37 @@ export class CalendarClient {
 
   /** Submits a digest to the calendar and returns the Timestamp that commits to it. */
   async submit(digest: Uint8Array, signal?: AbortSignal): Promise<Timestamp> {
-    assertCommitment(digest)
+    assertCommitment(digest, MAX_DIGEST_LENGTH)
     this.logger?.debug(`Submitting digest to ${this.url}/digest`)
     const response = await this.networkLayer.request(
       this.url,
       {
         url: joinUrl(this.url, '/digest'),
         method: 'POST',
-        headers: { ...OTS_HEADERS },
+        headers: { Accept: ACCEPT, 'Content-Type': DIGEST_CONTENT_TYPE },
         body: digest,
+        maxResponseBytes: MAX_CALENDAR_RESPONSE_SIZE,
       },
       signal
     )
-    return this.#parseTimestamp(response.data, digest)
+    return this.#parseTimestamp(response, digest)
   }
 
   /** Asks the calendar for a more complete Timestamp for `commitment` (upgrade). */
   async getTimestamp(commitment: Uint8Array, signal?: AbortSignal): Promise<Timestamp> {
-    assertCommitment(commitment)
+    assertCommitment(commitment, MAX_COMMITMENT_LENGTH)
     const path = `/timestamp/${bytesToHex(commitment)}`
     this.logger?.debug(`Querying ${this.url}${path}`)
     let response
     try {
       response = await this.networkLayer.request(
         this.url,
-        { url: joinUrl(this.url, path), method: 'GET', headers: { ...OTS_HEADERS } },
+        {
+          url: joinUrl(this.url, path),
+          method: 'GET',
+          headers: { Accept: ACCEPT },
+          maxResponseBytes: MAX_CALENDAR_RESPONSE_SIZE,
+        },
         signal
       )
     } catch (err) {
@@ -83,18 +92,21 @@ export class CalendarClient {
       }
       throw err
     }
-    return this.#parseTimestamp(response.data, commitment)
+    return this.#parseTimestamp(response, commitment)
   }
 
   /** Deserializes the calendar response as a Timestamp committed to `commitment`. */
-  #parseTimestamp(data: Uint8Array, commitment: Uint8Array): Timestamp {
-    if (data.length > MAX_CALENDAR_RESPONSE_SIZE) {
-      throw new CalendarResponseTooLargeError(
-        `calendar response of ${data.length} bytes exceeds limit ${MAX_CALENDAR_RESPONSE_SIZE}`
+  #parseTimestamp(response: FetchResponse, commitment: Uint8Array): Timestamp {
+    // A calendar answers 200 with the whole timestamp; any other success means something else
+    // (partial content, content changed by a proxy, accepted but not done).
+    if (response.status !== 200) {
+      throw new NetworkError(
+        `calendar ${this.url} answered HTTP ${response.status}; only 200 carries a timestamp`,
+        { code: 'OTS_CLIENT_HTTP_ERROR', status: response.status, retryable: false }
       )
     }
     try {
-      return readCalendarTree(data, commitment)
+      return readCalendarTree(response.data, commitment)
     } catch (cause) {
       // The parser's error says what is wrong with the bytes; this one says whose bytes they are.
       throw new NetworkError(`calendar ${this.url} answered with bytes that are not a timestamp`, {

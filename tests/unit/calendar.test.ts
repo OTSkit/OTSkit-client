@@ -3,14 +3,14 @@
  * defines; any other method, path, header or body gets a 400.
  */
 import { createHash } from 'node:crypto'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from '../mocks/server.js'
 import { CalendarClient } from '../../src/network/calendar.js'
 import {
-  CalendarResponseTooLargeError,
   CommitmentNotFoundError,
   NetworkError,
+  SizeLimitExceededError,
   ValidationError,
 } from '../../src/errors.js'
 import { ResilientNetworkLayer } from '../../src/network/resilience.js'
@@ -44,7 +44,9 @@ const submitEndpoint = () =>
 /** A calendar that has a Bitcoin confirmation for DIGEST only, at height 700000. */
 const timestampEndpoint = () =>
   http.get(`${CAL}/timestamp/:hex`, ({ request, params }) => {
-    if (request.headers.get('accept') !== ACCEPT) return new HttpResponse(null, { status: 400 })
+    const wellFormed =
+      request.headers.get('accept') === ACCEPT && request.headers.get('content-type') === null
+    if (!wellFormed) return new HttpResponse(null, { status: 400 })
     if (params.hex !== DIGEST_HEX) return new HttpResponse(null, { status: 404 })
     return bytes(bitcoinResponseFor(DIGEST, 700000))
   })
@@ -84,7 +86,7 @@ describe('CalendarClient.submit', () => {
     expect(requests).toEqual([`POST ${CAL}/digest`])
   })
 
-  it('accepts a response of exactly 10 000 bytes as far as size goes, and rejects 10 001', async () => {
+  it('reads at most 10 000 bytes: one more is refused with the status and both sizes', async () => {
     const respondWith = (size: number) =>
       server.use(http.post(`${CAL}/digest`, () => bytes(new Uint8Array(size))))
 
@@ -92,17 +94,46 @@ describe('CalendarClient.submit', () => {
     const tooLarge = await newClient()
       .submit(DIGEST)
       .catch((e: unknown) => e)
-    expect(tooLarge).toBeInstanceOf(CalendarResponseTooLargeError)
-    expect((tooLarge as Error).message).toBe('calendar response of 10001 bytes exceeds limit 10000')
-    expect(tooLarge).toHaveProperty('code', 'OTS_CLIENT_RESPONSE_TOO_LARGE')
+    expect(tooLarge).toBeInstanceOf(SizeLimitExceededError)
+    expect(tooLarge).toMatchObject({
+      code: 'OTS_CLIENT_RESPONSE_TOO_LARGE',
+      status: 200,
+      maxBytes: 10_000,
+      actualBytes: 10_001,
+    })
 
     respondWith(10_000) // within the limit: it now fails as a malformed timestamp instead
     const malformed = await newClient()
       .submit(DIGEST)
       .catch((e: unknown) => e)
-    expect(malformed).toBeInstanceOf(Error)
-    expect(malformed).not.toBeInstanceOf(CalendarResponseTooLargeError)
+    expect(malformed).toHaveProperty('code', 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE')
   })
+
+  it('a lower limit configured by the caller still applies to a calendar', async () => {
+    server.use(http.post(`${CAL}/digest`, () => bytes(new Uint8Array(51))))
+    const layer = new ResilientNetworkLayer({ retries: { enabled: false }, maxResponseBytes: 50 })
+    const error = await new CalendarClient(CAL, layer).submit(DIGEST).catch((e: unknown) => e)
+    expect(error).toMatchObject({ maxBytes: 50, actualBytes: 51 })
+  })
+
+  it.each([201, 202, 203, 206])(
+    'a %d is not the answer of a calendar, even with a valid timestamp in it',
+    async (status) => {
+      server.use(
+        http.post(`${CAL}/digest`, () => bytes(pendingResponseFor(DIGEST, CAL), { status }))
+      )
+      const error = await newClient()
+        .submit(DIGEST)
+        .catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(NetworkError)
+      expect(error).toMatchObject({
+        code: 'OTS_CLIENT_HTTP_ERROR',
+        status,
+        retryable: false,
+        message: `calendar ${CAL} answered HTTP ${status}; only 200 carries a timestamp`,
+      })
+    }
+  )
 
   it('rejects a response with bytes after the timestamp', async () => {
     const valid = pendingResponseFor(DIGEST, CAL)
@@ -134,7 +165,7 @@ describe('CalendarClient.submit', () => {
     expect(requests).toEqual([])
   })
 
-  it.each([1, 64])('accepts a commitment of %d bytes', async (length) => {
+  it.each([1, 64])('accepts a digest of %d bytes, what a calendar takes', async (length) => {
     server.use(submitEndpoint())
     const commitment = new Uint8Array(length).fill(3)
     const ts = await newClient().submit(commitment)
@@ -241,19 +272,61 @@ describe('CalendarClient.getTimestamp', () => {
     }
   )
 
-  it('rejects an invalid commitment without any request', async () => {
+  it.each([
+    ['empty', 0],
+    ['longer than any message of a proof', 4097],
+  ])('rejects a commitment that is %s without any request', async (_w, length) => {
     const requests = recordRequests()
-    await expect(newClient().getTimestamp(new Uint8Array(0))).rejects.toThrow(
-      'commitment length 0 is out of range (1..64)'
+    await expect(newClient().getTimestamp(new Uint8Array(length))).rejects.toThrow(
+      `commitment length ${length} is out of range (1..4096)`
     )
     expect(requests).toEqual([])
   })
 
+  it.each([65, 4096])(
+    'asks for a commitment of %d bytes: a pending node may hold any message of a proof',
+    async (length) => {
+      // fetch itself is replaced: the request matcher of the calendar double stops at 8 192 characters.
+      const fetch = vi.fn((_url: string) => Promise.resolve(new Response(null, { status: 404 })))
+      vi.stubGlobal('fetch', fetch)
+      try {
+        await expect(newClient().getTimestamp(new Uint8Array(length).fill(0xab))).rejects.toThrow(
+          CommitmentNotFoundError
+        )
+      } finally {
+        vi.unstubAllGlobals()
+      }
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+        `${CAL}/timestamp/${'ab'.repeat(length)}`,
+      ])
+    }
+  )
+
+  it('a 404 is "not yet" whatever the size of its body', async () => {
+    server.use(
+      http.get(`${CAL}/timestamp/:hex`, () => bytes(new Uint8Array(200_000), { status: 404 }))
+    )
+    await expect(newClient().getTimestamp(DIGEST)).rejects.toThrow(CommitmentNotFoundError)
+  })
+
+  it('a 206 is not the answer of a calendar, even with a valid timestamp in it', async () => {
+    server.use(
+      http.get(`${CAL}/timestamp/:hex`, () =>
+        bytes(bitcoinResponseFor(DIGEST, 700000), { status: 206 })
+      )
+    )
+    const error = await newClient()
+      .getTimestamp(DIGEST)
+      .catch((e: unknown) => e)
+    expect(error).toMatchObject({ code: 'OTS_CLIENT_HTTP_ERROR', status: 206, retryable: false })
+  })
+
   it('rejects a response over the size limit', async () => {
     server.use(http.get(`${CAL}/timestamp/:hex`, () => bytes(new Uint8Array(10_001))))
-    await expect(newClient().getTimestamp(DIGEST)).rejects.toBeInstanceOf(
-      CalendarResponseTooLargeError
-    )
+    await expect(newClient().getTimestamp(DIGEST)).rejects.toMatchObject({
+      name: 'SizeLimitExceededError',
+      maxBytes: 10_000,
+    })
   })
 
   it('logs the query at debug', async () => {

@@ -11,7 +11,6 @@ import {
   NetworkError,
   CircuitBreakerError,
   CommitmentNotFoundError,
-  CalendarResponseTooLargeError,
   EsploraResponseError,
   SizeLimitExceededError,
 } from '../../src/errors.js'
@@ -27,11 +26,6 @@ const built = [
   ['NetworkError', 'OTS_CLIENT_NETWORK_ERROR', new NetworkError('m')],
   ['CircuitBreakerError', 'OTS_CLIENT_CIRCUIT_OPEN', new CircuitBreakerError('https://c')],
   ['CommitmentNotFoundError', 'OTS_CLIENT_COMMITMENT_NOT_FOUND', new CommitmentNotFoundError('m')],
-  [
-    'CalendarResponseTooLargeError',
-    'OTS_CLIENT_RESPONSE_TOO_LARGE',
-    new CalendarResponseTooLargeError('m'),
-  ],
   ['EsploraResponseError', 'OTS_CLIENT_INVALID_ESPLORA_RESPONSE', new EsploraResponseError('m')],
   ['SizeLimitExceededError', 'OTS_CLIENT_RESPONSE_TOO_LARGE', new SizeLimitExceededError(10, 11)],
 ] as const
