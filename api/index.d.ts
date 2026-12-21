@@ -39,7 +39,11 @@ type ClientErrorCode =
  | 'OTS_CLIENT_COMMITMENT_NOT_FOUND'
 /** The response is larger than allowed. */
  | 'OTS_CLIENT_RESPONSE_TOO_LARGE'
-/** The calendar answered with bytes that are not a timestamp. `cause` is the parser's error. */
+/**
+ * The calendar answered with bytes that are not a timestamp (`cause` is the parser's error),
+ * or with a timestamp `stamp` cannot use: no pending or Bitcoin attestation, or too deep to
+ * fit in a proof.
+ */
  | 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE'
 /** The block explorer answered with something that is not what was asked for. */
  | 'OTS_CLIENT_INVALID_ESPLORA_RESPONSE'
@@ -50,7 +54,7 @@ type ClientErrorCode =
  | 'OTS_CLIENT_BLOCK_NOT_FOUND'
 /** The two explorers report different blocks for the same height. */
  | 'OTS_CLIENT_EXPLORERS_DISAGREE'
-/** Too few calendars accepted the digest. */
+/** The answers name too few calendars, or no calendar could be used. */
  | 'OTS_CLIENT_STAMP_FAILED'
 /**
  * The proof has no Bitcoin attestation and names no calendar this client may ask: asking
@@ -89,24 +93,35 @@ declare class ValidationError extends OpenTimestampsClientError {
     readonly name = "ValidationError";
     constructor(message: string, options?: ClientErrorOptions);
 }
-/** Error during stamp operation */
+/** What `StampError` accepts besides what every error does. */
+interface StampErrorOptions extends ClientErrorOptions {
+    /** The proof built from the answers that did arrive. */
+    partialProof?: Uint8Array;
+}
+/** Too few calendars took the digest. Says who did, who did not, and keeps what arrived. */
 declare class StampError extends OpenTimestampsClientError {
     readonly name = "StampError";
-    readonly successfulSubmissions: Array<{
-        calendar: string;
-        proof?: Uint8Array;
+    /** The destinations whose answer is in the proof. */
+    readonly successfulSubmissions: ReadonlyArray<{
+        readonly calendar: string;
     }>;
-    readonly failedSubmissions: Array<{
+    /** The destinations that were not used or gave nothing usable, each with its error. */
+    readonly failedSubmissions: ReadonlyArray<{
+        readonly calendar: string;
+        readonly error: Error;
+    }>;
+    /**
+     * A complete `.ots` file with the answers that did arrive, when there was at least one. It
+     * is a proof of the moment of this call with fewer calendars than were asked for: keep it
+     * and `upgrade()` it later, or stamp again and get a later date.
+     */
+    readonly partialProof?: Uint8Array;
+    constructor(message: string, successful: ReadonlyArray<{
+        calendar: string;
+    }>, failed: ReadonlyArray<{
         calendar: string;
         error: Error;
-    }>;
-    constructor(message: string, successful: Array<{
-        calendar: string;
-        proof?: Uint8Array;
-    }>, failed: Array<{
-        calendar: string;
-        error: Error;
-    }>, options?: ClientErrorOptions);
+    }>, options?: StampErrorOptions);
 }
 /**
  * The round could not say anything about the proof: nothing new came and at least one calendar
@@ -285,7 +300,11 @@ interface ClientOptions {
      * (`OTS_CLIENT_ABORTED`). A call that brings its own signal is cancelled by either.
      */
     signal?: AbortSignal;
-    /** Minimum successful calendar submissions required (default: 2) */
+    /**
+     * How many different calendars the proof must name before `stamp` returns it (default: 2).
+     * An answer counts once and so does a calendar: the same URL twice, or an aggregator next to
+     * the calendar behind it, are one. It is redundancy between calendars, not between operators.
+     */
     minimumSuccessfulSubmissions?: number;
     /**
      * Base URL for the Esplora block explorer used by verify().
@@ -462,7 +481,8 @@ declare class OpenTimestampsClient {
      * @returns Initial .ots proof with pending attestations
      *
      * @throws {ValidationError} If the hash is invalid
-     * @throws {StampError} If too few calendars accepted the digest (see `failedSubmissions`)
+     * @throws {StampError} If the answers name fewer calendars than `minimumSuccessfulSubmissions`,
+     *   or none could be used (see `failedSubmissions`); `partialProof` keeps what did arrive
      * @throws {AbortError} `OTS_CLIENT_ABORTED` if the signal aborts the call, even when enough
      *   calendars had already answered
      *
@@ -602,4 +622,4 @@ declare function hashBuffer(data: Uint8Array): Buffer;
 declare function hashFile(path: string): Promise<Buffer>;
 
 export { AbortError, CircuitBreakerError, CircuitState, CommitmentNotFoundError, DEFAULT_CALENDARS, DEFAULT_RESILIENCE, EsploraClient, EsploraResponseError, NetworkError, OpenTimestampsClient, OpenTimestampsClientError, PUBLIC_ESPLORA_URL, SizeLimitExceededError, StampError, TimeoutError, UpgradeError, ValidationError, hashBuffer, hashFile, isVerified, verifyTimestampAttestation };
-export type { BackoffStrategy, CircuitBreakerOptions, ClientErrorCode, ClientErrorOptions, ClientOptions, EsploraClientOptions, JitterType, Logger, NetworkErrorOptions, OperationOptions, ResilienceInput, ResilienceOptions, RetryOptions, UpgradeFailure, UpgradeResult, VerificationIndeterminate, VerificationInvalid, VerificationPending, VerificationResult, VerificationSuccess };
+export type { BackoffStrategy, CircuitBreakerOptions, ClientErrorCode, ClientErrorOptions, ClientOptions, EsploraClientOptions, JitterType, Logger, NetworkErrorOptions, OperationOptions, ResilienceInput, ResilienceOptions, RetryOptions, StampErrorOptions, UpgradeFailure, UpgradeResult, VerificationIndeterminate, VerificationInvalid, VerificationPending, VerificationResult, VerificationSuccess };

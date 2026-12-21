@@ -4,10 +4,16 @@
  * canonical `.ots` as a Uint8Array. The calendar-URL validator is injected so this module never
  * imports node:dns/net: the Node client passes a DNS-aware guard, the browser a structural one.
  */
-import { DetachedTimestampFile, OpSHA256, OpAppend, makeMerkleTree } from '@otskit/core'
+import {
+  DetachedTimestampFile,
+  OpSHA256,
+  OpAppend,
+  makeMerkleTree,
+  type Timestamp,
+} from '@otskit/core'
 import { ResilientNetworkLayer } from '../network/resilience.js'
 import { CalendarClient } from '../network/calendar.js'
-import { ValidationError, StampError, interruption } from '../errors.js'
+import { ValidationError, StampError, NetworkError, interruption } from '../errors.js'
 import { Logger } from '../types.js'
 import { validateHash, secureNonce } from './shared.js'
 import { bytesToHex } from '../utils/hex.js'
@@ -61,9 +67,6 @@ export async function orchestrateStamp(
     unusable.push({ calendar, error })
     logger?.warn(`Skipping calendar ${calendar}: ${error.message}`)
   })
-  if (usable.length === 0) {
-    throw unusable[0]!.error
-  }
   if (usable.length < minimumSuccessfulSubmissions) {
     throw new StampError(
       `Insufficient usable calendars (${usable.length}/${minimumSuccessfulSubmissions} required)`,
@@ -74,10 +77,16 @@ export async function orchestrateStamp(
 
   logger?.info(`Starting stamp for ${bytesToHex(digest)}`)
 
-  const detached = DetachedTimestampFile.fromHash(new OpSHA256(), digest)
-  const nonceAppended = detached.timestamp.add(new OpAppend(secureNonce(16)))
-  const merkleRoot = nonceAppended.add(new OpSHA256())
-  const merkleTip = makeMerkleTree([merkleRoot])
+  const nonce = secureNonce(16)
+  /** The proof of the digest with these calendar answers under it, built from nothing. */
+  const proofWith = (answers: readonly Timestamp[]) => {
+    const detached = DetachedTimestampFile.fromHash(new OpSHA256(), digest)
+    const merkleRoot = detached.timestamp.add(new OpAppend(nonce)).add(new OpSHA256())
+    const merkleTip = makeMerkleTree([merkleRoot])
+    for (const answer of answers) merkleTip.merge(answer)
+    return { detached, merkleTip }
+  }
+  const { detached, merkleTip } = proofWith([])
 
   const results = await Promise.allSettled(
     usable.map((url) =>
@@ -90,26 +99,66 @@ export async function orchestrateStamp(
   if (signal?.aborted) throw interruption(signal)
 
   const successful: Array<{ calendar: string }> = []
+  // The calendars the answers name: where each one says the proof can be completed later.
+  const named = new Set<string>()
   const failed: Array<{ calendar: string; error: Error }> = [...unusable]
   results.forEach((r, i) => {
     const calendar = usable[i]!
-    if (r.status === 'fulfilled') {
-      merkleTip.merge(r.value)
-      successful.push({ calendar })
-      logger?.info(`Submitted to ${calendar}`)
-    } else {
+    if (r.status === 'rejected') {
       /* v8 ignore next */
       const error = r.reason instanceof Error ? r.reason : new Error(String(r.reason))
       failed.push({ calendar, error })
       logger?.warn(`Failed to submit to ${calendar}: ${error.message}`)
+      return
     }
+    // What the answer lets the holder of the proof do later: ask a calendar, or check a block.
+    const attestations = r.value.allAttestations().map(({ attestation }) => attestation)
+    const pending = attestations.flatMap((a) => (a.kind === 'pending' ? [a.uri] : []))
+    let refused: NetworkError | undefined
+    if (pending.length === 0 && !attestations.some((a) => a.kind === 'bitcoin')) {
+      refused = new NetworkError(
+        `calendar ${calendar} answered with a timestamp that holds no pending or Bitcoin attestation`,
+        { code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE' }
+      )
+    } else {
+      try {
+        // Tried on a proof of its own first, written and read back: a merge that fails halfway
+        // would leave the answers of the other calendars in a tree that cannot be written, and
+        // a proof that cannot be read again is no proof.
+        DetachedTimestampFile.deserialize(proofWith([r.value]).detached.serializeToBytes())
+      } catch (cause) {
+        refused = new NetworkError(
+          `calendar ${calendar} answered with a timestamp that does not fit in a proof`,
+          { cause, code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE' }
+        )
+      }
+    }
+    if (refused) {
+      failed.push({ calendar, error: refused })
+      logger?.warn(`Failed to submit to ${calendar}: ${refused.message}`)
+      return
+    }
+    merkleTip.merge(r.value)
+    successful.push({ calendar })
+    // An answer already attested by Bitcoin and naming no calendar stands for its destination.
+    for (const uri of pending.length > 0 ? pending : [calendar]) named.add(uri)
+    logger?.info(`Submitted to ${calendar}`)
   })
 
-  if (successful.length < minimumSuccessfulSubmissions) {
+  // An answer is one vote at most, and so is a calendar: the same destination twice, or an
+  // aggregator next to the calendar behind it, leave the proof depending on a single calendar.
+  // ponytail: min() overcounts only when aliases and multi-calendar aggregators are mixed; a
+  // bipartite matching would be exact.
+  const counted = Math.min(successful.length, named.size)
+  if (counted < minimumSuccessfulSubmissions) {
     throw new StampError(
-      `Insufficient successful submissions (${successful.length}/${minimumSuccessfulSubmissions} required)`,
+      counted < successful.length
+        ? `Insufficient distinct calendars (${counted}/${minimumSuccessfulSubmissions} required): ${successful.length} answers name ${named.size} calendar${named.size === 1 ? '' : 's'}`
+        : `Insufficient successful submissions (${counted}/${minimumSuccessfulSubmissions} required)`,
       successful,
-      failed
+      failed,
+      // What did arrive is a proof of this moment: stamping again later gives a later one.
+      successful.length > 0 ? { partialProof: detached.serializeToBytes() } : undefined
     )
   }
 

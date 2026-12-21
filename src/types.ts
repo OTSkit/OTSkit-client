@@ -116,7 +116,11 @@ export interface ClientOptions {
    */
   signal?: AbortSignal
 
-  /** Minimum successful calendar submissions required (default: 2) */
+  /**
+   * How many different calendars the proof must name before `stamp` returns it (default: 2).
+   * An answer counts once and so does a calendar: the same URL twice, or an aggregator next to
+   * the calendar behind it, are one. It is redundancy between calendars, not between operators.
+   */
   minimumSuccessfulSubmissions?: number
 
   /**

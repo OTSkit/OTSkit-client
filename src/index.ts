@@ -32,7 +32,12 @@ export type {
 export { DEFAULT_CALENDARS, DEFAULT_RESILIENCE, isVerified } from './types.js'
 
 // Errors
-export type { ClientErrorCode, ClientErrorOptions, NetworkErrorOptions } from './errors.js'
+export type {
+  ClientErrorCode,
+  ClientErrorOptions,
+  NetworkErrorOptions,
+  StampErrorOptions,
+} from './errors.js'
 export {
   OpenTimestampsClientError,
   ValidationError,

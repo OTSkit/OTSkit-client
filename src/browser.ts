@@ -18,7 +18,12 @@ export { bytesToHex } from './utils/hex.js'
 export type { Logger, OperationOptions, UpgradeFailure, UpgradeResult } from './types.js'
 
 // Every error this entry can throw, so a page can tell them apart with instanceof or .code.
-export type { ClientErrorCode, ClientErrorOptions, NetworkErrorOptions } from './errors.js'
+export type {
+  ClientErrorCode,
+  ClientErrorOptions,
+  NetworkErrorOptions,
+  StampErrorOptions,
+} from './errors.js'
 export {
   OpenTimestampsClientError,
   ValidationError,

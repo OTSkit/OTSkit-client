@@ -109,9 +109,16 @@ describe('OpenTimestampsClient.stamp — uses the DNS guard by default', () => {
   it('fails the stamp without any request when every calendar resolves to a private address', async () => {
     resolvesTo('127.0.0.1')
     const requests = recordRequests()
-    await expect(
-      new OpenTimestampsClient({ calendars: [ALICE, BOB] }).stamp(HASH)
-    ).rejects.toBeInstanceOf(ValidationError)
+    const error = await new OpenTimestampsClient({ calendars: [ALICE, BOB] })
+      .stamp(HASH)
+      .catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_STAMP_FAILED',
+      failedSubmissions: [
+        { calendar: ALICE, error: { code: 'OTS_CLIENT_CALENDAR_URL_REJECTED' } },
+        { calendar: BOB, error: { code: 'OTS_CLIENT_CALENDAR_URL_REJECTED' } },
+      ],
+    })
     expect(requests).toEqual([])
   })
 })

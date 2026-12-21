@@ -37,7 +37,11 @@ export type ClientErrorCode =
   | 'OTS_CLIENT_COMMITMENT_NOT_FOUND'
   /** The response is larger than allowed. */
   | 'OTS_CLIENT_RESPONSE_TOO_LARGE'
-  /** The calendar answered with bytes that are not a timestamp. `cause` is the parser's error. */
+  /**
+   * The calendar answered with bytes that are not a timestamp (`cause` is the parser's error),
+   * or with a timestamp `stamp` cannot use: no pending or Bitcoin attestation, or too deep to
+   * fit in a proof.
+   */
   | 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE'
   /** The block explorer answered with something that is not what was asked for. */
   | 'OTS_CLIENT_INVALID_ESPLORA_RESPONSE'
@@ -48,7 +52,7 @@ export type ClientErrorCode =
   | 'OTS_CLIENT_BLOCK_NOT_FOUND'
   /** The two explorers report different blocks for the same height. */
   | 'OTS_CLIENT_EXPLORERS_DISAGREE'
-  /** Too few calendars accepted the digest. */
+  /** The answers name too few calendars, or no calendar could be used. */
   | 'OTS_CLIENT_STAMP_FAILED'
   /**
    * The proof has no Bitcoin attestation and names no calendar this client may ask: asking
@@ -103,21 +107,44 @@ export class ValidationError extends OpenTimestampsClientError {
   }
 }
 
-/** Error during stamp operation */
+/** What `StampError` accepts besides what every error does. */
+export interface StampErrorOptions extends ClientErrorOptions {
+  /** The proof built from the answers that did arrive. */
+  partialProof?: Uint8Array
+}
+
+/** Too few calendars took the digest. Says who did, who did not, and keeps what arrived. */
 export class StampError extends OpenTimestampsClientError {
   override readonly name = 'StampError'
-  public readonly successfulSubmissions: Array<{ calendar: string; proof?: Uint8Array }>
-  public readonly failedSubmissions: Array<{ calendar: string; error: Error }>
+  /** The destinations whose answer is in the proof. */
+  public readonly successfulSubmissions: ReadonlyArray<{ readonly calendar: string }>
+  /** The destinations that were not used or gave nothing usable, each with its error. */
+  public readonly failedSubmissions: ReadonlyArray<{
+    readonly calendar: string
+    readonly error: Error
+  }>
+  /**
+   * A complete `.ots` file with the answers that did arrive, when there was at least one. It
+   * is a proof of the moment of this call with fewer calendars than were asked for: keep it
+   * and `upgrade()` it later, or stamp again and get a later date.
+   */
+  declare public readonly partialProof?: Uint8Array
 
   constructor(
     message: string,
-    successful: Array<{ calendar: string; proof?: Uint8Array }>,
-    failed: Array<{ calendar: string; error: Error }>,
-    options?: ClientErrorOptions
+    successful: ReadonlyArray<{ calendar: string }>,
+    failed: ReadonlyArray<{ calendar: string; error: Error }>,
+    options?: StampErrorOptions
   ) {
     super(message, 'OTS_CLIENT_STAMP_FAILED', options)
-    this.successfulSubmissions = successful
-    this.failedSubmissions = failed
+    // Own frozen copies: what the caller reads is what happened, whoever else holds the lists.
+    this.successfulSubmissions = Object.freeze(
+      successful.map(({ calendar }) => Object.freeze({ calendar }))
+    )
+    this.failedSubmissions = Object.freeze(
+      failed.map(({ calendar, error }) => Object.freeze({ calendar, error }))
+    )
+    if (options?.partialProof !== undefined) this.partialProof = options.partialProof
   }
 }
 

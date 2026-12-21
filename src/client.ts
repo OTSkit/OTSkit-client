@@ -120,7 +120,8 @@ export class OpenTimestampsClient {
    * @returns Initial .ots proof with pending attestations
    *
    * @throws {ValidationError} If the hash is invalid
-   * @throws {StampError} If too few calendars accepted the digest (see `failedSubmissions`)
+   * @throws {StampError} If the answers name fewer calendars than `minimumSuccessfulSubmissions`,
+   *   or none could be used (see `failedSubmissions`); `partialProof` keeps what did arrive
    * @throws {AbortError} `OTS_CLIENT_ABORTED` if the signal aborts the call, even when enough
    *   calendars had already answered
    *

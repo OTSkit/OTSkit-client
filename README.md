@@ -384,7 +384,7 @@ Submits the hash to configured calendars and returns a serialized `.ots` proof.
 | `options.signal` | `AbortSignal` | Cancels this call (rejects with `AbortError`); the client-level signal still applies |
 
 Throws `ValidationError` if the hash format is invalid.  
-Throws `StampError` if fewer than `minimumSuccessfulSubmissions` calendars accepted.
+Throws `StampError` if the answers name fewer than `minimumSuccessfulSubmissions` different calendars. An answer counts once and so does a calendar: the same URL twice, or an aggregator next to the calendar behind it, are one. An answer with no pending or Bitcoin attestation, or one that does not fit in a proof, is a failed submission of that calendar. When at least one answer arrived, `error.partialProof` is a complete `.ots` with it: a proof of that moment with fewer calendars than you asked for, which `upgrade()` takes.
 
 #### `upgrade(proof, options?): Promise<Buffer>`
 
@@ -440,7 +440,7 @@ All errors extend `OpenTimestampsClientError extends Error`.
 | Class | When |
 |---|---|
 | `ValidationError` | Invalid input (bad hash format, malformed proof, invalid URL) |
-| `StampError` | `stamp()` did not reach `minimumSuccessfulSubmissions`. Has `.successfulSubmissions` and `.failedSubmissions` arrays |
+| `StampError` | `stamp()` did not reach `minimumSuccessfulSubmissions`, or no calendar could be used. Has `.successfulSubmissions`, `.failedSubmissions` and, when something arrived, `.partialProof` |
 | `UpgradeError` | No calendar confirmed the timestamp yet |
 | `AbortError` | The caller's signal aborted the call (`OTS_CLIENT_ABORTED`). `.cause` is the signal's reason |
 | `NetworkError` | A server could not be reached or its answer could not be used. Has `.status?`, `.retryable?` (`true` for a failure that may pass) and `.retryAfterMs?` (what `Retry-After` asked) |

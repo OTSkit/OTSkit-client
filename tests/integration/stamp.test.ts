@@ -161,6 +161,31 @@ describe('stamp() - Integration', () => {
     }
   })
 
+  it('an aggregator and the calendar behind it do not meet a threshold of 2: the proof would depend on one calendar', async () => {
+    const error = await clientWith(['https://a.pool.opentimestamps.org', ALICE])
+      .stamp(TEST_HASH)
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(StampError)
+    expect((error as StampError).message).toBe(
+      'Insufficient distinct calendars (1/2 required): 2 answers name 1 calendar'
+    )
+  })
+
+  it('below the threshold, the proof kept in the error is a whole .ots that upgrade() takes', async () => {
+    server.use(down(BOB))
+    const client = clientWith([ALICE, BOB])
+    const error = (await client.stamp(TEST_HASH).catch((e: unknown) => e)) as StampError
+    expect(describeProof(error.partialProof!)).toEqual({
+      fileDigest: TEST_HASH,
+      attestations: [`pending ${ALICE}`],
+    })
+    const requests = recordRequests()
+    const result = await client.upgrade(error.partialProof!)
+    expect(result).toMatchObject({ complete: false, changed: false })
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toMatch(new RegExp(`^GET ${ALICE}/timestamp/[0-9a-f]+$`))
+  })
+
   it('minimumSuccessfulSubmissions 3 is met by exactly 3 successes', async () => {
     server.use(down(CATALLAXY))
     const proof = await clientWith(ALL, { minimumSuccessfulSubmissions: 3 }).stamp(TEST_HASH)

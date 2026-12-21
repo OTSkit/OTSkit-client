@@ -36,7 +36,11 @@ type ClientErrorCode =
  | 'OTS_CLIENT_COMMITMENT_NOT_FOUND'
 /** The response is larger than allowed. */
  | 'OTS_CLIENT_RESPONSE_TOO_LARGE'
-/** The calendar answered with bytes that are not a timestamp. `cause` is the parser's error. */
+/**
+ * The calendar answered with bytes that are not a timestamp (`cause` is the parser's error),
+ * or with a timestamp `stamp` cannot use: no pending or Bitcoin attestation, or too deep to
+ * fit in a proof.
+ */
  | 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE'
 /** The block explorer answered with something that is not what was asked for. */
  | 'OTS_CLIENT_INVALID_ESPLORA_RESPONSE'
@@ -47,7 +51,7 @@ type ClientErrorCode =
  | 'OTS_CLIENT_BLOCK_NOT_FOUND'
 /** The two explorers report different blocks for the same height. */
  | 'OTS_CLIENT_EXPLORERS_DISAGREE'
-/** Too few calendars accepted the digest. */
+/** The answers name too few calendars, or no calendar could be used. */
  | 'OTS_CLIENT_STAMP_FAILED'
 /**
  * The proof has no Bitcoin attestation and names no calendar this client may ask: asking
@@ -86,24 +90,35 @@ declare class ValidationError extends OpenTimestampsClientError {
     readonly name = "ValidationError";
     constructor(message: string, options?: ClientErrorOptions);
 }
-/** Error during stamp operation */
+/** What `StampError` accepts besides what every error does. */
+interface StampErrorOptions extends ClientErrorOptions {
+    /** The proof built from the answers that did arrive. */
+    partialProof?: Uint8Array;
+}
+/** Too few calendars took the digest. Says who did, who did not, and keeps what arrived. */
 declare class StampError extends OpenTimestampsClientError {
     readonly name = "StampError";
-    readonly successfulSubmissions: Array<{
-        calendar: string;
-        proof?: Uint8Array;
+    /** The destinations whose answer is in the proof. */
+    readonly successfulSubmissions: ReadonlyArray<{
+        readonly calendar: string;
     }>;
-    readonly failedSubmissions: Array<{
+    /** The destinations that were not used or gave nothing usable, each with its error. */
+    readonly failedSubmissions: ReadonlyArray<{
+        readonly calendar: string;
+        readonly error: Error;
+    }>;
+    /**
+     * A complete `.ots` file with the answers that did arrive, when there was at least one. It
+     * is a proof of the moment of this call with fewer calendars than were asked for: keep it
+     * and `upgrade()` it later, or stamp again and get a later date.
+     */
+    readonly partialProof?: Uint8Array;
+    constructor(message: string, successful: ReadonlyArray<{
+        calendar: string;
+    }>, failed: ReadonlyArray<{
         calendar: string;
         error: Error;
-    }>;
-    constructor(message: string, successful: Array<{
-        calendar: string;
-        proof?: Uint8Array;
-    }>, failed: Array<{
-        calendar: string;
-        error: Error;
-    }>, options?: ClientErrorOptions);
+    }>, options?: StampErrorOptions);
 }
 /**
  * The round could not say anything about the proof: nothing new came and at least one calendar
@@ -256,4 +271,4 @@ declare class OpenTimestampsBrowserClient {
 }
 
 export { AbortError, BROWSER_CALENDARS, CircuitBreakerError, CommitmentNotFoundError, EsploraResponseError, NetworkError, OpenTimestampsBrowserClient, OpenTimestampsClientError, SizeLimitExceededError, StampError, TimeoutError, UpgradeError, ValidationError, bytesToHex, hashBlob, hashBytes };
-export type { BrowserClientOptions, ClientErrorCode, ClientErrorOptions, Logger, NetworkErrorOptions, OperationOptions, UpgradeFailure, UpgradeResult };
+export type { BrowserClientOptions, ClientErrorCode, ClientErrorOptions, Logger, NetworkErrorOptions, OperationOptions, StampErrorOptions, UpgradeFailure, UpgradeResult };
