@@ -228,6 +228,7 @@ export interface VerificationInvalid {
  *   not checked, and asking again will not change that.
  * - `OTS_CLIENT_TOO_MANY_ATTESTATIONS`: the lowest attestations do not match their blocks and
  *   the proof has more than this client checks in one call.
+ * - `OTS_CLIENT_PROOF_TOO_LARGE`: the proof is over 1 MiB and was not read.
  * - Any other code is that of the error that kept the lowest unchecked attestation from being
  *   compared with its block: the explorer could not be reached, has no block at that height
  *   (`OTS_CLIENT_BLOCK_NOT_FOUND`), disagrees with the second one
@@ -298,7 +299,10 @@ export const DEFAULT_RESILIENCE: DeepReadonly<ResilienceOptions> = Object.freeze
 export interface UpgradeFailure {
   /** The calendar URL as the proof names it. */
   calendar: string
-  /** Why: an error of this SDK, with its `code`. */
+  /**
+   * Why. Normally an error of this SDK: narrow it with
+   * `error instanceof OpenTimestampsClientError` to read its `code`.
+   */
   error: Error
 }
 

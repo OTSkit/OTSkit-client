@@ -9,8 +9,8 @@
  *
  * The code says what failed for the caller of this SDK. When the failure started somewhere else
  * (the proof parser of `@otskit/core`, `fetch`, DNS), that error is in `cause`, with its own
- * code if it has one. `error.code` also works where `instanceof` does not: between the `import`
- * and `require()` builds, between two installed copies and after a bundler renames the classes.
+ * code if it has one. `error.code` also works where `instanceof` does not: between two
+ * installed copies of the package and after a bundler renames the classes.
  */
 export type ClientErrorCode =
   /** An argument or option of the call is wrong. */
@@ -175,7 +175,7 @@ export class StampError extends OpenTimestampsClientError {
  */
 export class UpgradeError extends OpenTimestampsClientError {
   override readonly name = 'UpgradeError'
-  /** The calendars that failed, each with its error. Empty when none was asked. */
+  /** The calendars that failed or were not asked, each with its error. */
   public readonly failures: ReadonlyArray<{ calendar: string; error: Error }>
 
   constructor(
@@ -250,7 +250,7 @@ export function interruption(signal: AbortSignal): AbortError | TimeoutError {
   return reason instanceof TimeoutError ? reason : new AbortError(reason)
 }
 
-/** Circuit breaker is open, request rejected */
+/** The circuit of that server is open, or probing with another request: nothing was sent. */
 export class CircuitBreakerError extends NetworkError {
   override readonly name = 'CircuitBreakerError'
 
@@ -268,7 +268,7 @@ export class CommitmentNotFoundError extends NetworkError {
   }
 }
 
-/** Invalid Esplora response: empty, non-JSON, malformed, or too large (DoS defense). */
+/** The explorer answered something that is not what was asked for, or the two explorers disagree. */
 export class EsploraResponseError extends NetworkError {
   override readonly name = 'EsploraResponseError'
 

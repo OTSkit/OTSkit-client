@@ -81,6 +81,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 ```
 
 **Types:**
+
 - `feat`: New feature
 - `fix`: Bug fix
 - `docs`: Documentation changes
@@ -90,6 +91,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 - `chore`: Build process or tooling changes
 
 **Examples:**
+
 ```
 feat(client): add custom calendar support
 fix(retry): correct exponential backoff calculation
@@ -117,6 +119,7 @@ test(circuit-breaker): add concurrent request tests
 ## Release Process
 
 Releases are automated via semantic-release:
+
 1. Merge PR to `main`
 2. CI runs tests and builds
 3. semantic-release analyzes commits

@@ -50,11 +50,29 @@ export const BROWSER_CALENDARS: readonly string[] = Object.freeze([
 ])
 
 export interface BrowserClientOptions {
+  /**
+   * How many different calendars the proof must name before `stamp` returns it: 1 to 3.
+   *
+   * @default 2
+   */
   minimumSuccessfulSubmissions?: number
+  /** An object with debug, info, warn and error. The digest that is stamped is never logged. */
   logger?: Logger
 }
 
-/** Browser-only OpenTimestamps client: stamp a hash, get back a pending .ots (Uint8Array). */
+/**
+ * The OpenTimestamps client for a web page: `stamp` a digest with the public aggregators and
+ * `upgrade` the pending .ots later. Bytes are `Uint8Array`. There is no `verify` here.
+ *
+ * @example
+ * ```ts
+ * import { OpenTimestampsBrowserClient, hashBlob } from '@otskit/client/browser'
+ *
+ * const client = new OpenTimestampsBrowserClient()
+ * export const stampFile = async (file: File): Promise<Uint8Array> =>
+ *   client.stamp(await hashBlob(file))
+ * ```
+ */
 export class OpenTimestampsBrowserClient {
   // Immutable allowlist: no arbitrary-URL option is exposed on purpose. An attacker-supplied URL
   // could make a visitor's browser fire requests into their own local network (CORS blocks
@@ -64,6 +82,7 @@ export class OpenTimestampsBrowserClient {
   readonly #layer: ResilientNetworkLayer
   readonly #logger: Logger | undefined
 
+  /** @throws {ValidationError} `OTS_CLIENT_INVALID_ARGUMENT` for a wrong option. */
   constructor(options: BrowserClientOptions = {}) {
     const given = optionsBag(options, 'options')
     const logger = checkLogger(given.logger)
@@ -77,6 +96,8 @@ export class OpenTimestampsBrowserClient {
 
   /**
    * hash: 32-byte Uint8Array or 64-char hex. Returns the pending .ots as Uint8Array.
+   * Throws ValidationError for a wrong digest and StampError when the answers name fewer
+   * calendars than `minimumSuccessfulSubmissions`; its `partialProof` keeps what did arrive.
    * `options.signal` cancels the call: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`).
    */
   async stamp(hash: Uint8Array | string, options?: OperationOptions): Promise<Uint8Array> {

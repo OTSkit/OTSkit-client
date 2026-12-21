@@ -107,3 +107,14 @@ describe('package — publishing', () => {
     })
   })
 })
+
+describe('package — documentation', () => {
+  it('ships the migration guide next to the README', () => {
+    const { files } = JSON.parse(read('package.json')) as { files: string[] }
+    expect(files).toContain('MIGRATION.md')
+  })
+
+  it('has its examples compiled against the packed package on every change', () => {
+    expect(read('.github/workflows/ci.yml')).toMatch(/^ {8}run: node scripts\/docs-smoke\.mjs$/m)
+  })
+})

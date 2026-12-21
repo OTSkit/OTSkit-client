@@ -142,6 +142,8 @@ jobs:
           test ! -e dist/index.d.cts
       - name: Verify TypeScript consumers compile against the packed package
         run: node scripts/types-smoke.mjs
+      - name: Verify the examples of the documentation compile against the packed package
+        run: node scripts/docs-smoke.mjs
       # Keep this version equal to the minimum in package.json "engines".
       - name: Use minimum supported runtime
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

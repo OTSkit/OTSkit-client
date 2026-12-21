@@ -11,8 +11,8 @@ export { Attestation, BitcoinAttestation, DetachedTimestampFile, PendingAttestat
  *
  * The code says what failed for the caller of this SDK. When the failure started somewhere else
  * (the proof parser of `@otskit/core`, `fetch`, DNS), that error is in `cause`, with its own
- * code if it has one. `error.code` also works where `instanceof` does not: between the `import`
- * and `require()` builds, between two installed copies and after a bundler renames the classes.
+ * code if it has one. `error.code` also works where `instanceof` does not: between two
+ * installed copies of the package and after a bundler renames the classes.
  */
 type ClientErrorCode = 
 /** An argument or option of the call is wrong. */
@@ -150,7 +150,7 @@ declare class StampError extends OpenTimestampsClientError {
  */
 declare class UpgradeError extends OpenTimestampsClientError {
     readonly name = "UpgradeError";
-    /** The calendars that failed, each with its error. Empty when none was asked. */
+    /** The calendars that failed or were not asked, each with its error. */
     readonly failures: ReadonlyArray<{
         calendar: string;
         error: Error;
@@ -192,7 +192,7 @@ declare class TimeoutError extends NetworkError {
     readonly name = "TimeoutError";
     constructor(message: string, options?: NetworkErrorOptions);
 }
-/** Circuit breaker is open, request rejected */
+/** The circuit of that server is open, or probing with another request: nothing was sent. */
 declare class CircuitBreakerError extends NetworkError {
     readonly name = "CircuitBreakerError";
     constructor(calendar: string);
@@ -202,7 +202,7 @@ declare class CommitmentNotFoundError extends NetworkError {
     readonly name = "CommitmentNotFoundError";
     constructor(message: string, options?: NetworkErrorOptions);
 }
-/** Invalid Esplora response: empty, non-JSON, malformed, or too large (DoS defense). */
+/** The explorer answered something that is not what was asked for, or the two explorers disagree. */
 declare class EsploraResponseError extends NetworkError {
     readonly name = "EsploraResponseError";
     constructor(message: string, options?: NetworkErrorOptions);
@@ -424,6 +424,7 @@ interface VerificationInvalid {
  *   not checked, and asking again will not change that.
  * - `OTS_CLIENT_TOO_MANY_ATTESTATIONS`: the lowest attestations do not match their blocks and
  *   the proof has more than this client checks in one call.
+ * - `OTS_CLIENT_PROOF_TOO_LARGE`: the proof is over 1 MiB and was not read.
  * - Any other code is that of the error that kept the lowest unchecked attestation from being
  *   compared with its block: the explorer could not be reached, has no block at that height
  *   (`OTS_CLIENT_BLOCK_NOT_FOUND`), disagrees with the second one
@@ -458,7 +459,10 @@ declare const DEFAULT_RESILIENCE: DeepReadonly<ResilienceOptions>;
 interface UpgradeFailure {
     /** The calendar URL as the proof names it. */
     calendar: string;
-    /** Why: an error of this SDK, with its `code`. */
+    /**
+     * Why. Normally an error of this SDK: narrow it with
+     * `error instanceof OpenTimestampsClientError` to read its `code`.
+     */
     error: Error;
 }
 /**
@@ -487,35 +491,40 @@ interface UpgradeResult<Bytes extends Uint8Array = Uint8Array> {
  */
 
 /**
- * OpenTimestamps Client SDK
- *
- * Provides a high-level interface for interacting with OpenTimestamps calendars
- * with built-in resilience patterns (time limits, retry, circuit breaker)
+ * The OpenTimestamps client for Node.js: stamps a digest with the public calendars, asks them
+ * later for the Bitcoin attestation, and checks a proof against the block the explorers report.
+ * Every request has time limits and retries (see `ResilienceOptions`).
  *
  * @example
- * ```typescript
- * const client = new OpenTimestampsClient({
- *   calendars: ['https://alice.btc.calendar.opentimestamps.org']
- * })
+ * ```ts
+ * import { OpenTimestampsClient, hashFile } from '@otskit/client'
  *
- * // Create timestamp
- * const fileHash = Buffer.from('a'.repeat(64), 'hex')
- * const otsProof = await client.stamp(fileHash)
+ * const client = new OpenTimestampsClient()
  *
- * // Later, upgrade to get Bitcoin confirmation
- * const upgradedProof = await client.upgrade(otsProof)
+ * // Stamp the digest of a file: a pending proof comes back
+ * const digest = await hashFile('contract.pdf')
+ * const pending = await client.stamp(digest)
  *
- * // Verify the timestamp
- * const result = await client.verify(upgradedProof, fileHash)
- * console.log(`Confirmed in block ${result.blockHeight}`)
+ * // Later (Bitcoin typically takes an hour or more), ask the calendars once
+ * const { proof, complete } = await client.upgrade(pending)
+ *
+ * // Once complete, check it against the chain and against the file
+ * if (complete) {
+ *   const result = await client.verify(proof, digest)
+ *   if (result.status === 'verified') console.log(`In block ${result.blockHeight}`)
+ * }
  * ```
  */
 declare class OpenTimestampsClient {
     #private;
     /**
-     * Create a new OpenTimestamps client
+     * Create a new OpenTimestamps client. Nothing is sent until a method is called.
      *
      * @param options Client configuration options
+     *
+     * @throws {ValidationError} `OTS_CLIENT_INVALID_ARGUMENT` for a wrong option, naming it: a URL
+     *   that is not an https base URL, an empty `calendars`, a `minimumSuccessfulSubmissions`
+     *   above the number of calendars, a time limit out of range…
      */
     constructor(options?: ClientOptions);
     /**
@@ -523,7 +532,7 @@ declare class OpenTimestampsClient {
      *
      * @param hash SHA-256 hash of the data to timestamp (32 bytes as a Uint8Array, a Buffer being one, or 64 hex characters)
      * @param options Operation-specific options
-     * @returns Initial .ots proof with pending attestations
+     * @returns The .ots proof, normally with one pending attestation per calendar that answered
      *
      * @throws {ValidationError} If the hash is invalid
      * @throws {StampError} If the answers name fewer calendars than `minimumSuccessfulSubmissions`,
@@ -532,17 +541,20 @@ declare class OpenTimestampsClient {
      *   calendars had already answered
      *
      * @example
-     * ```typescript
-     * const hash = crypto.createHash('sha256').update('my data').digest()
-     * const otsProof = await client.stamp(hash)
-     * // Save otsProof to database as Buffer
+     * ```ts
+     * import { writeFile } from 'node:fs/promises'
+     * import { OpenTimestampsClient, hashBuffer } from '@otskit/client'
+     *
+     * const client = new OpenTimestampsClient()
+     * const digest = hashBuffer(new TextEncoder().encode('my data'))
+     * await writeFile('my-data.ots', await client.stamp(digest))
      * ```
      */
     stamp(hash: Uint8Array | string, options?: OperationOptions): Promise<Buffer>;
     /**
      * Ask, once and at the same time, the calendars a proof without Bitcoin names for what they
-     * have, and merge it. One call asks 16 calendars at most, each once per commitment; a proof of
-     * more than 1 MiB is not read.
+     * have, and merge it. One call asks 16 questions at most (a question is one calendar and one
+     * commitment, asked once); a proof of more than 1 MiB is not read.
      *
      * "Not yet" is not an error: when every calendar answers and none has anything new, the
      * result is the same proof with `complete: false` and `changed: false`. Ask again later
@@ -561,31 +573,43 @@ declare class OpenTimestampsClient {
      * @throws {AbortError} `OTS_CLIENT_ABORTED` if the signal aborts the round
      *
      * @example
-     * ```typescript
-     * const { proof, complete, changed } = await client.upgrade(incompleteProof)
+     * ```ts
+     * import { readFile, writeFile } from 'node:fs/promises'
+     * import { OpenTimestampsClient } from '@otskit/client'
+     *
+     * const client = new OpenTimestampsClient()
+     * const path = 'my-data.ots'
+     * const { proof, complete, changed } = await client.upgrade(await readFile(path))
      * if (changed) await writeFile(path, proof)
-     * if (!complete) retryLater()
+     * if (!complete) console.log('Not yet: ask again later')
      * ```
      */
     upgrade(incompleteProof: Uint8Array, options?: OperationOptions): Promise<UpgradeResult<Buffer>>;
     /**
-     * Verify a complete timestamp proof against the Bitcoin block a block explorer reports.
-     * See `VerificationSuccess` for what `verified` does and does not guarantee.
+     * Verify a complete timestamp proof against the Bitcoin block the block explorers report:
+     * which block sits at a height is their word. See `VerificationSuccess` for what `verified`
+     * does and does not guarantee.
      *
      * @param proof The complete .ots proof with Bitcoin attestation
      * @param originalDataHash Optional: the original data hash to verify against. Without it the
      *   proof is checked against the chain, but not against any document.
      * @param options Operation-specific options
      * @returns What could be said about the proof. Bytes that are not an .ots file are `invalid`;
-     *   a proof with no Bitcoin attestation yet is `pending`: calendars are not asked, so call
-     *   upgrade() first and verify the proof it returns.
+     *   a proof with no Bitcoin attestation that names a calendar still to confirm is `pending`:
+     *   calendars are not asked, so call upgrade() first and verify the proof it returns. A proof
+     *   this client cannot check either way is `indeterminate` (see `VerificationIndeterminate`).
      *
      * @throws {ValidationError} `OTS_CLIENT_INVALID_ARGUMENT` for a wrong argument or option
      * @throws {AbortError} `OTS_CLIENT_ABORTED` if the signal aborts the check
      *
      * @example
-     * ```typescript
-     * const result = await client.verify(completeProof, originalHash)
+     * ```ts
+     * import { readFile } from 'node:fs/promises'
+     * import { OpenTimestampsClient, hashFile } from '@otskit/client'
+     *
+     * const client = new OpenTimestampsClient()
+     * const completeProof = await readFile('contract.pdf.ots')
+     * const result = await client.verify(completeProof, await hashFile('contract.pdf'))
      *
      * if (result.status === 'verified') {
      *   console.log(`Block ${result.blockHeight}, ${new Date(result.blockTime * 1000)}`)
@@ -596,12 +620,13 @@ declare class OpenTimestampsClient {
      */
     verify(proof: Uint8Array, originalDataHash?: Uint8Array | string, options?: OperationOptions): Promise<VerificationResult>;
     /**
-     * Get the current state of the circuit breaker for a calendar
+     * Get the current state of the circuit breaker for a calendar or an explorer
      * Useful for monitoring and debugging
      *
-     * @param calendarUrl The calendar URL to check
+     * @param calendarUrl The base URL of the server to check
      * @returns Circuit state: 'CLOSED', 'OPEN', or 'HALF_OPEN'; undefined if nothing was asked of
-     * that server yet or the circuit breaker is not enabled (it is off by default)
+     * that server yet, after a reset, or when the circuit breaker is not enabled (it is off by
+     * default)
      */
     getCircuitState(calendarUrl: string): 'CLOSED' | 'OPEN' | 'HALF_OPEN' | undefined;
     /**
@@ -622,6 +647,11 @@ declare class OpenTimestampsClient {
  * Circuit Breaker implementation for protecting against cascading failures
  */
 
+/**
+ * The states `getCircuitState()` reports. `CLOSED`: requests go through. `OPEN`: the server
+ * failed too many times in a row and nothing is sent to it. `HALF_OPEN`: one request is let
+ * through as a probe, and its outcome closes or reopens the circuit.
+ */
 declare enum CircuitState {
     CLOSED = "CLOSED",
     OPEN = "OPEN",
@@ -645,13 +675,28 @@ interface EsploraClientOptions {
     allowPrivate?: boolean;
     /** Timeouts, retries and circuit breaker of this explorer's requests. Defaults as in the client. */
     resilience?: ResilienceInput;
+    /** Receives what this explorer is asked and what fails. */
     logger?: Logger;
 }
-/** Client for a remote Esplora explorer. */
+/**
+ * Asks one Esplora block explorer, with its own time limits and retries. For checking an
+ * attestation against a source of your choice with `verifyTimestampAttestation`; `verify()` of
+ * the client needs none of this.
+ */
 declare class EsploraClient {
     #private;
+    /**
+     * @throws {ValidationError} For a wrong option, and for the `(networkLayer, options)` form of
+     *   0.7, which would otherwise ask the default explorer whatever URL was meant.
+     */
     constructor(options?: EsploraClientOptions);
-    /** Returns the block hash (64-char hex, lowercase) at the given height. */
+    /**
+     * Returns the block hash (64-char hex, lowercase) at the given height.
+     *
+     * @throws {ValidationError} If the height is not a non-negative safe integer
+     * @throws {NetworkError} `OTS_CLIENT_BLOCK_NOT_FOUND` when the explorer has no block there,
+     *   or the code of whatever kept it from answering
+     */
     blockHash(height: number, signal?: AbortSignal): Promise<string>;
     /**
      * Fetches the raw 80-byte block header for `hash` and checks that it is that header:
@@ -676,6 +721,10 @@ declare function verifyTimestampAttestation(digest: Uint8Array, attestation: Att
 
 /** SHA-256 of the bytes. Anything that is not a Uint8Array is rejected, never converted. */
 declare function hashBuffer(data: Uint8Array): Buffer;
+/**
+ * SHA-256 of a file, read as a stream: a large file is never held in memory whole. Rejects with
+ * the error of `node:fs` when the file cannot be read.
+ */
 declare function hashFile(path: string): Promise<Buffer>;
 
 export { AbortError, CircuitBreakerError, CircuitState, CommitmentNotFoundError, DEFAULT_CALENDARS, DEFAULT_RESILIENCE, EsploraClient, EsploraResponseError, NetworkError, OpenTimestampsClient, OpenTimestampsClientError, PUBLIC_ESPLORA_URL, SizeLimitExceededError, StampError, TimeoutError, UpgradeError, ValidationError, hashBuffer, hashFile, isVerified, verifyTimestampAttestation };

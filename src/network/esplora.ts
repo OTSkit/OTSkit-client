@@ -28,7 +28,7 @@ export const PUBLIC_ESPLORA_URL = 'https://blockstream.info/api'
  */
 export const WITNESS_ESPLORA_URL = 'https://mempool.space/api'
 
-/** Maximum size of an Esplora response (DoS defense). A JSON block header is a few hundred bytes. */
+/** Maximum size of an Esplora response (DoS defense). A block hash or a header is under 200 bytes. */
 export const MAX_ESPLORA_RESPONSE_SIZE = 100_000
 
 /** Raw Bitcoin block header is always exactly 80 bytes. */
@@ -52,6 +52,7 @@ export interface EsploraClientOptions {
   allowPrivate?: boolean
   /** Timeouts, retries and circuit breaker of this explorer's requests. Defaults as in the client. */
   resilience?: ResilienceInput
+  /** Receives what this explorer is asked and what fails. */
   logger?: Logger
 }
 
@@ -78,12 +79,20 @@ function sha256dDisplayHex(data: Uint8Array): string {
   return Buffer.from(second).reverse().toString('hex')
 }
 
-/** Client for a remote Esplora explorer. */
+/**
+ * Asks one Esplora block explorer, with its own time limits and retries. For checking an
+ * attestation against a source of your choice with `verifyTimestampAttestation`; `verify()` of
+ * the client needs none of this.
+ */
 export class EsploraClient {
   readonly #url: string
   readonly #networkLayer: ResilientNetworkLayer
   readonly #logger: Logger | undefined
 
+  /**
+   * @throws {ValidationError} For a wrong option, and for the `(networkLayer, options)` form of
+   *   0.7, which would otherwise ask the default explorer whatever URL was meant.
+   */
   constructor(options: EsploraClientOptions = {}) {
     // 0.7 took (networkLayer, options). Read as options, that form would query the default
     // explorer whatever URL was meant, so it is refused.
@@ -115,7 +124,13 @@ export class EsploraClient {
     this.#logger = options.logger
   }
 
-  /** Returns the block hash (64-char hex, lowercase) at the given height. */
+  /**
+   * Returns the block hash (64-char hex, lowercase) at the given height.
+   *
+   * @throws {ValidationError} If the height is not a non-negative safe integer
+   * @throws {NetworkError} `OTS_CLIENT_BLOCK_NOT_FOUND` when the explorer has no block there,
+   *   or the code of whatever kept it from answering
+   */
   async blockHash(height: number, signal?: AbortSignal): Promise<string> {
     if (!Number.isSafeInteger(height) || height < 0) {
       throw new ValidationError(`block height must be a non-negative safe integer; got ${height}`)

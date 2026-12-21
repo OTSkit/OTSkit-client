@@ -8,8 +8,8 @@
  *
  * The code says what failed for the caller of this SDK. When the failure started somewhere else
  * (the proof parser of `@otskit/core`, `fetch`, DNS), that error is in `cause`, with its own
- * code if it has one. `error.code` also works where `instanceof` does not: between the `import`
- * and `require()` builds, between two installed copies and after a bundler renames the classes.
+ * code if it has one. `error.code` also works where `instanceof` does not: between two
+ * installed copies of the package and after a bundler renames the classes.
  */
 type ClientErrorCode = 
 /** An argument or option of the call is wrong. */
@@ -147,7 +147,7 @@ declare class StampError extends OpenTimestampsClientError {
  */
 declare class UpgradeError extends OpenTimestampsClientError {
     readonly name = "UpgradeError";
-    /** The calendars that failed, each with its error. Empty when none was asked. */
+    /** The calendars that failed or were not asked, each with its error. */
     readonly failures: ReadonlyArray<{
         calendar: string;
         error: Error;
@@ -226,7 +226,10 @@ interface OperationOptions {
 interface UpgradeFailure {
     /** The calendar URL as the proof names it. */
     calendar: string;
-    /** Why: an error of this SDK, with its `code`. */
+    /**
+     * Why. Normally an error of this SDK: narrow it with
+     * `error instanceof OpenTimestampsClientError` to read its `code`.
+     */
     error: Error;
 }
 /**
@@ -259,20 +262,42 @@ declare function hashBytes(data: Uint8Array): Promise<Uint8Array>;
  */
 declare function hashBlob(blob: Blob): Promise<Uint8Array>;
 
+/** The bytes as lowercase hex. Anything that is not a Uint8Array is rejected. */
 declare function bytesToHex(bytes: Uint8Array): string;
 
 /** Calendars confirmed to accept browser-origin CORS requests (verified 2026-07-28). */
 declare const BROWSER_CALENDARS: readonly string[];
 interface BrowserClientOptions {
+    /**
+     * How many different calendars the proof must name before `stamp` returns it: 1 to 3.
+     *
+     * @default 2
+     */
     minimumSuccessfulSubmissions?: number;
+    /** An object with debug, info, warn and error. The digest that is stamped is never logged. */
     logger?: Logger;
 }
-/** Browser-only OpenTimestamps client: stamp a hash, get back a pending .ots (Uint8Array). */
+/**
+ * The OpenTimestamps client for a web page: `stamp` a digest with the public aggregators and
+ * `upgrade` the pending .ots later. Bytes are `Uint8Array`. There is no `verify` here.
+ *
+ * @example
+ * ```ts
+ * import { OpenTimestampsBrowserClient, hashBlob } from '@otskit/client/browser'
+ *
+ * const client = new OpenTimestampsBrowserClient()
+ * export const stampFile = async (file: File): Promise<Uint8Array> =>
+ *   client.stamp(await hashBlob(file))
+ * ```
+ */
 declare class OpenTimestampsBrowserClient {
     #private;
+    /** @throws {ValidationError} `OTS_CLIENT_INVALID_ARGUMENT` for a wrong option. */
     constructor(options?: BrowserClientOptions);
     /**
      * hash: 32-byte Uint8Array or 64-char hex. Returns the pending .ots as Uint8Array.
+     * Throws ValidationError for a wrong digest and StampError when the answers name fewer
+     * calendars than `minimumSuccessfulSubmissions`; its `partialProof` keeps what did arrive.
      * `options.signal` cancels the call: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`).
      */
     stamp(hash: Uint8Array | string, options?: OperationOptions): Promise<Uint8Array>;

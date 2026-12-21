@@ -7,6 +7,10 @@ export function hashBuffer(data: Uint8Array): Buffer {
   return createHash('sha256').update(copyBytes(data, 'data')).digest()
 }
 
+/**
+ * SHA-256 of a file, read as a stream: a large file is never held in memory whole. Rejects with
+ * the error of `node:fs` when the file cannot be read.
+ */
 export function hashFile(path: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256')

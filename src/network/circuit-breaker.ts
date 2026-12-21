@@ -5,6 +5,11 @@
 import { CircuitBreakerOptions, Logger } from '../types.js'
 import { CircuitBreakerError, NetworkError, isRetryable } from '../errors.js'
 
+/**
+ * The states `getCircuitState()` reports. `CLOSED`: requests go through. `OPEN`: the server
+ * failed too many times in a row and nothing is sent to it. `HALF_OPEN`: one request is let
+ * through as a probe, and its outcome closes or reopens the circuit.
+ */
 export enum CircuitState {
   CLOSED = 'CLOSED',
   OPEN = 'OPEN',

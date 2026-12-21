@@ -18,6 +18,7 @@ export function hexToBytes(hex: string): Uint8Array {
   return out
 }
 
+/** The bytes as lowercase hex. Anything that is not a Uint8Array is rejected. */
 export function bytesToHex(bytes: Uint8Array): string {
   // A string or an array would print as something that looks like hex and is not the input.
   if (!isBytes(bytes)) throw new ValidationError('bytes must be a Uint8Array')

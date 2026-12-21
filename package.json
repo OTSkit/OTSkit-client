@@ -20,6 +20,7 @@
   },
   "files": [
     "dist",
+    "MIGRATION.md",
     "SECURITY.md"
   ],
   "engines": {
@@ -38,8 +39,8 @@
     "live:check": "vitest run --config vitest.live.config.ts",
     "test:watch": "vitest",
     "lint": "eslint --max-warnings 0 .",
-    "format": "prettier --write src tests",
-    "format:check": "prettier --check src tests",
+    "format": "prettier --write src tests README.md MIGRATION.md CONTRIBUTING.md",
+    "format:check": "prettier --check src tests README.md MIGRATION.md CONTRIBUTING.md",
     "semantic-release": "semantic-release",
     "prepublishOnly": "node scripts/publishable.mjs"
   },
