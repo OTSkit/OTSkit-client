@@ -70,7 +70,8 @@ export class CalendarClient {
   async getTimestamp(commitment: Uint8Array, signal?: AbortSignal): Promise<Timestamp> {
     assertCommitment(commitment, MAX_COMMITMENT_LENGTH)
     const path = `/timestamp/${bytesToHex(commitment)}`
-    this.logger?.debug(`Querying ${this.url}${path}`)
+    // Without the path: the commitment says which timestamp is being asked about.
+    this.logger?.debug(`Querying ${this.url}`)
     try {
       return await this.networkLayer.request(
         this.url,

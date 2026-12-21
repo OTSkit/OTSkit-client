@@ -16,7 +16,6 @@ import { CalendarClient } from '../network/calendar.js'
 import { ValidationError, StampError, NetworkError, interruption } from '../errors.js'
 import { Logger } from '../types.js'
 import { validateHash, secureNonce } from './shared.js'
-import { bytesToHex } from '../utils/hex.js'
 
 export async function orchestrateStamp(
   hash: Uint8Array | string,
@@ -46,7 +45,8 @@ export async function orchestrateStamp(
   // nothing else: no request.
   if (signal?.aborted) throw interruption(signal)
 
-  logger?.info(`Starting stamp for ${bytesToHex(digest)}`)
+  // The digest says what is being stamped: it is the caller's to record, never a log line's.
+  logger?.info('Starting stamp')
 
   const nonce = secureNonce(16)
   /** The proof of the digest with these calendar answers under it, built from nothing. */

@@ -11,6 +11,19 @@ export function copyBytes(value: unknown, what: string): Uint8Array {
   return new Uint8Array(value)
 }
 
+/**
+ * The largest proof `upgrade` and `verify` read. Real proofs are a few kilobytes; the limit keeps
+ * the work a proof from elsewhere can ask for (parsing, requests) bounded. SingleFile uses the same.
+ */
+export const MAX_PROOF_BYTES = 1024 * 1024
+
+/** Why `proof` is too large to be read, if it is. Asked before copying it. */
+export function oversize(proof: unknown): string | undefined {
+  return isBytes(proof) && proof.length > MAX_PROOF_BYTES
+    ? `Proof of ${proof.length} bytes is over the limit of ${MAX_PROOF_BYTES}`
+    : undefined
+}
+
 /** Validates a SHA-256 hash and returns it as a 32-byte Uint8Array. */
 export function validateHash(hash: Uint8Array | string): Uint8Array {
   if (typeof hash === 'string') {

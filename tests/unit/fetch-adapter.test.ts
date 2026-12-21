@@ -175,10 +175,15 @@ describe('executeRequest — the status decides before the body', () => {
   )
 
   it.each([301, 302, 303, 307, 308])(
-    'a %i is refused with its own code, says where it pointed and is not retryable',
+    'a %i is refused with its own code, names the two servers and nothing else the answer says, and is not retryable',
     async (status) => {
       stubFetch(() =>
-        Promise.resolve(new Response(null, { status, headers: { location: '/moved here' } }))
+        Promise.resolve(
+          new Response(null, {
+            status,
+            headers: { location: 'https://user:secret@other.example.com/moved?token=abc#x' },
+          })
+        )
       )
       const error = await executeRequest({ url: URL, method: 'POST' }, 10).catch((e: unknown) => e)
       expect(error).toBeInstanceOf(NetworkError)
@@ -186,7 +191,7 @@ describe('executeRequest — the status decides before the body', () => {
         code: 'OTS_CLIENT_REDIRECT_REFUSED',
         status,
         retryable: false,
-        message: `${URL} redirects to https://calendar.example.com/moved%20here; redirects are not followed`,
+        message: `${new globalThis.URL(URL).origin} redirects to https://other.example.com; redirects are not followed`,
       })
     }
   )
@@ -197,7 +202,7 @@ describe('executeRequest — the status decides before the body', () => {
     expect(error).toMatchObject({
       code: 'OTS_CLIENT_REDIRECT_REFUSED',
       status: 302,
-      message: `${URL} redirects elsewhere; redirects are not followed`,
+      message: `${new globalThis.URL(URL).origin} redirects elsewhere; redirects are not followed`,
     })
   })
 

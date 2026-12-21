@@ -170,10 +170,12 @@ describe('orchestrateStamp — submissions', () => {
     const net = layer({ [B]: new NetworkError('HTTP 503') })
     await stamp([A, B], net, 1, { logger })
     expect(logger.lines.filter((l) => !l.startsWith('debug'))).toEqual([
-      `info: Starting stamp for ${HASH}`,
+      'info: Starting stamp',
       `info: Submitted to ${A}`,
       `warn: Failed to submit to ${B}: HTTP 503`,
     ])
+    // What was stamped is the caller's to record: no line names the digest, at any level.
+    expect(logger.lines.filter((l) => l.includes(HASH))).toEqual([])
   })
 })
 

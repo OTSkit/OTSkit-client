@@ -17,6 +17,11 @@ export type ClientErrorCode =
   | 'OTS_CLIENT_INVALID_ARGUMENT'
   /** The bytes given as a proof are not a readable .ots file. `cause` is the parser's error. */
   | 'OTS_CLIENT_INVALID_PROOF'
+  /**
+   * The proof is larger than this client reads (1 MiB). Nothing was read: `upgrade` throws it,
+   * `verify` gives it as the code of an `indeterminate` result.
+   */
+  | 'OTS_CLIENT_PROOF_TOO_LARGE'
   /** The request got no response: the name did not resolve or the connection failed. */
   | 'OTS_CLIENT_NETWORK_ERROR'
   /**
@@ -65,6 +70,16 @@ export type ClientErrorCode =
    * again with the same proof cannot help.
    */
   | 'OTS_CLIENT_NO_CALENDAR_TO_ASK'
+  /**
+   * In `failures` of `upgrade`: the proof names a calendar outside the client's list, so it was
+   * not asked. It does not make the call fail.
+   */
+  | 'OTS_CLIENT_CALENDAR_NOT_ALLOWED'
+  /**
+   * In `failures` of `upgrade`: the proof names more calendars than one call asks (16), and this
+   * one was left out. It does not make the call fail.
+   */
+  | 'OTS_CLIENT_TOO_MANY_CALENDARS'
   /** Nothing new came for the proof and at least one calendar failed. See `failures`. */
   | 'OTS_CLIENT_UPGRADE_FAILED'
 

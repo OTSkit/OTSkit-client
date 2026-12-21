@@ -183,7 +183,8 @@ describe('upgrade() cancellation', () => {
       ...[ALICE, BOB].map((url) =>
         http.get(`${url}/timestamp/:hex`, async ({ params }) => {
           seen.push(`${url}/${String(params.hex)}`)
-          arrived()
+          // Both are asked at the same time: wait for the two of them.
+          if (seen.length === 2) arrived()
           await hold
           return body(bitcoinResponseFor(INCOMPLETE_COMMITMENT, BITCOIN_HEIGHT))
         })
@@ -206,9 +207,9 @@ describe('upgrade() cancellation', () => {
 
     // The caller stopped the round: that is what the rejection says, not a calendar failure.
     expect(await upgrading).toMatchObject(ABORTED)
-    // Alice was in flight; Bob is not asked.
+    // Both calendars were in flight: they are asked at the same time.
     const hex = Buffer.from(INCOMPLETE_COMMITMENT).toString('hex')
-    expect(calendars.seen).toEqual([`${ALICE}/${hex}`])
+    expect([...calendars.seen].sort()).toEqual([`${ALICE}/${hex}`, `${BOB}/${hex}`])
   })
 
   it('a signal aborted beforehand reaches no calendar', async () => {

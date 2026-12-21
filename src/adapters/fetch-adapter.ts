@@ -104,24 +104,31 @@ async function readResponseBody(response: Response, maxBytes: number): Promise<U
 // The statuses the Fetch standard calls redirects; 304 is not one of them.
 export const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 
+/** The scheme, host and port of a URL: what names a server, and nothing a path or query may carry. */
+function serverOf(url: string, base?: string): string | undefined {
+  try {
+    const { origin } = new URL(url, base)
+    return origin === 'null' ? undefined : origin
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * A redirect is refused, never followed: the destination was checked before the request and the
  * new one was not. It gets its own error so that it does not look like a server that is down.
+ * The message names the two servers only: the request path holds the commitment, and the
+ * Location is whatever the server chose to send.
  */
 export function redirectRefused(
   url: string,
   status: number,
   location: string | null | undefined
 ): NetworkError {
-  let target = 'elsewhere'
-  if (location != null) {
-    try {
-      target = `to ${new URL(location, url).href}`
-    } catch {
-      // An unparseable Location is not worth quoting.
-    }
-  }
-  return new NetworkError(`${url} redirects ${target}; redirects are not followed`, {
+  const to = location == null ? undefined : serverOf(location, url)
+  const target = to === undefined ? 'elsewhere' : `to ${to}`
+  const from = serverOf(url) ?? 'The server'
+  return new NetworkError(`${from} redirects ${target}; redirects are not followed`, {
     code: 'OTS_CLIENT_REDIRECT_REFUSED',
     retryable: false,
     // A browser hides the status of a redirect it was told not to follow.

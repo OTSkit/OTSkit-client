@@ -216,9 +216,10 @@ describe('nodeTransport — what is sent and what comes back', () => {
   })
 
   it.each([301, 302, 303, 307, 308])(
-    'a %i is refused, never followed, and names where it points',
+    'a %i is refused, never followed, and names the two servers and nothing else the answer says',
     async (status) => {
-      handler = (_req, res) => res.writeHead(status, { Location: '/elsewhere' }).end()
+      handler = (_req, res) =>
+        res.writeHead(status, { Location: 'https://user:secret@other.example/elsewhere?t=1' }).end()
       await expect(
         send({ url: at('/digest'), method: 'POST', body: new Uint8Array(1) }, 100)
       ).rejects.toMatchObject({
@@ -226,7 +227,7 @@ describe('nodeTransport — what is sent and what comes back', () => {
         code: 'OTS_CLIENT_REDIRECT_REFUSED',
         status,
         retryable: false,
-        message: `${at('/digest')} redirects to http://calendar.test:${port}/elsewhere; redirects are not followed`,
+        message: `http://calendar.test:${port} redirects to https://other.example; redirects are not followed`,
       })
       expect(received).toHaveLength(1)
     }
@@ -235,7 +236,7 @@ describe('nodeTransport — what is sent and what comes back', () => {
   it('a redirect without a Location is refused all the same', async () => {
     handler = (_req, res) => res.writeHead(302).end()
     await expect(send({ url: at('/'), method: 'GET' }, 100)).rejects.toThrow(
-      `${at('/')} redirects elsewhere; redirects are not followed`
+      `http://calendar.test:${port} redirects elsewhere; redirects are not followed`
     )
   })
 

@@ -19,6 +19,11 @@ type ClientErrorCode =
 'OTS_CLIENT_INVALID_ARGUMENT'
 /** The bytes given as a proof are not a readable .ots file. `cause` is the parser's error. */
  | 'OTS_CLIENT_INVALID_PROOF'
+/**
+ * The proof is larger than this client reads (1 MiB). Nothing was read: `upgrade` throws it,
+ * `verify` gives it as the code of an `indeterminate` result.
+ */
+ | 'OTS_CLIENT_PROOF_TOO_LARGE'
 /** The request got no response: the name did not resolve or the connection failed. */
  | 'OTS_CLIENT_NETWORK_ERROR'
 /**
@@ -67,6 +72,16 @@ type ClientErrorCode =
  * again with the same proof cannot help.
  */
  | 'OTS_CLIENT_NO_CALENDAR_TO_ASK'
+/**
+ * In `failures` of `upgrade`: the proof names a calendar outside the client's list, so it was
+ * not asked. It does not make the call fail.
+ */
+ | 'OTS_CLIENT_CALENDAR_NOT_ALLOWED'
+/**
+ * In `failures` of `upgrade`: the proof names more calendars than one call asks (16), and this
+ * one was left out. It does not make the call fail.
+ */
+ | 'OTS_CLIENT_TOO_MANY_CALENDARS'
 /** Nothing new came for the proof and at least one calendar failed. See `failures`. */
  | 'OTS_CLIENT_UPGRADE_FAILED';
 /** What every error of this SDK accepts besides its message. */
@@ -434,7 +449,12 @@ type DeepReadonly<T> = {
 declare const DEFAULT_CALENDARS: readonly string[];
 /** Default resilience configuration. Read-only at every level (Object.freeze is shallow). */
 declare const DEFAULT_RESILIENCE: DeepReadonly<ResilienceOptions>;
-/** A calendar named by the proof that could not be asked, or whose answer could not be used. */
+/**
+ * A calendar named by the proof that was not asked, could not be asked, or whose answer could not
+ * be used. Three codes say a calendar was not heard, without the call failing for it:
+ * `OTS_CLIENT_CALENDAR_NOT_ALLOWED` (outside the client's list), `OTS_CLIENT_TOO_MANY_CALENDARS`
+ * (past the 16 one call asks) and, in a browser, `OTS_CLIENT_ANSWER_UNREADABLE`.
+ */
 interface UpgradeFailure {
     /** The calendar URL as the proof names it. */
     calendar: string;
@@ -455,7 +475,10 @@ interface UpgradeResult<Bytes extends Uint8Array = Uint8Array> {
     complete: boolean;
     /** This round added something to the proof. It can be `true` without `complete`. */
     changed: boolean;
-    /** Calendars that failed in a round that still got something from another one. */
+    /**
+     * Calendars the proof names that failed or were not asked, in a round that did not reject.
+     * Not empty does not mean something went wrong: see the codes in `UpgradeFailure`.
+     */
     failures: readonly UpgradeFailure[];
 }
 
@@ -517,7 +540,9 @@ declare class OpenTimestampsClient {
      */
     stamp(hash: Uint8Array | string, options?: OperationOptions): Promise<Buffer>;
     /**
-     * Ask, once, the calendars a proof without Bitcoin names for what they have, and merge it.
+     * Ask, once and at the same time, the calendars a proof without Bitcoin names for what they
+     * have, and merge it. One call asks 16 calendars at most, each once per commitment; a proof of
+     * more than 1 MiB is not read.
      *
      * "Not yet" is not an error: when every calendar answers and none has anything new, the
      * result is the same proof with `complete: false` and `changed: false`. Ask again later
@@ -529,10 +554,10 @@ declare class OpenTimestampsClient {
      *   this round added anything (`changed`) and the calendars that failed (`failures`).
      *   `complete` is not a verification: only verify() checks the attestation against the chain.
      *
-     * @throws {ValidationError} If the proof format is invalid
+     * @throws {ValidationError} If the proof format is invalid, or `OTS_CLIENT_PROOF_TOO_LARGE`
      * @throws {UpgradeError} `OTS_CLIENT_UPGRADE_FAILED` when nothing new came and at least one
-     *   calendar failed (see `failures`); `OTS_CLIENT_NO_CALENDAR_TO_ASK` when the proof names no
-     *   calendar this client may ask
+     *   calendar that was asked failed (see `failures`); `OTS_CLIENT_NO_CALENDAR_TO_ASK` when the
+     *   proof names no calendar this client may ask
      * @throws {AbortError} `OTS_CLIENT_ABORTED` if the signal aborts the round
      *
      * @example

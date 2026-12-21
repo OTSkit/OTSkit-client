@@ -13,7 +13,7 @@ import {
   FetchResponse,
   Transport,
 } from '../adapters/fetch-adapter.js'
-import { NetworkError } from '../errors.js'
+import { NetworkError, OpenTimestampsClientError } from '../errors.js'
 
 /**
  * How the SDK names itself to calendars and explorers from Node, as the reference clients do
@@ -110,7 +110,9 @@ export class ResilientNetworkLayer {
         if (!response.ok) {
           const { status, retryAfterMs } = response
           const retryable = RETRYABLE_STATUSES.has(status)
-          throw new NetworkError(`HTTP ${status}: ${response.statusText}`, {
+          // The status alone: the words next to it are the server's, and would go as they
+          // came into messages and logs.
+          throw new NetworkError(`HTTP ${status}`, {
             code: 'OTS_CLIENT_HTTP_ERROR',
             status,
             retryable,
@@ -136,8 +138,12 @@ export class ResilientNetworkLayer {
         return read ? read(response) : response
       })
     } catch (error) {
-      const elapsed = Date.now() - startTime
-      this.logger?.error(`Request to ${calendarUrl} failed after ${elapsed}ms`, error)
+      // At debug and by code: whether it is a problem ("not yet" is a 404) is for the operation
+      // that asked to say, and the error itself goes to the caller, not to the log.
+      const code = error instanceof OpenTimestampsClientError ? error.code : 'unknown error'
+      this.logger?.debug(
+        `Request to ${calendarUrl} failed after ${Date.now() - startTime}ms (${code})`
+      )
       throw error
     } finally {
       totalController.abort(new Error('Request complete'))

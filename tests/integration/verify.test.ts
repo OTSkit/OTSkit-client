@@ -493,6 +493,19 @@ describe('verify() — arguments and logging', () => {
     expect(requests).toEqual([])
   })
 
+  it('gives no verdict on a proof of more than 1 MiB: indeterminate, nothing read; 1 MiB is read', async () => {
+    const result = await client().verify(new Uint8Array(1024 * 1024 + 1))
+    expect(result).toEqual({
+      status: 'indeterminate',
+      code: 'OTS_CLIENT_PROOF_TOO_LARGE',
+      reason: 'Proof of 1048577 bytes is over the limit of 1048576',
+    })
+    expect(await client().verify(new Uint8Array(1024 * 1024))).toMatchObject({
+      status: 'invalid',
+      code: 'OTS_CLIENT_INVALID_PROOF',
+    })
+  })
+
   it('throws ValidationError for an original hash that is not a hash', async () => {
     await expect(client().verify(complete(), 'not-a-hex-string')).rejects.toThrow(
       'Hash must be a 64-character hex string (SHA-256)'

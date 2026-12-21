@@ -68,6 +68,33 @@ describe('EsploraClient.blockHash', () => {
     await expect(newClient().blockHash(HEIGHT)).rejects.toBeInstanceOf(SizeLimitExceededError)
   })
 
+  it.each([
+    [
+      'blockHash',
+      (c: ReturnType<typeof newClient>) => c.blockHash(HEIGHT),
+      `block-height/${HEIGHT}`,
+    ],
+    [
+      'rawBlockHeader',
+      (c: ReturnType<typeof newClient>) => c.rawBlockHeader(BLOCKHASH),
+      `block/${BLOCKHASH}/header`,
+    ],
+  ])(
+    '%s is never read past the limit of the explorer, however high resilience.maxResponseBytes is',
+    async (_name, ask, path) => {
+      server.use(
+        http.get(`${PUBLIC_ESPLORA_URL}/${path}`, () =>
+          HttpResponse.text('x'.repeat(MAX_ESPLORA_RESPONSE_SIZE + 1))
+        )
+      )
+      const raised = esploraOver(new ResilientNetworkLayer({ maxResponseBytes: 10_000_000 }))
+      await expect(ask(raised)).rejects.toMatchObject({
+        name: 'SizeLimitExceededError',
+        maxBytes: MAX_ESPLORA_RESPONSE_SIZE,
+      })
+    }
+  )
+
   it('404 from the explorer → NetworkError (not a silent EsploraResponseError)', async () => {
     server.use(
       http.get(

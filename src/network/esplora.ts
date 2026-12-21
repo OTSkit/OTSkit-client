@@ -128,6 +128,7 @@ export class EsploraClient {
           url: `${this.#url}/block-height/${height}`,
           method: 'GET',
           headers: { Accept: 'text/plain' },
+          maxResponseBytes: MAX_ESPLORA_RESPONSE_SIZE,
         },
         signal,
         (response) => {
@@ -167,6 +168,7 @@ export class EsploraClient {
         url: `${this.#url}/block/${hash}/header`,
         method: 'GET',
         headers: { Accept: 'text/plain' },
+        maxResponseBytes: MAX_ESPLORA_RESPONSE_SIZE,
       },
       signal,
       (response) => this.#readHeader(response, hash)
@@ -202,7 +204,7 @@ export class EsploraClient {
     return data
   }
 
-  /** Decodes the body of a 200 as text, enforcing the size limit (fail-closed). */
+  /** Decodes the body of a 200 as text. Its size was limited while it was read. */
   #decode({ status, data }: FetchResponse): string {
     // Any other success means something else (partial content, changed by a proxy).
     if (status !== 200) {
@@ -211,11 +213,6 @@ export class EsploraClient {
         status,
         retryable: false,
       })
-    }
-    if (data.length > MAX_ESPLORA_RESPONSE_SIZE) {
-      throw new EsploraResponseError(
-        `esplora response of ${data.length} bytes exceeds limit ${MAX_ESPLORA_RESPONSE_SIZE}`
-      )
     }
     // fatal: true — the Esplora API is pure ASCII; non-UTF-8 bytes indicate a corrupted
     // or compromised response. Explicit fail-closed behavior.

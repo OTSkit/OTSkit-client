@@ -322,3 +322,41 @@ describe('CircuitBreaker — reset and disabled', () => {
     expect(cb.getState(KEY)).toBeUndefined()
   })
 })
+
+describe('CircuitBreaker — which server a key names, and how many are remembered', () => {
+  it.each([`${KEY}/`, `${KEY}//`, 'HTTPS://Calendar.Example.COM', `${KEY}:443`])(
+    '%s is the circuit of the same server',
+    async (alias) => {
+      const cb = breaker()
+      await failTimes(cb, 2)
+      await failTimes(cb, 1, alias)
+      expect(cb.getState(KEY)).toBe(CircuitState.OPEN)
+      expect(cb.getState(alias)).toBe(CircuitState.OPEN)
+      cb.reset(alias)
+      expect(cb.getState(KEY)).toBeUndefined()
+    }
+  )
+
+  it('another path on the same host is another server', async () => {
+    const cb = breaker()
+    await failTimes(cb, 3, `${KEY}/a`)
+    expect(cb.getState(`${KEY}/b`)).toBeUndefined()
+  })
+
+  it('a key that is not a URL names itself', async () => {
+    const cb = breaker()
+    await failTimes(cb, 3, 'not a url')
+    expect(cb.getState('not a url')).toBe(CircuitState.OPEN)
+  })
+
+  it('remembers 256 servers: the next one takes the place of the one seen first', async () => {
+    const cb = breaker()
+    const server = (i: number) => `https://s${i}.example.com`
+    for (let i = 0; i < 256; i++) await failTimes(cb, 3, server(i))
+    expect(cb.getState(server(0))).toBe(CircuitState.OPEN)
+    await failTimes(cb, 1, server(256))
+    expect(cb.getState(server(0))).toBeUndefined()
+    expect(cb.getState(server(1))).toBe(CircuitState.OPEN)
+    expect(cb.getState(server(256))).toBe(CircuitState.CLOSED)
+  })
+})

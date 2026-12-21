@@ -329,11 +329,12 @@ describe('CalendarClient.getTimestamp', () => {
     })
   })
 
-  it('logs the query at debug', async () => {
+  it('logs the query at debug, naming the calendar and not the commitment', async () => {
     server.use(timestampEndpoint())
     const logger = recordingLogger()
     await newClient(CAL, logger).getTimestamp(DIGEST)
-    expect(logger.lines).toContain(`debug: Querying ${CAL}/timestamp/${DIGEST_HEX}`)
+    expect(logger.lines).toContain(`debug: Querying ${CAL}`)
+    expect(logger.lines.filter((l) => l.includes(DIGEST_HEX))).toEqual([])
   })
 })
 

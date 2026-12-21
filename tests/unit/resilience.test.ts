@@ -65,16 +65,16 @@ describe('ResilientNetworkLayer — HTTP status', () => {
   })
 
   it.each([399, 400, 404, 499, 501, 505])(
-    '%d fails at once, is never retried and carries the status',
+    '%d fails at once, is never retried and carries the status, not the words the server put next to it',
     async (code) => {
-      const fetch = stubFetch(() => status(code, 'Nope'))
+      const fetch = stubFetch(() => status(code, 'Nope user=admin logged in'))
       const { error } = await settle(
         new ResilientNetworkLayer(constantRetries(3)).request(CAL, REQUEST)
       )
       expect(error).toBeInstanceOf(NetworkError)
       expect(error).toMatchObject({
         code: 'OTS_CLIENT_HTTP_ERROR',
-        message: `HTTP ${code}: Nope`,
+        message: `HTTP ${code}`,
         status: code,
         retryable: false,
       })
@@ -92,7 +92,7 @@ describe('ResilientNetworkLayer — HTTP status', () => {
       expect(error).toBeInstanceOf(NetworkError)
       expect(error).toMatchObject({
         code: 'OTS_CLIENT_HTTP_ERROR',
-        message: `HTTP ${code}: Later`,
+        message: `HTTP ${code}`,
         status: code,
         retryable: true,
       })
@@ -643,11 +643,15 @@ describe('ResilientNetworkLayer — logging', () => {
     expect(log.error).not.toHaveBeenCalled()
   })
 
-  it('logs the elapsed time and the error of a failure at error', async () => {
+  it("logs the elapsed time and the code of a failure at debug: whether it matters is the caller's to say", async () => {
     stubFetch(answerAfter(40, 503))
     const log = logger()
-    const { error } = await settle(new ResilientNetworkLayer(noRetries, log).request(CAL, REQUEST))
+    await settle(new ResilientNetworkLayer(noRetries, log).request(CAL, REQUEST))
     expect(log.debug).not.toHaveBeenCalledWith(expect.stringContaining('succeeded'))
-    expect(log.error).toHaveBeenCalledExactlyOnceWith(`Request to ${CAL} failed after 40ms`, error)
+    expect(log.debug).toHaveBeenCalledWith(
+      `Request to ${CAL} failed after 40ms (OTS_CLIENT_HTTP_ERROR)`
+    )
+    expect(log.warn).not.toHaveBeenCalled()
+    expect(log.error).not.toHaveBeenCalled()
   })
 })

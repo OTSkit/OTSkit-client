@@ -294,7 +294,12 @@ export const DEFAULT_RESILIENCE: DeepReadonly<ResilienceOptions> = Object.freeze
   }),
 })
 
-/** A calendar named by the proof that could not be asked, or whose answer could not be used. */
+/**
+ * A calendar named by the proof that was not asked, could not be asked, or whose answer could not
+ * be used. Three codes say a calendar was not heard, without the call failing for it:
+ * `OTS_CLIENT_CALENDAR_NOT_ALLOWED` (outside the client's list), `OTS_CLIENT_TOO_MANY_CALENDARS`
+ * (past the 16 one call asks) and, in a browser, `OTS_CLIENT_ANSWER_UNREADABLE`.
+ */
 export interface UpgradeFailure {
   /** The calendar URL as the proof names it. */
   calendar: string
@@ -316,6 +321,9 @@ export interface UpgradeResult<Bytes extends Uint8Array = Uint8Array> {
   complete: boolean
   /** This round added something to the proof. It can be `true` without `complete`. */
   changed: boolean
-  /** Calendars that failed in a round that still got something from another one. */
+  /**
+   * Calendars the proof names that failed or were not asked, in a round that did not reject.
+   * Not empty does not mean something went wrong: see the codes in `UpgradeFailure`.
+   */
   failures: readonly UpgradeFailure[]
 }

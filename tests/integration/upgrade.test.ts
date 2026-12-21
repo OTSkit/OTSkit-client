@@ -129,8 +129,8 @@ describe('upgrade() - Integration', () => {
     expect((error as Error).message).not.toMatch(/mined|confirmed/)
     expect(requests).toEqual([queryOf(ALICE), queryOf(BOB)])
     expect(logger.lines.filter((l) => l.startsWith('warn'))).toEqual([
-      `warn: Failed to query ${ALICE}: HTTP 503: Service Unavailable`,
-      `warn: Failed to query ${BOB}: HTTP 503: Service Unavailable`,
+      `warn: Failed to query ${ALICE}: HTTP 503`,
+      `warn: Failed to query ${BOB}: HTTP 503`,
     ])
   })
 
@@ -194,7 +194,8 @@ describe('upgrade() - Integration', () => {
       resilience: { retries: { backoff: { initialDelayMs: 0 } } },
     }).upgrade(incomplete())
     expect(result).toMatchObject({ complete: true, changed: true, failures: [] })
-    expect(requests).toEqual([queryOf(ALICE), queryOf(ALICE), queryOf(BOB)])
+    // Both are asked at once; Alice is asked a second time.
+    expect([...requests].sort()).toEqual([queryOf(ALICE), queryOf(ALICE), queryOf(BOB)])
   })
 
   it('does not wait longer than the request may last: the failure says how long the calendar asked for', async () => {
@@ -286,7 +287,7 @@ describe('upgrade() - Integration', () => {
     expect(describeProof(result.proof)).toEqual(UPGRADED)
     expect(result.failures).toEqual([])
     expect(logger.lines).toContain(`debug: Calendar ${ALICE} has not confirmed yet`)
-    expect(logger.lines.filter((l) => l.startsWith('warn'))).toEqual([])
+    expect(logger.lines.filter((l) => /^(warn|error)/.test(l))).toEqual([])
   })
 
   it('throws ValidationError, with the parser error as cause, for bytes that are not a proof', async () => {
@@ -296,6 +297,21 @@ describe('upgrade() - Integration', () => {
     expect(error).toBeInstanceOf(ValidationError)
     expect(error).toHaveProperty('code', 'OTS_CLIENT_INVALID_PROOF')
     expect((error as ValidationError).cause).toBeInstanceOf(Error)
+  })
+
+  it('rejects a proof of more than 1 MiB before reading it; one of exactly 1 MiB is read', async () => {
+    const tooLarge = await client()
+      .upgrade(new Uint8Array(1024 * 1024 + 1))
+      .catch((e: unknown) => e)
+    expect(tooLarge).toBeInstanceOf(ValidationError)
+    expect(tooLarge).toMatchObject({
+      code: 'OTS_CLIENT_PROOF_TOO_LARGE',
+      message: 'Proof of 1048577 bytes is over the limit of 1048576',
+    })
+    // At the limit the bytes reach the parser, which says they are not a proof.
+    await expect(client().upgrade(new Uint8Array(1024 * 1024))).rejects.toMatchObject({
+      code: 'OTS_CLIENT_INVALID_PROOF',
+    })
   })
 
   it('never queries a pending attestation outside the allowlist', async () => {
@@ -308,10 +324,22 @@ describe('upgrade() - Integration', () => {
       .upgrade(Buffer.from(dtf.serializeToBytes()))
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(UpgradeError)
-    expect(error).toMatchObject({ code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK', failures: [] })
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK',
+      failures: [
+        {
+          calendar: 'https://evil.example.com',
+          error: {
+            name: 'ValidationError',
+            code: 'OTS_CLIENT_CALENDAR_NOT_ALLOWED',
+            message: 'the calendar is not in the list this client may ask',
+          },
+        },
+      ],
+    })
     expect(requests).toEqual([])
     expect(logger.lines).toContain(
-      'warn: Ignoring attestation from non-whitelisted calendar https://evil.example.com'
+      'warn: Not asking https://evil.example.com: the calendar is not in the list this client may ask'
     )
   })
 
@@ -324,7 +352,17 @@ describe('upgrade() - Integration', () => {
     const result = await new OpenTimestampsClient({ calendars: [ALICE, BOB] }).upgrade(
       Buffer.from(dtf.serializeToBytes())
     )
-    expect(result).toMatchObject({ complete: false, changed: false, failures: [] })
+    // The calendar that was not asked is listed, and does not turn "not yet" into a failed call.
+    expect(result).toMatchObject({
+      complete: false,
+      changed: false,
+      failures: [
+        {
+          calendar: 'https://evil.example.com',
+          error: { code: 'OTS_CLIENT_CALENDAR_NOT_ALLOWED' },
+        },
+      ],
+    })
   })
 
   it('queries the pending attestation that sits next to one of an unknown kind', async () => {
@@ -429,6 +467,75 @@ describe('upgrade() - Integration', () => {
         `pending ${ALICE}`,
         'unknown',
       ])
+    })
+
+    it('asks once for a calendar and commitment the proof names twice, and gives the answer to both nodes', async () => {
+      const dtf = proofOver(0x31)
+      const twoSteps = dtf.timestamp
+        .add(new OpAppend(new Uint8Array([0xaa])))
+        .add(new OpAppend(new Uint8Array([0xbb])))
+      const oneStep = dtf.timestamp.add(new OpAppend(new Uint8Array([0xaa, 0xbb])))
+      twoSteps.addAttestation(makePending(ALICE))
+      // The same calendar, written with a slash at the end.
+      oneStep.addAttestation(makePending(`${ALICE}/`))
+      const commitment = oneStep.getDigest()
+      server.use(confirmsFor(ALICE, commitment))
+      const requests = recordRequests()
+      const result = await client().upgrade(bytesOf(dtf))
+      expect(requests).toEqual([queryOf(ALICE, hexOf(commitment))])
+      expect(describeProof(result.proof).attestations).toEqual([
+        `bitcoin ${BITCOIN_HEIGHT}`,
+        `bitcoin ${BITCOIN_HEIGHT}`,
+        `pending ${ALICE}`,
+        `pending ${ALICE}/`,
+      ])
+    })
+
+    it('asks 16 calendars at most in one call: one left out is listed once, and the call does not fail for it', async () => {
+      const dtf = proofOver(0x32)
+      const commitments = Array.from({ length: 18 }, (_, i) => {
+        const node = dtf.timestamp.add(new OpAppend(new Uint8Array([i + 1])))
+        node.addAttestation(makePending(ALICE))
+        return hexOf(node.getDigest())
+      })
+      server.use(answers(ALICE, 404))
+      const requests = recordRequests()
+      const result = await client().upgrade(bytesOf(dtf))
+      expect([...requests].sort()).toEqual(
+        commitments
+          .slice(0, 16)
+          .map((hex) => queryOf(ALICE, hex))
+          .sort()
+      )
+      expect(result).toMatchObject({ complete: false, changed: false })
+      expect(result.failures).toMatchObject([
+        {
+          calendar: ALICE,
+          error: {
+            name: 'ValidationError',
+            code: 'OTS_CLIENT_TOO_MANY_CALENDARS',
+            message: 'the proof names more than 16 calendars to ask; this one was left out',
+          },
+        },
+      ])
+    })
+
+    it('asks the calendars at the same time: one that is slow does not hold back the next', async () => {
+      let bobAsked!: () => void
+      const bobWasAsked = new Promise<void>((resolve) => (bobAsked = resolve))
+      server.use(
+        // Alice only answers once Bob has been asked.
+        http.get(`${ALICE}/timestamp/:hex`, async () => {
+          await bobWasAsked
+          return new HttpResponse(null, { status: 404 })
+        }),
+        http.get(`${BOB}/timestamp/:hex`, () => {
+          bobAsked()
+          return new HttpResponse(null, { status: 404 })
+        })
+      )
+      const result = await client().upgrade(incomplete())
+      expect(result).toMatchObject({ complete: false, changed: false, failures: [] })
     })
 
     it('keeps a pending attestation that arrives in a response for the next call instead of following it', async () => {

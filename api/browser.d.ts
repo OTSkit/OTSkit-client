@@ -16,6 +16,11 @@ type ClientErrorCode =
 'OTS_CLIENT_INVALID_ARGUMENT'
 /** The bytes given as a proof are not a readable .ots file. `cause` is the parser's error. */
  | 'OTS_CLIENT_INVALID_PROOF'
+/**
+ * The proof is larger than this client reads (1 MiB). Nothing was read: `upgrade` throws it,
+ * `verify` gives it as the code of an `indeterminate` result.
+ */
+ | 'OTS_CLIENT_PROOF_TOO_LARGE'
 /** The request got no response: the name did not resolve or the connection failed. */
  | 'OTS_CLIENT_NETWORK_ERROR'
 /**
@@ -64,6 +69,16 @@ type ClientErrorCode =
  * again with the same proof cannot help.
  */
  | 'OTS_CLIENT_NO_CALENDAR_TO_ASK'
+/**
+ * In `failures` of `upgrade`: the proof names a calendar outside the client's list, so it was
+ * not asked. It does not make the call fail.
+ */
+ | 'OTS_CLIENT_CALENDAR_NOT_ALLOWED'
+/**
+ * In `failures` of `upgrade`: the proof names more calendars than one call asks (16), and this
+ * one was left out. It does not make the call fail.
+ */
+ | 'OTS_CLIENT_TOO_MANY_CALENDARS'
 /** Nothing new came for the proof and at least one calendar failed. See `failures`. */
  | 'OTS_CLIENT_UPGRADE_FAILED';
 /** What every error of this SDK accepts besides its message. */
@@ -202,7 +217,12 @@ interface OperationOptions {
      */
     signal?: AbortSignal;
 }
-/** A calendar named by the proof that could not be asked, or whose answer could not be used. */
+/**
+ * A calendar named by the proof that was not asked, could not be asked, or whose answer could not
+ * be used. Three codes say a calendar was not heard, without the call failing for it:
+ * `OTS_CLIENT_CALENDAR_NOT_ALLOWED` (outside the client's list), `OTS_CLIENT_TOO_MANY_CALENDARS`
+ * (past the 16 one call asks) and, in a browser, `OTS_CLIENT_ANSWER_UNREADABLE`.
+ */
 interface UpgradeFailure {
     /** The calendar URL as the proof names it. */
     calendar: string;
@@ -223,7 +243,10 @@ interface UpgradeResult<Bytes extends Uint8Array = Uint8Array> {
     complete: boolean;
     /** This round added something to the proof. It can be `true` without `complete`. */
     changed: boolean;
-    /** Calendars that failed in a round that still got something from another one. */
+    /**
+     * Calendars the proof names that failed or were not asked, in a round that did not reject.
+     * Not empty does not mean something went wrong: see the codes in `UpgradeFailure`.
+     */
     failures: readonly UpgradeFailure[];
 }
 

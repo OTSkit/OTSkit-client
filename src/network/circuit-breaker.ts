@@ -35,6 +35,25 @@ function outcomeOf(error: unknown): Outcome {
   return answered ? 'alive' : 'failed'
 }
 
+/**
+ * How many servers are remembered. Whoever names servers (a list of calendars, the proofs given
+ * to `upgrade`) cannot make the state grow past this: the one seen first makes room.
+ */
+const MAX_CIRCUITS = 256
+
+/**
+ * The server a key names: the same for the spellings of one base URL (letter case of the host,
+ * default port, slashes at the end). A key that is not a URL names itself.
+ */
+function serverOf(key: string): string {
+  try {
+    const { origin, pathname } = new URL(key)
+    return origin === 'null' ? key : origin + pathname.replace(/\/+$/, '')
+  } catch {
+    return key
+  }
+}
+
 export class CircuitBreaker {
   private readonly circuits = new Map<string, Circuit>()
 
@@ -52,8 +71,13 @@ export class CircuitBreaker {
       return fn()
     }
 
-    let circuit = this.circuits.get(key)
+    const server = serverOf(key)
+    let circuit = this.circuits.get(server)
     if (!circuit) {
+      if (this.circuits.size >= MAX_CIRCUITS) {
+        // A Map keeps the order of insertion: the first key is the oldest circuit.
+        this.circuits.delete(this.circuits.keys().next().value!)
+      }
       circuit = {
         state: CircuitState.CLOSED,
         consecutiveFailures: 0,
@@ -61,7 +85,7 @@ export class CircuitBreaker {
         probing: false,
         generation: 0,
       }
-      this.circuits.set(key, circuit)
+      this.circuits.set(server, circuit)
     }
 
     if (circuit.state === CircuitState.OPEN) {
@@ -88,7 +112,7 @@ export class CircuitBreaker {
       throw error
     } finally {
       // A request admitted before the circuit opened, or before reset(), decides nothing now.
-      if (circuit.generation === generation && this.circuits.get(key) === circuit) {
+      if (circuit.generation === generation && this.circuits.get(server) === circuit) {
         this.settle(key, circuit, outcome)
       }
     }
@@ -127,12 +151,12 @@ export class CircuitBreaker {
 
   /** Get current state for debugging/monitoring */
   getState(key: string): CircuitState | undefined {
-    return this.circuits.get(key)?.state
+    return this.circuits.get(serverOf(key))?.state
   }
 
   /** Reset a specific circuit */
   reset(key: string): void {
-    this.circuits.delete(key)
+    this.circuits.delete(serverOf(key))
   }
 
   /** Reset all circuits */

@@ -9,7 +9,7 @@ import { ResilientNetworkLayer } from '../network/resilience.js'
 import { WITNESS_ESPLORA_URL, checkAttestation, esploraOver } from '../network/esplora.js'
 import { NetworkError, interruption } from '../errors.js'
 import { Logger, VerificationResult } from '../types.js'
-import { copyBytes, validateHash } from './shared.js'
+import { copyBytes, oversize, validateHash } from './shared.js'
 import { bytesToHex } from '../utils/hex.js'
 
 /** Maximum number of Bitcoin attestations to verify per proof. */
@@ -30,10 +30,16 @@ export async function orchestrateVerify(
   esploraUrl?: string
 ): Promise<VerificationResult> {
   // Arguments first, so a wrong call is never reported as a bad file or a failed verification.
-  const proofBytes = copyBytes(proof, 'Proof')
+  const tooLarge = oversize(proof)
+  const proofBytes = tooLarge === undefined ? copyBytes(proof, 'Proof') : new Uint8Array(0)
   const expected = originalDataHash === undefined ? undefined : validateHash(originalDataHash)
   // A cancelled call gives no verdict, not even one that needs no request.
   if (signal?.aborted) throw interruption(signal)
+
+  // Nothing was read, so nothing is known about the proof.
+  if (tooLarge !== undefined) {
+    return { status: 'indeterminate', code: 'OTS_CLIENT_PROOF_TOO_LARGE', reason: tooLarge }
+  }
 
   // Bytes that are not a proof answer the question verify() is asked: a verdict, not an exception.
   let detached: DetachedTimestampFile

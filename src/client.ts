@@ -157,7 +157,9 @@ export class OpenTimestampsClient {
   }
 
   /**
-   * Ask, once, the calendars a proof without Bitcoin names for what they have, and merge it.
+   * Ask, once and at the same time, the calendars a proof without Bitcoin names for what they
+   * have, and merge it. One call asks 16 calendars at most, each once per commitment; a proof of
+   * more than 1 MiB is not read.
    *
    * "Not yet" is not an error: when every calendar answers and none has anything new, the
    * result is the same proof with `complete: false` and `changed: false`. Ask again later
@@ -169,10 +171,10 @@ export class OpenTimestampsClient {
    *   this round added anything (`changed`) and the calendars that failed (`failures`).
    *   `complete` is not a verification: only verify() checks the attestation against the chain.
    *
-   * @throws {ValidationError} If the proof format is invalid
+   * @throws {ValidationError} If the proof format is invalid, or `OTS_CLIENT_PROOF_TOO_LARGE`
    * @throws {UpgradeError} `OTS_CLIENT_UPGRADE_FAILED` when nothing new came and at least one
-   *   calendar failed (see `failures`); `OTS_CLIENT_NO_CALENDAR_TO_ASK` when the proof names no
-   *   calendar this client may ask
+   *   calendar that was asked failed (see `failures`); `OTS_CLIENT_NO_CALENDAR_TO_ASK` when the
+   *   proof names no calendar this client may ask
    * @throws {AbortError} `OTS_CLIENT_ABORTED` if the signal aborts the round
    *
    * @example

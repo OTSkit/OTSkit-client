@@ -238,6 +238,12 @@ Using `console` directly:
 const client = new OpenTimestampsClient({ logger: console })
 ```
 
+What the log lines hold: the servers contacted, HTTP statuses, error codes, block heights and timings. They never hold the digest you stamp or the commitment a calendar is asked about (record those yourself if you need them), nor any text a server sent: an error message carries the status number only, and a refused redirect names the two servers. `warn` is for an operation that did not do what it was asked; a calendar that answers "not yet" is `debug`. Nothing is logged at `error`.
+
+### Limits
+
+A proof given to `upgrade` or `verify` is read up to 1 MiB (`OTS_CLIENT_PROOF_TOO_LARGE`: `upgrade` throws it, `verify` returns it as `indeterminate`). One `upgrade` call asks 16 calendars at most, all at the same time and each once per commitment; a calendar left out, or one outside the client's list, is in `failures` with `OTS_CLIENT_TOO_MANY_CALENDARS` or `OTS_CLIENT_CALENDAR_NOT_ALLOWED`, and does not make the call fail. No operation has a time limit of its own beyond the per-request ones: pass `AbortSignal.timeout(ms)` as `signal` to bound a whole call.
+
 ### Monitoring circuit breakers
 
 The circuit breaker is off by default; these report `undefined` until it is enabled with
