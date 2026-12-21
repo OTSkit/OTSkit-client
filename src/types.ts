@@ -40,8 +40,14 @@ export interface CircuitBreakerOptions {
 
 /** Network resilience configuration */
 export interface ResilienceOptions {
-  totalTimeoutMs: number
-  connectTimeoutMs: number
+  /**
+   * Time limit of one request to one server, its retries and the waits between them included.
+   * A call makes several requests (one per calendar, up to three per Bitcoin attestation), so
+   * this is not a limit for the call: for that, pass `AbortSignal.timeout(ms)` as `signal`.
+   */
+  requestTimeoutMs: number
+  /** Time limit of each attempt, from sending the request to the last byte of the answer. */
+  attemptTimeoutMs: number
   retries: RetryOptions
   circuitBreaker: CircuitBreakerOptions
   /**
@@ -56,8 +62,10 @@ export interface ResilienceOptions {
  * takes its default from DEFAULT_RESILIENCE.
  */
 export interface ResilienceInput {
-  totalTimeoutMs?: number
-  connectTimeoutMs?: number
+  /** Time limit of one request to one server, retries included. Not a limit for the call. */
+  requestTimeoutMs?: number
+  /** Time limit of each attempt, from sending the request to the last byte of the answer. */
+  attemptTimeoutMs?: number
   retries?: Partial<Omit<RetryOptions, 'backoff'>> & { backoff?: Partial<RetryOptions['backoff']> }
   circuitBreaker?: Partial<CircuitBreakerOptions>
   /**
@@ -88,7 +96,10 @@ export interface ClientOptions {
   /** Optional logger for observability */
   logger?: Logger
 
-  /** Optional AbortSignal to cancel all operations */
+  /**
+   * Cancels every call of this client, in flight or made later: each rejects with `AbortError`
+   * (`OTS_CLIENT_ABORTED`). A call that brings its own signal is cancelled by either.
+   */
   signal?: AbortSignal
 
   /** Minimum successful calendar submissions required (default: 2) */
@@ -118,6 +129,11 @@ export interface ClientOptions {
 
 /** Operation-specific options */
 export interface OperationOptions {
+  /**
+   * Cancels this call: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`), the signal's reason
+   * in `cause`, also when the signal was aborted beforehand. `AbortSignal.timeout(ms)` gives the
+   * whole call a time limit. The client's own signal, if any, still cancels the call too.
+   */
   signal?: AbortSignal
 }
 
@@ -224,8 +240,8 @@ export const DEFAULT_CALENDARS: readonly string[] = Object.freeze([
 
 /** Default resilience configuration. Read-only at every level (Object.freeze is shallow). */
 export const DEFAULT_RESILIENCE: DeepReadonly<ResilienceOptions> = Object.freeze({
-  totalTimeoutMs: 30000,
-  connectTimeoutMs: 5000,
+  requestTimeoutMs: 30000,
+  attemptTimeoutMs: 5000,
   retries: Object.freeze({
     enabled: true,
     maxAttempts: 3,

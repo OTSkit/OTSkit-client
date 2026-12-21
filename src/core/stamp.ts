@@ -7,7 +7,7 @@
 import { DetachedTimestampFile, OpSHA256, OpAppend, makeMerkleTree } from '@otskit/core'
 import { ResilientNetworkLayer } from '../network/resilience.js'
 import { CalendarClient } from '../network/calendar.js'
-import { ValidationError, StampError } from '../errors.js'
+import { ValidationError, StampError, interruption } from '../errors.js'
 import { Logger } from '../types.js'
 import { validateHash, secureNonce } from './shared.js'
 import { bytesToHex } from '../utils/hex.js'
@@ -41,10 +41,14 @@ export async function orchestrateStamp(
       `minimumSuccessfulSubmissions (${minimumSuccessfulSubmissions}) cannot exceed the number of calendars (${calendars.length})`
     )
   }
+  // A wrong call is reported as one even when it is also cancelled; a cancelled call does
+  // nothing else: no DNS lookup, no request.
+  if (signal?.aborted) throw interruption(signal)
   // A calendar that fails validation is never contacted, but it must not sink the others:
   // one unresolvable hostname used to abort the whole stamp even when the rest could have met
   // the threshold. Each rejection still fails closed for that single calendar.
   const validations = await Promise.allSettled(calendars.map((url) => validateCalendarUrl(url)))
+  if (signal?.aborted) throw interruption(signal)
   const usable: string[] = []
   const unusable: Array<{ calendar: string; error: Error }> = []
   validations.forEach((v, i) => {
@@ -80,6 +84,10 @@ export async function orchestrateStamp(
       new CalendarClient(url, networkLayer, logger).submit(merkleTip.getDigest(), signal)
     )
   )
+
+  // The caller gave up: no proof, even if enough calendars had answered by then. They did
+  // receive the digest; nothing can take that back.
+  if (signal?.aborted) throw interruption(signal)
 
   const successful: Array<{ calendar: string }> = []
   const failed: Array<{ calendar: string; error: Error }> = [...unusable]

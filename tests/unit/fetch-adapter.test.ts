@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { executeRequest, createTimeoutController } from '../../src/adapters/fetch-adapter.js'
-import { NetworkError, SizeLimitExceededError } from '../../src/errors.js'
+import { NetworkError, SizeLimitExceededError, TimeoutError } from '../../src/errors.js'
 
 const URL = 'https://calendar.example.com/digest'
 
@@ -32,20 +32,26 @@ const chunked = (...chunks: number[]) =>
   )
 
 describe('createTimeoutController', () => {
-  it('aborts with a Timeout error exactly when the deadline is reached', () => {
+  it('aborts exactly when the limit is reached, with a TimeoutError that names the option', () => {
     vi.useFakeTimers()
-    const controller = createTimeoutController(100)
+    const controller = createTimeoutController(100, 'attemptTimeoutMs')
     vi.advanceTimersByTime(99)
     expect(controller.signal.aborted).toBe(false)
     vi.advanceTimersByTime(1)
     expect(controller.signal.aborted).toBe(true)
-    expect(controller.signal.reason).toEqual(new Error('Timeout'))
+    const reason: unknown = controller.signal.reason
+    expect(reason).toBeInstanceOf(TimeoutError)
+    expect(reason).toMatchObject({
+      name: 'TimeoutError',
+      code: 'OTS_CLIENT_TIMEOUT',
+      message: 'No answer within 100 ms (attemptTimeoutMs)',
+    })
   })
 
   it('aborts with the parent reason as soon as the parent aborts', () => {
     vi.useFakeTimers()
     const parent = new AbortController()
-    const controller = createTimeoutController(100, parent.signal)
+    const controller = createTimeoutController(100, 'attemptTimeoutMs', parent.signal)
     const reason = new Error('caller gave up')
     parent.abort(reason)
     expect(controller.signal.aborted).toBe(true)
@@ -59,7 +65,7 @@ describe('createTimeoutController', () => {
     const reason = new Error('too late')
     parent.abort(reason)
     const listening = vi.spyOn(parent.signal, 'addEventListener')
-    const controller = createTimeoutController(100, parent.signal)
+    const controller = createTimeoutController(100, 'attemptTimeoutMs', parent.signal)
     expect(controller.signal.reason).toBe(reason)
     expect(vi.getTimerCount()).toBe(0)
     expect(listening).not.toHaveBeenCalled()
@@ -70,7 +76,7 @@ describe('createTimeoutController', () => {
     const parent = new AbortController()
     const added = vi.spyOn(parent.signal, 'addEventListener')
     const removed = vi.spyOn(parent.signal, 'removeEventListener')
-    const controller = createTimeoutController(100, parent.signal)
+    const controller = createTimeoutController(100, 'attemptTimeoutMs', parent.signal)
     expect(vi.getTimerCount()).toBe(1)
 
     const done = new Error('Request complete')
@@ -87,14 +93,14 @@ describe('createTimeoutController', () => {
     const parent = new AbortController()
     const added = vi.spyOn(parent.signal, 'addEventListener')
     const removed = vi.spyOn(parent.signal, 'removeEventListener')
-    createTimeoutController(100, parent.signal)
+    createTimeoutController(100, 'attemptTimeoutMs', parent.signal)
     vi.advanceTimersByTime(100)
     expect(removed).toHaveBeenCalledWith('abort', added.mock.calls[0]![1])
   })
 
   it('works without a parent', () => {
     vi.useFakeTimers()
-    const controller = createTimeoutController(100)
+    const controller = createTimeoutController(100, 'attemptTimeoutMs')
     controller.abort(new Error('done'))
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -256,22 +262,37 @@ describe('executeRequest — failures become NetworkError', () => {
     return executeRequest({ url: URL, method: 'GET' }, 10).catch((e: unknown) => e)
   }
 
-  it('an AbortError is reported as "Request aborted", with the cause kept', async () => {
-    const abort = new DOMException('This operation was aborted', 'AbortError')
-    const error = await failing(abort)
-    expect(error).toBeInstanceOf(NetworkError)
-    expect(error).toMatchObject({
-      code: 'OTS_CLIENT_NETWORK_ERROR',
-      message: 'Request aborted',
-      cause: abort,
-    })
+  it('a failure whose text says "timeout" or whose name is AbortError is still a network failure', async () => {
+    // Nobody aborted this request: what the error calls itself decides nothing.
+    for (const thrown of [
+      new Error('connection timeout'),
+      new DOMException('This operation was aborted', 'AbortError'),
+    ]) {
+      const error = await failing(thrown)
+      expect(error).toMatchObject({
+        name: 'NetworkError',
+        code: 'OTS_CLIENT_NETWORK_ERROR',
+        cause: thrown,
+      })
+    }
   })
 
-  it('an error mentioning "timeout" is reported as "Request timeout"', async () => {
-    const timeout = new Error('connection timeout')
-    const error = await failing(timeout)
-    expect(error).toBeInstanceOf(NetworkError)
-    expect(error).toMatchObject({ message: 'Request timeout', cause: timeout })
+  it('once the signal has aborted, its reason decides, whatever fetch rejects with', async () => {
+    // Not every runtime rejects with the reason itself: some give their own AbortError.
+    const generic = new DOMException('The operation was aborted', 'AbortError')
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(generic))
+    const send = (signal: AbortSignal) =>
+      executeRequest({ url: URL, method: 'GET', signal }, 10).catch((e: unknown) => e)
+
+    const limit = new TimeoutError('No answer within 5 ms (attemptTimeoutMs)')
+    expect(await send(AbortSignal.abort(limit))).toBe(limit)
+
+    const reason = new Error('caller gave up')
+    expect(await send(AbortSignal.abort(reason))).toMatchObject({
+      name: 'AbortError',
+      code: 'OTS_CLIENT_ABORTED',
+      cause: reason,
+    })
   })
 
   it('any other Error keeps its message behind a prefix', async () => {
@@ -281,18 +302,12 @@ describe('executeRequest — failures become NetworkError', () => {
     expect(error).toMatchObject({ message: 'Network request failed: fetch failed', cause: refused })
   })
 
-  it('the deadline of createTimeoutController surfaces as "Network request failed: Timeout"', async () => {
-    // The reason is Error('Timeout'), capitalised: it does not match the lowercase "timeout" test.
-    const error = await failing(new Error('Timeout'))
-    expect(error).toMatchObject({ message: 'Network request failed: Timeout' })
-  })
-
-  it('a thrown non-Error is reported as "Unknown network error"', async () => {
+  it('a thrown non-Error keeps its text and stays as the cause', async () => {
     const error = await failing('just a string')
     expect(error).toBeInstanceOf(NetworkError)
     expect(error).toMatchObject({
-      code: 'OTS_CLIENT_NETWORK_ERROR',
-      message: 'Unknown network error',
+      message: 'Network request failed: just a string',
+      cause: 'just a string',
     })
   })
 

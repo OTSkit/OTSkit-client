@@ -20,8 +20,12 @@ type ClientErrorCode =
  | 'OTS_CLIENT_CALENDAR_URL_REJECTED'
 /** The hostname of a calendar URL could not be resolved. */
  | 'OTS_CLIENT_DNS_LOOKUP_FAILED'
-/** The request got no response: connection, abort or time limit. */
+/** The request got no response: the connection failed. */
  | 'OTS_CLIENT_NETWORK_ERROR'
+/** The caller's signal aborted the call. `cause` is the reason the signal gave. */
+ | 'OTS_CLIENT_ABORTED'
+/** A server did not answer within a time limit of this SDK (`resilience.*TimeoutMs`). */
+ | 'OTS_CLIENT_TIMEOUT'
 /** The server answered with an error status, available in `status`. */
  | 'OTS_CLIENT_HTTP_ERROR'
 /** The server answered with a redirect, which is never followed. `status` has it, except in a browser. */
@@ -68,6 +72,15 @@ declare abstract class OpenTimestampsClientError extends Error {
     readonly code: ClientErrorCode;
     constructor(message: string, code: ClientErrorCode, options?: ClientErrorOptions);
 }
+/**
+ * The caller's signal aborted the call. Whatever the signal gave as its reason is in `cause`,
+ * unchanged: the platform's `AbortError` for a plain `abort()`, its `TimeoutError` for
+ * `AbortSignal.timeout()`, or the value passed to `abort(reason)`.
+ */
+declare class AbortError extends OpenTimestampsClientError {
+    readonly name = "AbortError";
+    constructor(reason: unknown);
+}
 /** A wrong argument, option, URL or proof file. */
 declare class ValidationError extends OpenTimestampsClientError {
     readonly name = "ValidationError";
@@ -112,7 +125,7 @@ interface NetworkErrorOptions extends ClientErrorOptions {
     status?: number;
     retryable?: boolean;
 }
-/** Network-related error (timeout, all retries failed, etc.) */
+/** A server could not be reached, or what it answered could not be used. */
 declare class NetworkError extends OpenTimestampsClientError {
     readonly name: string;
     /** HTTP status code when the failure originates from an HTTP response. */
@@ -123,6 +136,14 @@ declare class NetworkError extends OpenTimestampsClientError {
      */
     readonly retryable?: boolean;
     constructor(message: string, options?: NetworkErrorOptions, code?: ClientErrorCode);
+}
+/**
+ * A server did not answer within a time limit of this SDK. The message names the option that
+ * set the limit. A limit the caller sets with its own signal is an `AbortError` instead.
+ */
+declare class TimeoutError extends NetworkError {
+    readonly name = "TimeoutError";
+    constructor(message: string, options?: NetworkErrorOptions);
 }
 /** Circuit breaker is open, request rejected */
 declare class CircuitBreakerError extends NetworkError {
@@ -157,6 +178,15 @@ interface Logger {
     info(message: string, ...args: unknown[]): void;
     warn(message: string, ...args: unknown[]): void;
     error(message: string, ...args: unknown[]): void;
+}
+/** Operation-specific options */
+interface OperationOptions {
+    /**
+     * Cancels this call: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`), the signal's reason
+     * in `cause`, also when the signal was aborted beforehand. `AbortSignal.timeout(ms)` gives the
+     * whole call a time limit. The client's own signal, if any, still cancels the call too.
+     */
+    signal?: AbortSignal;
 }
 /** A calendar named by the proof that could not be asked, or whose answer could not be used. */
 interface UpgradeFailure {
@@ -200,8 +230,11 @@ interface BrowserClientOptions {
 declare class OpenTimestampsBrowserClient {
     #private;
     constructor(options?: BrowserClientOptions);
-    /** hash: 32-byte Uint8Array or 64-char hex. Returns the pending .ots as Uint8Array. */
-    stamp(hash: Uint8Array | string): Promise<Uint8Array>;
+    /**
+     * hash: 32-byte Uint8Array or 64-char hex. Returns the pending .ots as Uint8Array.
+     * `options.signal` cancels the call: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`).
+     */
+    stamp(hash: Uint8Array | string, options?: OperationOptions): Promise<Uint8Array>;
     /**
      * proof: a pending .ots as bytes. Asks, once, the calendars it references (allowlisted) and
      * resolves with the proof to keep, whether it now holds a Bitcoin attestation (`complete`),
@@ -209,9 +242,10 @@ declare class OpenTimestampsBrowserClient {
      * "Not yet" is `complete: false, changed: false`, the normal state until Bitcoin mines the
      * commitment (typically an hour or more after stamping). Throws UpgradeError when nothing new
      * came and a calendar failed, or when the proof names no calendar that may be asked.
+     * `options.signal` cancels the round: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`).
      */
-    upgrade(proof: Uint8Array): Promise<UpgradeResult>;
+    upgrade(proof: Uint8Array, options?: OperationOptions): Promise<UpgradeResult>;
 }
 
-export { BROWSER_CALENDARS, CircuitBreakerError, CommitmentNotFoundError, EsploraResponseError, NetworkError, OpenTimestampsBrowserClient, OpenTimestampsClientError, SizeLimitExceededError, StampError, UpgradeError, ValidationError, bytesToHex, hashBlob, hashBytes };
-export type { BrowserClientOptions, ClientErrorCode, ClientErrorOptions, Logger, NetworkErrorOptions, UpgradeFailure, UpgradeResult };
+export { AbortError, BROWSER_CALENDARS, CircuitBreakerError, CommitmentNotFoundError, EsploraResponseError, NetworkError, OpenTimestampsBrowserClient, OpenTimestampsClientError, SizeLimitExceededError, StampError, TimeoutError, UpgradeError, ValidationError, bytesToHex, hashBlob, hashBytes };
+export type { BrowserClientOptions, ClientErrorCode, ClientErrorOptions, Logger, NetworkErrorOptions, OperationOptions, UpgradeFailure, UpgradeResult };

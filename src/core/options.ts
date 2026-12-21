@@ -16,6 +16,12 @@ const JITTERS: readonly JitterType[] = ['none', 'full', 'equal']
 
 type Bag = Record<string, unknown>
 
+/** The 0.x names of the two time limits, and what each is called now. */
+const RENAMED = [
+  ['totalTimeoutMs', 'requestTimeoutMs'],
+  ['connectTimeoutMs', 'attemptTimeoutMs'],
+] as const
+
 // The rejected value is never put in the message: it may be a Symbol, a secret or megabytes long.
 function reject(path: string, rule: string): never {
   throw new ValidationError(`${path} must be ${rule}`)
@@ -63,6 +69,10 @@ export function resolveResilience(input: unknown): ResilienceOptions {
   const breaker = optionsBag(root.circuitBreaker, 'resilience.circuitBreaker')
   const d = DEFAULT_RESILIENCE
   const count = Number.MAX_SAFE_INTEGER
+  // Unknown keys are ignored, so the 0.x names would silently fall back to the defaults.
+  for (const [old, now] of RENAMED) {
+    if (root[old] !== undefined) reject(`resilience.${old}`, `given as resilience.${now}`)
+  }
 
   const maxResponseBytes = integer(
     root.maxResponseBytes,
@@ -72,19 +82,19 @@ export function resolveResilience(input: unknown): ResilienceOptions {
     0
   )
   return {
-    totalTimeoutMs: integer(
-      root.totalTimeoutMs,
-      'resilience.totalTimeoutMs',
+    requestTimeoutMs: integer(
+      root.requestTimeoutMs,
+      'resilience.requestTimeoutMs',
       1,
       MAX_TIMER_MS,
-      d.totalTimeoutMs
+      d.requestTimeoutMs
     ),
-    connectTimeoutMs: integer(
-      root.connectTimeoutMs,
-      'resilience.connectTimeoutMs',
+    attemptTimeoutMs: integer(
+      root.attemptTimeoutMs,
+      'resilience.attemptTimeoutMs',
       1,
       MAX_TIMER_MS,
-      d.connectTimeoutMs
+      d.attemptTimeoutMs
     ),
     retries: {
       enabled: boolean(retries.enabled, 'resilience.retries.enabled', d.retries.enabled),

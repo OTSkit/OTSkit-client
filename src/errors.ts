@@ -21,8 +21,12 @@ export type ClientErrorCode =
   | 'OTS_CLIENT_CALENDAR_URL_REJECTED'
   /** The hostname of a calendar URL could not be resolved. */
   | 'OTS_CLIENT_DNS_LOOKUP_FAILED'
-  /** The request got no response: connection, abort or time limit. */
+  /** The request got no response: the connection failed. */
   | 'OTS_CLIENT_NETWORK_ERROR'
+  /** The caller's signal aborted the call. `cause` is the reason the signal gave. */
+  | 'OTS_CLIENT_ABORTED'
+  /** A server did not answer within a time limit of this SDK (`resilience.*TimeoutMs`). */
+  | 'OTS_CLIENT_TIMEOUT'
   /** The server answered with an error status, available in `status`. */
   | 'OTS_CLIENT_HTTP_ERROR'
   /** The server answered with a redirect, which is never followed. `status` has it, except in a browser. */
@@ -77,6 +81,19 @@ export abstract class OpenTimestampsClientError extends Error {
   }
 }
 
+/**
+ * The caller's signal aborted the call. Whatever the signal gave as its reason is in `cause`,
+ * unchanged: the platform's `AbortError` for a plain `abort()`, its `TimeoutError` for
+ * `AbortSignal.timeout()`, or the value passed to `abort(reason)`.
+ */
+export class AbortError extends OpenTimestampsClientError {
+  override readonly name = 'AbortError'
+
+  constructor(reason: unknown) {
+    super('The operation was aborted', 'OTS_CLIENT_ABORTED', { cause: reason })
+  }
+}
+
 /** A wrong argument, option, URL or proof file. */
 export class ValidationError extends OpenTimestampsClientError {
   override readonly name = 'ValidationError'
@@ -128,7 +145,7 @@ export interface NetworkErrorOptions extends ClientErrorOptions {
   retryable?: boolean
 }
 
-/** Network-related error (timeout, all retries failed, etc.) */
+/** A server could not be reached, or what it answered could not be used. */
 export class NetworkError extends OpenTimestampsClientError {
   override readonly name: string = 'NetworkError'
   /** HTTP status code when the failure originates from an HTTP response. */
@@ -153,6 +170,27 @@ export class NetworkError extends OpenTimestampsClientError {
 /** True when the error says that repeating the request cannot help. */
 export function isNotRetryable(error: unknown): boolean {
   return error instanceof NetworkError && error.retryable === false
+}
+
+/**
+ * A server did not answer within a time limit of this SDK. The message names the option that
+ * set the limit. A limit the caller sets with its own signal is an `AbortError` instead.
+ */
+export class TimeoutError extends NetworkError {
+  override readonly name = 'TimeoutError'
+
+  constructor(message: string, options?: NetworkErrorOptions) {
+    super(message, options, 'OTS_CLIENT_TIMEOUT')
+  }
+}
+
+/**
+ * What a call ends with once `signal` has aborted: the time limit of this SDK that ran out,
+ * or the caller's abort. Decided by who aborted, never by the text of an error.
+ */
+export function interruption(signal: AbortSignal): AbortError | TimeoutError {
+  const reason: unknown = signal.reason
+  return reason instanceof TimeoutError ? reason : new AbortError(reason)
 }
 
 /** Circuit breaker is open, request rejected */

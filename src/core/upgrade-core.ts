@@ -9,7 +9,7 @@
 import { DetachedTimestampFile, type Timestamp } from '@otskit/core'
 import { ResilientNetworkLayer } from '../network/resilience.js'
 import { CalendarClient, type UrlWhitelist } from '../network/calendar.js'
-import { ValidationError, UpgradeError, CommitmentNotFoundError } from '../errors.js'
+import { ValidationError, UpgradeError, CommitmentNotFoundError, interruption } from '../errors.js'
 import { Logger, UpgradeFailure, UpgradeResult } from '../types.js'
 import { copyBytes } from './shared.js'
 
@@ -50,6 +50,8 @@ export async function upgradeProofBytes(
   signal?: AbortSignal
 ): Promise<UpgradeResult> {
   const proof = copyBytes(incompleteProof, 'Proof')
+  // A cancelled call says so whatever the proof is, complete or unreadable.
+  if (signal?.aborted) throw interruption(signal)
   let detached: DetachedTimestampFile
   try {
     detached = DetachedTimestampFile.deserialize(proof)
@@ -88,7 +90,7 @@ export async function upgradeProofBytes(
       )
     } catch (err) {
       // The caller stopped the round: no calendar is asked after that, and nothing is returned.
-      if (signal?.aborted) throw err
+      if (signal?.aborted) throw interruption(signal)
       if (err instanceof CommitmentNotFoundError) {
         logger?.debug(`Calendar ${uri} has not confirmed yet`)
         continue

@@ -112,9 +112,9 @@ describe('ResilientNetworkLayer — HTTP status', () => {
 })
 
 describe('ResilientNetworkLayer — deadlines', () => {
-  it('connectTimeoutMs ends the attempt exactly at the deadline', async () => {
+  it('attemptTimeoutMs ends the attempt exactly at the deadline', async () => {
     const fetch = stubFetch(hang)
-    const outcome = new ResilientNetworkLayer({ ...noRetries, connectTimeoutMs: 100 })
+    const outcome = new ResilientNetworkLayer({ ...noRetries, attemptTimeoutMs: 100 })
       .request(CAL, REQUEST)
       .catch((e: unknown) => e)
 
@@ -123,12 +123,16 @@ describe('ResilientNetworkLayer — deadlines', () => {
     await vi.advanceTimersByTimeAsync(1)
 
     const error = await outcome
-    expect(error).toBeInstanceOf(NetworkError)
-    expect(error).toMatchObject({ message: 'Network request failed: Timeout' })
+    expect(error).toBeInstanceOf(NetworkError) // a server that does not answer is a network failure
+    expect(error).toMatchObject({
+      name: 'TimeoutError',
+      code: 'OTS_CLIENT_TIMEOUT',
+      message: 'No answer within 100 ms (attemptTimeoutMs)',
+    })
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('each attempt gets its own connectTimeoutMs, and a timeout is retried', async () => {
+  it('each attempt gets its own attemptTimeoutMs, and a timeout is retried', async () => {
     const startedAt: number[] = []
     const fetch = stubFetch((url, init) => {
       startedAt.push(Date.now())
@@ -136,7 +140,7 @@ describe('ResilientNetworkLayer — deadlines', () => {
     })
     const start = Date.now()
     await settle(
-      new ResilientNetworkLayer({ ...constantRetries(3), connectTimeoutMs: 100 }).request(
+      new ResilientNetworkLayer({ ...constantRetries(3), attemptTimeoutMs: 100 }).request(
         CAL,
         REQUEST
       )
@@ -146,27 +150,82 @@ describe('ResilientNetworkLayer — deadlines', () => {
     expect(startedAt.map((t) => t - start)).toEqual([0, 200, 400])
   })
 
-  it('totalTimeoutMs cuts the whole request short, retries included', async () => {
+  it('requestTimeoutMs cuts the whole request short, retries included', async () => {
     const fetch = stubFetch(hang)
     const start = Date.now()
     const { error } = await settle(
       new ResilientNetworkLayer({
         ...constantRetries(10),
-        connectTimeoutMs: 100,
-        totalTimeoutMs: 250,
+        attemptTimeoutMs: 100,
+        requestTimeoutMs: 250,
       }).request(CAL, REQUEST)
     )
     // Attempts start at 0 and 200; the second is cut at 250 by the total deadline.
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(Date.now() - start).toBe(250)
-    expect(error).toMatchObject({ message: 'Network request failed: Timeout' })
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_TIMEOUT',
+      message: 'No answer within 250 ms (requestTimeoutMs)',
+    })
+  })
+
+  it('requestTimeoutMs running out between two attempts is the timeout, not the failure before it', async () => {
+    const fetch = stubFetch(() => status(503))
+    const { error } = await settle(
+      new ResilientNetworkLayer({ ...constantRetries(10), requestTimeoutMs: 150 }).request(
+        CAL,
+        REQUEST
+      )
+    )
+    // Attempts at 0 and 100; the limit falls inside the second wait.
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_TIMEOUT',
+      message: 'No answer within 150 ms (requestTimeoutMs)',
+    })
+  })
+
+  it('an answer whose body stops arriving is cut by attemptTimeoutMs too', async () => {
+    stubFetch((_url, init) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(stream) {
+          stream.enqueue(new Uint8Array([1]))
+          init.signal.addEventListener('abort', () => stream.error(init.signal.reason))
+        },
+      })
+      return Promise.resolve(new Response(body, { status: 200 }))
+    })
+    const { error } = await settle(
+      new ResilientNetworkLayer({ ...noRetries, attemptTimeoutMs: 100 }).request(CAL, REQUEST)
+    )
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_TIMEOUT',
+      message: 'No answer within 100 ms (attemptTimeoutMs)',
+    })
   })
 
   it('a response inside the deadline leaves no timer behind and releases the attempt signal', async () => {
     const fetch = stubFetch(() => status(200))
-    await settle(new ResilientNetworkLayer({ connectTimeoutMs: 100 }).request(CAL, REQUEST))
+    await settle(new ResilientNetworkLayer({ attemptTimeoutMs: 100 }).request(CAL, REQUEST))
     expect(vi.getTimerCount()).toBe(0)
     expect(fetch.mock.calls[0]![1].signal.reason).toEqual(new Error('Attempt complete'))
+  })
+})
+
+describe('ResilientNetworkLayer — guard', () => {
+  it('does not start the check when the signal is already aborted', async () => {
+    const check = vi.fn(() => Promise.resolve())
+    const { error } = await settle(new ResilientNetworkLayer().guard(check, AbortSignal.abort()))
+    expect(error).toMatchObject({ code: 'OTS_CLIENT_ABORTED' })
+    expect(check).not.toHaveBeenCalled()
+  })
+
+  it('passes on what the check decides and leaves no timer behind', async () => {
+    const refusal = new Error('private address')
+    const net = new ResilientNetworkLayer()
+    expect(await settle(net.guard(() => Promise.reject(refusal)))).toMatchObject({ error: refusal })
+    await expect(net.guard(() => Promise.resolve())).resolves.toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
 
@@ -182,8 +241,12 @@ describe('ResilientNetworkLayer — caller signal', () => {
     controller.abort()
     const error = await outcome
     expect(fetch.mock.calls[0]![1].signal.reason).toBe(controller.signal.reason)
-    expect(error).toBeInstanceOf(NetworkError)
-    expect(error).toMatchObject({ message: 'Request aborted' })
+    expect(error).not.toBeInstanceOf(NetworkError) // the caller's doing, not the server's
+    expect(error).toMatchObject({
+      name: 'AbortError',
+      code: 'OTS_CLIENT_ABORTED',
+      cause: controller.signal.reason as unknown,
+    })
     expect(fetch).toHaveBeenCalledTimes(1) // an aborted request is not retried
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -196,7 +259,7 @@ describe('ResilientNetworkLayer — caller signal', () => {
       new ResilientNetworkLayer().request(CAL, REQUEST, controller.signal)
     )
     expect(fetch.mock.calls[0]![1].signal.aborted).toBe(true)
-    expect(error).toMatchObject({ message: 'Request aborted' })
+    expect(error).toMatchObject({ code: 'OTS_CLIENT_ABORTED' })
   })
 })
 

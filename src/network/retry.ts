@@ -3,7 +3,7 @@
  */
 
 import { RetryOptions, Logger } from '../types.js'
-import { isNotRetryable } from '../errors.js'
+import { interruption, isNotRetryable } from '../errors.js'
 
 /**
  * Calculate delay for next retry attempt
@@ -55,15 +55,10 @@ function calculateDelay(attempt: number, options: RetryOptions): number {
  */
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    /* v8 ignore next 4 */
-    if (signal?.aborted) {
-      reject(new Error('Aborted'))
-      return
-    }
-
     const onAbort = (): void => {
       clearTimeout(timeout)
-      reject(new Error('Aborted'))
+      // signal is defined: only its listener calls this.
+      reject(interruption(signal!))
     }
 
     const timeout = setTimeout(() => {
@@ -96,9 +91,9 @@ export async function withRetry<T>(
       /* v8 ignore next */
       const lastError = error instanceof Error ? error : new Error(String(error))
 
-      // Don't retry if aborted
+      // Whoever aborted says how the request ended, not the failure that came before.
       if (signal?.aborted) {
-        throw lastError
+        throw interruption(signal)
       }
 
       // Don't retry if error is marked as non-retryable (4xx errors)
@@ -117,12 +112,7 @@ export async function withRetry<T>(
       const delay = calculateDelay(attempt, options)
       logger?.debug(`Retry attempt ${attempt} failed, waiting ${delay}ms before next attempt`)
 
-      try {
-        await sleep(delay, signal)
-      } catch {
-        // Sleep was aborted
-        throw lastError
-      }
+      await sleep(delay, signal)
     }
   }
 }

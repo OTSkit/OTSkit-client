@@ -117,3 +117,44 @@ describe('OpenTimestampsBrowserClient.stamp()', () => {
     )
   })
 })
+
+describe('OpenTimestampsBrowserClient — cancellation', () => {
+  const ABORTED = { name: 'AbortError', code: 'OTS_CLIENT_ABORTED' }
+
+  it('stamp() rejects with the abort when its signal fires while the pools are answering', async () => {
+    let asked!: () => void
+    const entered = new Promise<void>((r) => (asked = r))
+    server.use(
+      ...POOLS.map((url) =>
+        http.post(`${url}/digest`, async () => {
+          asked()
+          await new Promise(() => {})
+        })
+      )
+    )
+    const controller = new AbortController()
+    const stamping = new OpenTimestampsBrowserClient()
+      .stamp(TEST_HASH, { signal: controller.signal })
+      .catch((e: unknown) => e)
+    await entered
+    controller.abort()
+    expect(await stamping).toMatchObject(ABORTED)
+  })
+
+  it('a signal aborted beforehand reaches no pool, in stamp() and in upgrade()', async () => {
+    const requests = recordRequests()
+    const client = new OpenTimestampsBrowserClient()
+    const signal = AbortSignal.abort()
+    await expect(client.stamp(TEST_HASH, { signal })).rejects.toMatchObject(ABORTED)
+    await expect(client.upgrade(new Uint8Array([1, 2, 3]), { signal })).rejects.toMatchObject(
+      ABORTED
+    )
+    expect(requests).toEqual([])
+  })
+
+  it('rejects a signal that is not one', async () => {
+    await expect(
+      new OpenTimestampsBrowserClient().stamp(TEST_HASH, { signal: {} as AbortSignal })
+    ).rejects.toHaveProperty('code', 'OTS_CLIENT_INVALID_ARGUMENT')
+  })
+})

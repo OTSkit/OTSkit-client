@@ -12,7 +12,7 @@ import {
   FetchRequest,
   FetchResponse,
 } from '../adapters/fetch-adapter.js'
-import { NetworkError } from '../errors.js'
+import { NetworkError, interruption } from '../errors.js'
 
 /**
  * How the SDK names itself to calendars and explorers from Node, as the reference clients do
@@ -57,8 +57,12 @@ export class ResilientNetworkLayer {
       ...(this.userAgent === undefined ? {} : { 'User-Agent': this.userAgent }),
     }
 
-    // Create timeout controller for total operation
-    const totalController = createTimeoutController(this.options.totalTimeoutMs, parentSignal)
+    // One time limit for the request to this server, its retries and waits included
+    const totalController = createTimeoutController(
+      this.options.requestTimeoutMs,
+      'requestTimeoutMs',
+      parentSignal
+    )
 
     try {
       // Execute through circuit breaker
@@ -68,7 +72,8 @@ export class ResilientNetworkLayer {
           async () => {
             // Create timeout for this specific attempt
             const attemptController = createTimeoutController(
-              this.options.connectTimeoutMs,
+              this.options.attemptTimeoutMs,
+              'attemptTimeoutMs',
               totalController.signal
             )
 
@@ -116,6 +121,29 @@ export class ResilientNetworkLayer {
       throw error
     } finally {
       totalController.abort(new Error('Request complete'))
+    }
+  }
+
+  /**
+   * Runs a check that precedes a request (the DNS lookup of a calendar) under the time limit of
+   * one attempt and the caller's signal. The check cannot be stopped; it is no longer waited for.
+   */
+  async guard(check: () => Promise<void>, parentSignal?: AbortSignal): Promise<void> {
+    const controller = createTimeoutController(
+      this.options.attemptTimeoutMs,
+      'attemptTimeoutMs',
+      parentSignal
+    )
+    const { signal } = controller
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const stop = (): void => reject(interruption(signal))
+        if (signal.aborted) return stop()
+        signal.addEventListener('abort', stop, { once: true })
+        void check().then(resolve, reject)
+      })
+    } finally {
+      controller.abort(new Error('Check complete'))
     }
   }
 

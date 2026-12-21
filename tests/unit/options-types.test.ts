@@ -11,7 +11,7 @@ describe('the type of the resilience options', () => {
       { resilience: { retries: { maxAttempts: 1 } } },
       { resilience: { retries: { backoff: { jitter: 'none' } } } },
       { resilience: { circuitBreaker: { halfOpenMaxAttempts: 2 } } },
-      { resilience: { totalTimeoutMs: 1000 } },
+      { resilience: { requestTimeoutMs: 1000 } },
     ]
     // At run time the same literals are accepted too.
     for (const options of accepted) {
@@ -23,7 +23,7 @@ describe('the type of the resilience options', () => {
     // @ts-expect-error 'bogus' is not a jitter
     const badLiteral: ClientOptions = { resilience: { retries: { backoff: { jitter: 'bogus' } } } }
     // @ts-expect-error the resolved configuration requires every field
-    const incomplete: ResilienceOptions = { totalTimeoutMs: 1 }
+    const incomplete: ResilienceOptions = { requestTimeoutMs: 1 }
     void incomplete
     // The literal the compiler rejects is rejected at run time as well.
     expect(() => new OpenTimestampsClient(badLiteral)).toThrow(

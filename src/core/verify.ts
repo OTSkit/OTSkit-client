@@ -7,7 +7,7 @@ import { DetachedTimestampFile, OpSHA1, OpRIPEMD160, VerificationError } from '@
 import { timingSafeEqual } from 'node:crypto'
 import { ResilientNetworkLayer } from '../network/resilience.js'
 import { WITNESS_ESPLORA_URL, checkAttestation, esploraOver } from '../network/esplora.js'
-import { NetworkError } from '../errors.js'
+import { NetworkError, interruption } from '../errors.js'
 import { Logger, VerificationResult } from '../types.js'
 import { copyBytes, validateHash } from './shared.js'
 import { bytesToHex } from '../utils/hex.js'
@@ -32,6 +32,8 @@ export async function orchestrateVerify(
   // Arguments first, so a wrong call is never reported as a bad file or a failed verification.
   const proofBytes = copyBytes(proof, 'Proof')
   const expected = originalDataHash === undefined ? undefined : validateHash(originalDataHash)
+  // A cancelled call gives no verdict, not even one that needs no request.
+  if (signal?.aborted) throw interruption(signal)
 
   // Bytes that are not a proof answer the question verify() is asked: a verdict, not an exception.
   let detached: DetachedTimestampFile
@@ -140,7 +142,7 @@ export async function orchestrateVerify(
       block = await checkAttestation(msg, attestation, explorer, witness, signal)
     } catch (err) {
       // The caller gave up: no result, the same rejection `upgrade` gives.
-      if (signal?.aborted) throw err
+      if (signal?.aborted) throw interruption(signal)
       if (err instanceof VerificationError) {
         mismatch = err.message
         logger?.warn(`Attestation does not match block ${height}: ${err.message}`)

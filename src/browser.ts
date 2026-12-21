@@ -10,12 +10,12 @@ import { upgradeProofBytes } from './core/upgrade-core.js'
 import { DEFAULT_CALENDAR_WHITELIST } from './network/calendar.js'
 import { assertSafeCalendarUrlStructural } from './security/ssrf-web.js'
 import { DEFAULT_RESILIENCE } from './types.js'
-import { checkLogger, optionsBag, resolveMinimumSubmissions } from './core/options.js'
-import type { Logger, UpgradeResult } from './types.js'
+import { checkLogger, checkSignal, optionsBag, resolveMinimumSubmissions } from './core/options.js'
+import type { Logger, OperationOptions, UpgradeResult } from './types.js'
 
 export { hashBytes, hashBlob } from './utils/hash-web.js'
 export { bytesToHex } from './utils/hex.js'
-export type { Logger, UpgradeFailure, UpgradeResult } from './types.js'
+export type { Logger, OperationOptions, UpgradeFailure, UpgradeResult } from './types.js'
 
 // Every error this entry can throw, so a page can tell them apart with instanceof or .code.
 export type { ClientErrorCode, ClientErrorOptions, NetworkErrorOptions } from './errors.js'
@@ -24,12 +24,19 @@ export {
   ValidationError,
   StampError,
   UpgradeError,
+  AbortError,
   NetworkError,
+  TimeoutError,
   CircuitBreakerError,
   CommitmentNotFoundError,
   EsploraResponseError,
   SizeLimitExceededError,
 } from './errors.js'
+
+/** The signal of one call. Rejects a call whose options are malformed. */
+function signalOf(options: OperationOptions | undefined): AbortSignal | undefined {
+  return checkSignal(optionsBag(options, 'options').signal, 'options.signal')
+}
 
 /** Calendars confirmed to accept browser-origin CORS requests (verified 2026-07-28). */
 export const BROWSER_CALENDARS: readonly string[] = Object.freeze([
@@ -64,15 +71,18 @@ export class OpenTimestampsBrowserClient {
     this.#layer = new ResilientNetworkLayer(DEFAULT_RESILIENCE, this.#logger)
   }
 
-  /** hash: 32-byte Uint8Array or 64-char hex. Returns the pending .ots as Uint8Array. */
-  stamp(hash: Uint8Array | string): Promise<Uint8Array> {
+  /**
+   * hash: 32-byte Uint8Array or 64-char hex. Returns the pending .ots as Uint8Array.
+   * `options.signal` cancels the call: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`).
+   */
+  async stamp(hash: Uint8Array | string, options?: OperationOptions): Promise<Uint8Array> {
     return orchestrateStamp(
       hash,
       this.#calendars,
       this.#layer,
       assertSafeCalendarUrlStructural,
       this.#logger,
-      undefined,
+      signalOf(options),
       this.#minSubs
     )
   }
@@ -84,14 +94,16 @@ export class OpenTimestampsBrowserClient {
    * "Not yet" is `complete: false, changed: false`, the normal state until Bitcoin mines the
    * commitment (typically an hour or more after stamping). Throws UpgradeError when nothing new
    * came and a calendar failed, or when the proof names no calendar that may be asked.
+   * `options.signal` cancels the round: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`).
    */
-  upgrade(proof: Uint8Array): Promise<UpgradeResult> {
+  async upgrade(proof: Uint8Array, options?: OperationOptions): Promise<UpgradeResult> {
     return upgradeProofBytes(
       proof,
       DEFAULT_CALENDAR_WHITELIST,
       undefined,
       this.#layer,
-      this.#logger
+      this.#logger,
+      signalOf(options)
     )
   }
 }

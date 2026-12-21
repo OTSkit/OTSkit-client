@@ -32,7 +32,7 @@ import {
  * OpenTimestamps Client SDK
  *
  * Provides a high-level interface for interacting with OpenTimestamps calendars
- * with built-in resilience patterns (timeout, retry, circuit breaker)
+ * with built-in resilience patterns (time limits, retry, circuit breaker)
  *
  * @example
  * ```typescript
@@ -100,11 +100,16 @@ export class OpenTimestampsClient {
     this.#logger?.info(`OpenTimestamps client initialized with ${this.#calendars.length} calendars`)
   }
 
-  /** The signal of one call, or the client's. Rejects a call whose options are malformed. */
+  /**
+   * What cancels one call: its own signal, the client's, or either when both exist. Rejects a
+   * call whose options are malformed.
+   */
   #signalFor(options: OperationOptions | undefined): AbortSignal | undefined {
-    return (
-      checkSignal(optionsBag(options, 'options').signal, 'options.signal') ?? this.#globalSignal
-    )
+    const own = checkSignal(optionsBag(options, 'options').signal, 'options.signal')
+    const shared = this.#globalSignal
+    return own !== undefined && shared !== undefined
+      ? AbortSignal.any([shared, own])
+      : (own ?? shared)
   }
 
   /**
@@ -115,8 +120,9 @@ export class OpenTimestampsClient {
    * @returns Initial .ots proof with pending attestations
    *
    * @throws {ValidationError} If the hash is invalid
-   * @throws {StampError} If submission fails to all calendars
-   * @throws {NetworkError} If network errors occur
+   * @throws {StampError} If too few calendars accepted the digest (see `failedSubmissions`)
+   * @throws {AbortError} `OTS_CLIENT_ABORTED` if the signal aborts the call, even when enough
+   *   calendars had already answered
    *
    * @example
    * ```typescript
@@ -133,7 +139,8 @@ export class OpenTimestampsClient {
       hash,
       this.#calendars,
       this.#networkLayer,
-      (url) => assertSafeCalendarUrl(url, { allowPrivate }),
+      // The DNS lookup has the time limit of an attempt and is not waited for after an abort.
+      (url) => this.#networkLayer.guard(() => assertSafeCalendarUrl(url, { allowPrivate }), signal),
       this.#logger,
       signal,
       this.#minimumSuccessfulSubmissions
@@ -158,7 +165,7 @@ export class OpenTimestampsClient {
    * @throws {UpgradeError} `OTS_CLIENT_UPGRADE_FAILED` when nothing new came and at least one
    *   calendar failed (see `failures`); `OTS_CLIENT_NO_CALENDAR_TO_ASK` when the proof names no
    *   calendar this client may ask
-   * @throws {NetworkError} If the signal aborts the round
+   * @throws {AbortError} `OTS_CLIENT_ABORTED` if the signal aborts the round
    *
    * @example
    * ```typescript
@@ -181,7 +188,7 @@ export class OpenTimestampsClient {
       // asked as before.
       async (uri) => {
         if (!DEFAULT_CALENDAR_WHITELIST.contains(uri)) {
-          await assertSafeCalendarUrl(uri, { allowPrivate })
+          await this.#networkLayer.guard(() => assertSafeCalendarUrl(uri, { allowPrivate }), signal)
         }
       },
       this.#networkLayer,
@@ -203,7 +210,7 @@ export class OpenTimestampsClient {
    *   upgrade() first and verify the proof it returns.
    *
    * @throws {ValidationError} `OTS_CLIENT_INVALID_ARGUMENT` for a wrong argument or option
-   * @throws {NetworkError} If the signal aborts the check
+   * @throws {AbortError} `OTS_CLIENT_ABORTED` if the signal aborts the check
    *
    * @example
    * ```typescript

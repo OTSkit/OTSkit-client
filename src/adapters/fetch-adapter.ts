@@ -2,7 +2,7 @@
  * Fetch adapter for Node.js 20+.
  */
 
-import { NetworkError, SizeLimitExceededError } from '../errors.js'
+import { NetworkError, SizeLimitExceededError, TimeoutError, interruption } from '../errors.js'
 
 export interface FetchRequest {
   url: string
@@ -139,28 +139,29 @@ export async function executeRequest(
 
     return { ok: response.ok, status: response.status, statusText: response.statusText, data }
   } catch (error) {
-    if (error instanceof SizeLimitExceededError) throw error
     if (error instanceof NetworkError) throw error
-    if (error instanceof Error) {
-      if (error.name === 'AbortError') throw new NetworkError('Request aborted', { cause: error })
-      if (error.message.includes('timeout'))
-        throw new NetworkError('Request timeout', { cause: error })
-      throw new NetworkError(`Network request failed: ${error.message}`, { cause: error })
-    }
-    throw new NetworkError('Unknown network error')
+    // Whoever aborted the signal says why the request ended; what fetch threw is that reason.
+    if (request.signal?.aborted) throw interruption(request.signal)
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new NetworkError(`Network request failed: ${detail}`, { cause: error })
   }
 }
 
 /**
- * Creates an AbortController with a timeout.
- * The child controller is aborted when `timeoutMs` elapses or when `parentSignal` is aborted.
+ * Creates an AbortController with a time limit. The child controller is aborted with a
+ * `TimeoutError` that names `option` when `timeoutMs` elapses, or with the parent's reason when
+ * `parentSignal` is aborted.
  */
 export function createTimeoutController(
   timeoutMs: number,
+  option: 'requestTimeoutMs' | 'attemptTimeoutMs',
   parentSignal?: AbortSignal
 ): AbortController {
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(new Error('Timeout')), timeoutMs)
+  const timeout = setTimeout(
+    () => controller.abort(new TimeoutError(`No answer within ${timeoutMs} ms (${option})`)),
+    timeoutMs
+  )
 
   const onParentAbort = (): void => {
     clearTimeout(timeout)

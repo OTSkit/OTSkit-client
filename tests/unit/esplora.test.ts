@@ -367,8 +367,8 @@ describe('EsploraClient — built by a caller', () => {
   })
 
   it('rejects resilience values the client would reject', () => {
-    expect(() => new EsploraClient({ resilience: { totalTimeoutMs: -1 } })).toThrow(
-      /^resilience\.totalTimeoutMs must be/
+    expect(() => new EsploraClient({ resilience: { requestTimeoutMs: -1 } })).toThrow(
+      /^resilience\.requestTimeoutMs must be/
     )
   })
 

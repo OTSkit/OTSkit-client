@@ -36,7 +36,7 @@ describe('resilience options', () => {
 
   it('an undefined value keeps the default', () => {
     const resolved = resolveResilience({
-      totalTimeoutMs: undefined,
+      requestTimeoutMs: undefined,
       retries: { maxAttempts: undefined, backoff: undefined },
       circuitBreaker: undefined,
     })
@@ -62,13 +62,23 @@ describe('resilience options', () => {
     expect(() => resolveResilience(input)).toThrow(new ValidationError(`${path} must be an object`))
   })
 
+  it.each([
+    ['totalTimeoutMs', 'requestTimeoutMs'],
+    ['connectTimeoutMs', 'attemptTimeoutMs'],
+  ])('rejects the 0.x name %s, saying what it is called now', (old, now) => {
+    // An unknown key is ignored: without this the old name would quietly mean "the default".
+    expect(() => resolveResilience({ [old]: 1000 })).toThrow(
+      new ValidationError(`resilience.${old} must be given as resilience.${now}`)
+    )
+  })
+
   describe.each([
     ['retries.maxAttempts', 1, Number.MAX_SAFE_INTEGER],
     ['circuitBreaker.failureThreshold', 1, Number.MAX_SAFE_INTEGER],
     ['circuitBreaker.halfOpenMaxAttempts', 1, Number.MAX_SAFE_INTEGER],
     ['maxResponseBytes', 1, Number.MAX_SAFE_INTEGER],
-    ['totalTimeoutMs', 1, TIMER_MAX],
-    ['connectTimeoutMs', 1, TIMER_MAX],
+    ['requestTimeoutMs', 1, TIMER_MAX],
+    ['attemptTimeoutMs', 1, TIMER_MAX],
     ['retries.backoff.initialDelayMs', 0, TIMER_MAX],
     ['retries.backoff.maxDelayMs', 0, TIMER_MAX],
     ['circuitBreaker.recoveryTimeoutMs', 0, TIMER_MAX],
@@ -113,17 +123,19 @@ describe('resilience options', () => {
 
   it('a rejected value is never interpolated into the message', () => {
     // A Symbol would throw a TypeError if interpolated, and a secret would leak into logs.
-    expect(() => resolveResilience({ totalTimeoutMs: Symbol('x') })).toThrow(
-      new ValidationError(`resilience.totalTimeoutMs must be an integer from 1 to ${TIMER_MAX}`)
+    expect(() => resolveResilience({ requestTimeoutMs: Symbol('x') })).toThrow(
+      new ValidationError(`resilience.requestTimeoutMs must be an integer from 1 to ${TIMER_MAX}`)
     )
-    expect(() => resolveResilience({ totalTimeoutMs: 'hunter2' })).toThrow(
-      new ValidationError(`resilience.totalTimeoutMs must be an integer from 1 to ${TIMER_MAX}`)
+    expect(() => resolveResilience({ requestTimeoutMs: 'hunter2' })).toThrow(
+      new ValidationError(`resilience.requestTimeoutMs must be an integer from 1 to ${TIMER_MAX}`)
     )
   })
 
   it('building the network layer directly applies the same rules', () => {
-    expect(() => new ResilientNetworkLayer({ ...DEFAULT_RESILIENCE, totalTimeoutMs: NaN })).toThrow(
-      new ValidationError(`resilience.totalTimeoutMs must be an integer from 1 to ${TIMER_MAX}`)
+    expect(
+      () => new ResilientNetworkLayer({ ...DEFAULT_RESILIENCE, requestTimeoutMs: NaN })
+    ).toThrow(
+      new ValidationError(`resilience.requestTimeoutMs must be an integer from 1 to ${TIMER_MAX}`)
     )
   })
 })
@@ -251,7 +263,7 @@ describe('client options', () => {
     const lines: string[] = []
     const log = (m: string) => void lines.push(m)
     const logger = { debug: log, info: log, warn: log, error: log }
-    expect(build({ logger, resilience: { totalTimeoutMs: 0 } })).toThrow(ValidationError)
+    expect(build({ logger, resilience: { requestTimeoutMs: 0 } })).toThrow(ValidationError)
     expect(lines).toEqual([])
   })
 

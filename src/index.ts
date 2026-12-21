@@ -38,7 +38,9 @@ export {
   ValidationError,
   StampError,
   UpgradeError,
+  AbortError,
   NetworkError,
+  TimeoutError,
   CircuitBreakerError,
 } from './errors.js'
 

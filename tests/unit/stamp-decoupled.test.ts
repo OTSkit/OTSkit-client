@@ -220,3 +220,30 @@ describe('orchestrateStamp — the list is read once', () => {
     expect(net.contacted()).toEqual([A, B])
   })
 })
+
+describe('orchestrateStamp — cancellation', () => {
+  const ABORTED = { name: 'AbortError', code: 'OTS_CLIENT_ABORTED' }
+
+  it('a signal aborted beforehand validates no calendar and contacts none', async () => {
+    const net = layer()
+    const validate = allValid()
+    await expect(
+      stamp([A, B], net, validate, 1, { signal: AbortSignal.abort() })
+    ).rejects.toMatchObject(ABORTED)
+    expect(validate).not.toHaveBeenCalled()
+    expect(net.contacted()).toEqual([])
+  })
+
+  it('an abort while the calendars are being validated contacts none of them', async () => {
+    const net = layer()
+    const controller = new AbortController()
+    const validate = vi.fn((_url: string) => {
+      controller.abort()
+      return Promise.resolve()
+    })
+    await expect(
+      stamp([A, B], net, validate, 1, { signal: controller.signal })
+    ).rejects.toMatchObject(ABORTED)
+    expect(net.contacted()).toEqual([])
+  })
+})

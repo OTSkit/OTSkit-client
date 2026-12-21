@@ -172,7 +172,7 @@ describe('withRetry — backoff', () => {
 })
 
 describe('withRetry — cancellation', () => {
-  it('an abort during the wait rejects with the operation error and never retries', async () => {
+  it('an abort during the wait rejects with the abort, not the failure before it, and never retries', async () => {
     const op = flaky(1)
     const controller = new AbortController()
     const outcome = withRetry(op.fn, options(), undefined, controller.signal).then(
@@ -182,8 +182,9 @@ describe('withRetry — cancellation', () => {
     await vi.advanceTimersByTimeAsync(50) // halfway through the 100 ms wait
     expect(op.fn).toHaveBeenCalledTimes(1)
 
-    controller.abort()
-    expect(await outcome).toBe(op.errors[0])
+    const reason = new Error('caller gave up')
+    controller.abort(reason)
+    expect(await outcome).toMatchObject({ code: 'OTS_CLIENT_ABORTED', cause: reason })
     expect(vi.getTimerCount()).toBe(0) // the pending wait was cancelled, not left running
 
     await vi.advanceTimersByTimeAsync(1000)
@@ -201,7 +202,7 @@ describe('withRetry — cancellation', () => {
       (error: unknown) => error
     )
     await vi.advanceTimersByTimeAsync(0)
-    expect(await outcome).toBe(failure)
+    expect(await outcome).toMatchObject({ name: 'AbortError', code: 'OTS_CLIENT_ABORTED' })
     expect(fn).toHaveBeenCalledTimes(1)
     expect(vi.getTimerCount()).toBe(0)
   })

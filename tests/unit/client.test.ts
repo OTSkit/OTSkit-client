@@ -138,6 +138,7 @@ describe('OpenTimestampsClient — circuit breaker controls', () => {
 describe('package entry', () => {
   it('exports exactly these values: anything added or removed is a decision, not an accident', () => {
     expect(Object.keys(entry).sort()).toEqual([
+      'AbortError',
       'CircuitBreakerError',
       'CircuitState',
       'CommitmentNotFoundError',
@@ -152,6 +153,7 @@ describe('package entry', () => {
       'PUBLIC_ESPLORA_URL',
       'SizeLimitExceededError',
       'StampError',
+      'TimeoutError',
       'Timestamp',
       'UpgradeError',
       'ValidationError',

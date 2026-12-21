@@ -168,13 +168,13 @@ describe('upgrade() - Integration', () => {
     )
     const requests = recordRequests()
     const error = await new OpenTimestampsClient({
-      resilience: { connectTimeoutMs: 20, retries: { enabled: false } },
+      resilience: { attemptTimeoutMs: 20, retries: { enabled: false } },
     })
       .upgrade(incomplete())
       .catch((e: unknown) => e)
     expect(error).toMatchObject({
       code: 'OTS_CLIENT_UPGRADE_FAILED',
-      failures: [{ calendar: ALICE, error: { code: 'OTS_CLIENT_NETWORK_ERROR' } }],
+      failures: [{ calendar: ALICE, error: { code: 'OTS_CLIENT_TIMEOUT' } }],
     })
     expect(requests).toEqual([queryOf(ALICE), queryOf(BOB)])
   })

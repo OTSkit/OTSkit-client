@@ -30,7 +30,7 @@
 ### Enterprise-Grade Resilience
 - **Circuit Breaker** — Per-calendar isolation; one failing calendar never affects the others
 - **Exponential Backoff** — Three strategies (`exponential`, `linear`, `constant`) with three jitter modes (`full`, `equal`, `none`)
-- **Dual Timeouts** — Independent `totalTimeoutMs` (whole operation) and `connectTimeoutMs` (per attempt)
+- **Two time limits** — `requestTimeoutMs` (one request to one server, retries included) and `attemptTimeoutMs` (each attempt). For a limit on the whole call, pass `AbortSignal.timeout(ms)` as `signal`
 - **Threshold Submissions** — `stamp()` requires N-of-M successful submissions (default 2-of-4); configurable
 - **Fail-Fast on 4xx** — Client errors are never retried; only 5xx and network failures trigger retries
 
@@ -38,7 +38,7 @@
 - **TypeScript-first** — Strict types throughout; full IntelliSense for every option and error
 - **Node.js 20+** — Requires Node.js; uses native `crypto`, `dns`, and `net` APIs not available in browsers or edge runtimes
 - **Tree-shakeable** — Dual ESM/CJS build; `@otskit/core` is the only runtime dependency, no third-party packages
-- **`AbortController` support** — Cancel any in-flight operation at any level
+- **`AbortSignal` support** — Cancel any call, per call or for the whole client; a cancelled call rejects with `AbortError` (`OTS_CLIENT_ABORTED`)
 - **Observable** — Drop-in `Logger` interface compatible with `console`, `pino`, `winston`, etc.
 - **Built-in SHA-256 helpers** — `hashFile()` and `hashBuffer()` so you don't need to wire up `crypto` yourself
 
@@ -200,21 +200,25 @@ try {
 
 ### Cancellation with AbortController
 
-You can cancel individual operations or set a client-wide signal:
+You can cancel one call, give it a time limit, or cancel everything a client is doing:
 
 ```typescript
-// Per-operation cancellation
+// One call
 const controller = new AbortController()
-setTimeout(() => controller.abort(), 10_000)
-
 const proof = await client.stamp(hash, { signal: controller.signal })
 
-// Client-wide cancellation (applies to all operations)
+// A time limit for the whole call (the resilience limits are per request, not per call)
+const result = await client.verify(proof, hash, { signal: AbortSignal.timeout(20_000) })
+
+// Every call of a client, in flight or made later
 const clientController = new AbortController()
 const client = new OpenTimestampsClient({ signal: clientController.signal })
-
-clientController.abort() // cancels any in-flight request
+clientController.abort()
 ```
+
+A cancelled call rejects with `AbortError` (`code: 'OTS_CLIENT_ABORTED'`), whatever it was doing and also when the signal was aborted before the call. `error.cause` is the reason the signal gave, unchanged: the platform's `AbortError` for a plain `abort()`, its `TimeoutError` for `AbortSignal.timeout()`, or the value passed to `abort(reason)`. A call with its own signal is cancelled by either that signal or the client's. Cancelling returns nothing, even if `stamp()` already had enough calendars: those calendars did receive the digest.
+
+A server that does not answer within the SDK's own limits is a different failure, `TimeoutError` (`code: 'OTS_CLIENT_TIMEOUT'`): it counts against that server only, so it appears in `StampError.failedSubmissions`, in `failures` of `upgrade()` or as the `code` of an `indeterminate` verification, and the call goes on with the other servers.
 
 ### Observability with a logger
 
@@ -272,7 +276,7 @@ const client = new OpenTimestampsClient({
   // Logger implementing { debug, info, warn, error }
   logger: console,
 
-  // AbortSignal applied to all operations on this client
+  // Cancels every call of this client; a call's own signal is added to it, not swapped for it
   signal: controller.signal,
 })
 ```
@@ -283,11 +287,13 @@ All fields are optional — unspecified fields fall back to the defaults shown.
 
 ```typescript
 resilience: {
-  // Maximum total time for a single operation across all retries (ms)
-  totalTimeoutMs: 30_000,   // default
+  // Time limit of one request to one server, its retries and waits included (ms).
+  // A call makes several requests: this is not a limit for the call.
+  requestTimeoutMs: 30_000, // default
 
-  // Maximum time for a single HTTP attempt (ms)
-  connectTimeoutMs: 5_000,  // default
+  // Time limit of each attempt, from sending it to the last byte of the answer (ms).
+  // The DNS check of a calendar before `stamp` has this limit too.
+  attemptTimeoutMs: 5_000,  // default
 
   retries: {
     enabled: true,          // default
@@ -354,7 +360,7 @@ Submits the hash to configured calendars and returns a serialized `.ots` proof.
 | Parameter | Type | Description |
 |---|---|---|
 | `hash` | `Buffer \| string` | SHA-256 hash (32-byte Buffer or 64-char hex string) |
-| `options.signal` | `AbortSignal` | Override the client-level signal for this call |
+| `options.signal` | `AbortSignal` | Cancels this call (rejects with `AbortError`); the client-level signal still applies |
 
 Throws `ValidationError` if the hash format is invalid.  
 Throws `StampError` if fewer than `minimumSuccessfulSubmissions` calendars accepted.
@@ -366,14 +372,14 @@ Queries the calendars referenced in the proof for Bitcoin confirmations. Returns
 | Parameter | Type | Description |
 |---|---|---|
 | `proof` | `Buffer` | Serialized `.ots` proof as returned by `stamp()` |
-| `options.signal` | `AbortSignal` | Override the client-level signal for this call |
+| `options.signal` | `AbortSignal` | Cancels this call (rejects with `AbortError`); the client-level signal still applies |
 
 Throws `ValidationError` if the proof is malformed.  
 Throws `UpgradeError` if no calendar has confirmed the timestamp yet.
 
 #### `verify(proof, originalDataHash?, options?): Promise<VerificationResult>`
 
-Verifies a completed proof against the Bitcoin block the explorers report. Invalid, unreadable and incomplete proofs are returned as a result, not thrown. `options.signal` cancels the call: the promise rejects.
+Verifies a completed proof against the Bitcoin block the explorers report. Invalid, unreadable and incomplete proofs are returned as a result, not thrown. `options.signal` cancels the call: the promise rejects with `AbortError`.
 
 | Parameter | Type | Description |
 |---|---|---|
@@ -415,7 +421,9 @@ All errors extend `OpenTimestampsClientError extends Error`.
 | `ValidationError` | Invalid input (bad hash format, malformed proof, invalid URL) |
 | `StampError` | `stamp()` did not reach `minimumSuccessfulSubmissions`. Has `.successfulSubmissions` and `.failedSubmissions` arrays |
 | `UpgradeError` | No calendar confirmed the timestamp yet |
-| `NetworkError` | Network failure (timeout, all retries exhausted). Has `.status?: number` |
+| `AbortError` | The caller's signal aborted the call (`OTS_CLIENT_ABORTED`). `.cause` is the signal's reason |
+| `NetworkError` | A server could not be reached or its answer could not be used. Has `.status?: number` |
+| `TimeoutError extends NetworkError` | A server did not answer within `requestTimeoutMs` or `attemptTimeoutMs` (`OTS_CLIENT_TIMEOUT`) |
 | `CircuitBreakerError extends NetworkError` | Request rejected because the circuit is OPEN |
 | `CommitmentNotFoundError extends NetworkError` | Calendar returned 404 for a commitment |
 | `SizeLimitExceededError extends NetworkError` | A response exceeded its size limit (10 000 bytes for a calendar). Has `.maxBytes`, `.actualBytes?` and `.status?` |

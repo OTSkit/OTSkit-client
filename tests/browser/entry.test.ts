@@ -68,6 +68,7 @@ describe('browser bundle', () => {
   it('exports the browser client, the helpers, the three calendars and every error class', async () => {
     const mod = (await import('../../dist/browser.js')) as Record<string, unknown>
     expect(Object.keys(mod).sort()).toEqual([
+      'AbortError',
       'BROWSER_CALENDARS',
       'CircuitBreakerError',
       'CommitmentNotFoundError',
@@ -77,6 +78,7 @@ describe('browser bundle', () => {
       'OpenTimestampsClientError',
       'SizeLimitExceededError',
       'StampError',
+      'TimeoutError',
       'UpgradeError',
       'ValidationError',
       'bytesToHex',

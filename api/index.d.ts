@@ -23,8 +23,12 @@ type ClientErrorCode =
  | 'OTS_CLIENT_CALENDAR_URL_REJECTED'
 /** The hostname of a calendar URL could not be resolved. */
  | 'OTS_CLIENT_DNS_LOOKUP_FAILED'
-/** The request got no response: connection, abort or time limit. */
+/** The request got no response: the connection failed. */
  | 'OTS_CLIENT_NETWORK_ERROR'
+/** The caller's signal aborted the call. `cause` is the reason the signal gave. */
+ | 'OTS_CLIENT_ABORTED'
+/** A server did not answer within a time limit of this SDK (`resilience.*TimeoutMs`). */
+ | 'OTS_CLIENT_TIMEOUT'
 /** The server answered with an error status, available in `status`. */
  | 'OTS_CLIENT_HTTP_ERROR'
 /** The server answered with a redirect, which is never followed. `status` has it, except in a browser. */
@@ -71,6 +75,15 @@ declare abstract class OpenTimestampsClientError extends Error {
     readonly code: ClientErrorCode;
     constructor(message: string, code: ClientErrorCode, options?: ClientErrorOptions);
 }
+/**
+ * The caller's signal aborted the call. Whatever the signal gave as its reason is in `cause`,
+ * unchanged: the platform's `AbortError` for a plain `abort()`, its `TimeoutError` for
+ * `AbortSignal.timeout()`, or the value passed to `abort(reason)`.
+ */
+declare class AbortError extends OpenTimestampsClientError {
+    readonly name = "AbortError";
+    constructor(reason: unknown);
+}
 /** A wrong argument, option, URL or proof file. */
 declare class ValidationError extends OpenTimestampsClientError {
     readonly name = "ValidationError";
@@ -115,7 +128,7 @@ interface NetworkErrorOptions extends ClientErrorOptions {
     status?: number;
     retryable?: boolean;
 }
-/** Network-related error (timeout, all retries failed, etc.) */
+/** A server could not be reached, or what it answered could not be used. */
 declare class NetworkError extends OpenTimestampsClientError {
     readonly name: string;
     /** HTTP status code when the failure originates from an HTTP response. */
@@ -126,6 +139,14 @@ declare class NetworkError extends OpenTimestampsClientError {
      */
     readonly retryable?: boolean;
     constructor(message: string, options?: NetworkErrorOptions, code?: ClientErrorCode);
+}
+/**
+ * A server did not answer within a time limit of this SDK. The message names the option that
+ * set the limit. A limit the caller sets with its own signal is an `AbortError` instead.
+ */
+declare class TimeoutError extends NetworkError {
+    readonly name = "TimeoutError";
+    constructor(message: string, options?: NetworkErrorOptions);
 }
 /** Circuit breaker is open, request rejected */
 declare class CircuitBreakerError extends NetworkError {
@@ -185,8 +206,14 @@ interface CircuitBreakerOptions {
 }
 /** Network resilience configuration */
 interface ResilienceOptions {
-    totalTimeoutMs: number;
-    connectTimeoutMs: number;
+    /**
+     * Time limit of one request to one server, its retries and the waits between them included.
+     * A call makes several requests (one per calendar, up to three per Bitcoin attestation), so
+     * this is not a limit for the call: for that, pass `AbortSignal.timeout(ms)` as `signal`.
+     */
+    requestTimeoutMs: number;
+    /** Time limit of each attempt, from sending the request to the last byte of the answer. */
+    attemptTimeoutMs: number;
     retries: RetryOptions;
     circuitBreaker: CircuitBreakerOptions;
     /**
@@ -200,8 +227,10 @@ interface ResilienceOptions {
  * takes its default from DEFAULT_RESILIENCE.
  */
 interface ResilienceInput {
-    totalTimeoutMs?: number;
-    connectTimeoutMs?: number;
+    /** Time limit of one request to one server, retries included. Not a limit for the call. */
+    requestTimeoutMs?: number;
+    /** Time limit of each attempt, from sending the request to the last byte of the answer. */
+    attemptTimeoutMs?: number;
     retries?: Partial<Omit<RetryOptions, 'backoff'>> & {
         backoff?: Partial<RetryOptions['backoff']>;
     };
@@ -229,7 +258,10 @@ interface ClientOptions {
     resilience?: ResilienceInput;
     /** Optional logger for observability */
     logger?: Logger;
-    /** Optional AbortSignal to cancel all operations */
+    /**
+     * Cancels every call of this client, in flight or made later: each rejects with `AbortError`
+     * (`OTS_CLIENT_ABORTED`). A call that brings its own signal is cancelled by either.
+     */
     signal?: AbortSignal;
     /** Minimum successful calendar submissions required (default: 2) */
     minimumSuccessfulSubmissions?: number;
@@ -255,6 +287,11 @@ interface ClientOptions {
 }
 /** Operation-specific options */
 interface OperationOptions {
+    /**
+     * Cancels this call: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`), the signal's reason
+     * in `cause`, also when the signal was aborted beforehand. `AbortSignal.timeout(ms)` gives the
+     * whole call a time limit. The client's own signal, if any, still cancels the call too.
+     */
     signal?: AbortSignal;
 }
 /**
@@ -367,7 +404,7 @@ interface UpgradeResult<Bytes extends Uint8Array = Uint8Array> {
  * OpenTimestamps Client SDK
  *
  * Provides a high-level interface for interacting with OpenTimestamps calendars
- * with built-in resilience patterns (timeout, retry, circuit breaker)
+ * with built-in resilience patterns (time limits, retry, circuit breaker)
  *
  * @example
  * ```typescript
@@ -403,8 +440,9 @@ declare class OpenTimestampsClient {
      * @returns Initial .ots proof with pending attestations
      *
      * @throws {ValidationError} If the hash is invalid
-     * @throws {StampError} If submission fails to all calendars
-     * @throws {NetworkError} If network errors occur
+     * @throws {StampError} If too few calendars accepted the digest (see `failedSubmissions`)
+     * @throws {AbortError} `OTS_CLIENT_ABORTED` if the signal aborts the call, even when enough
+     *   calendars had already answered
      *
      * @example
      * ```typescript
@@ -431,7 +469,7 @@ declare class OpenTimestampsClient {
      * @throws {UpgradeError} `OTS_CLIENT_UPGRADE_FAILED` when nothing new came and at least one
      *   calendar failed (see `failures`); `OTS_CLIENT_NO_CALENDAR_TO_ASK` when the proof names no
      *   calendar this client may ask
-     * @throws {NetworkError} If the signal aborts the round
+     * @throws {AbortError} `OTS_CLIENT_ABORTED` if the signal aborts the round
      *
      * @example
      * ```typescript
@@ -454,7 +492,7 @@ declare class OpenTimestampsClient {
      *   upgrade() first and verify the proof it returns.
      *
      * @throws {ValidationError} `OTS_CLIENT_INVALID_ARGUMENT` for a wrong argument or option
-     * @throws {NetworkError} If the signal aborts the check
+     * @throws {AbortError} `OTS_CLIENT_ABORTED` if the signal aborts the check
      *
      * @example
      * ```typescript
@@ -540,5 +578,5 @@ declare function verifyTimestampAttestation(digest: Uint8Array, attestation: Att
 declare function hashBuffer(data: Uint8Array): Buffer;
 declare function hashFile(path: string): Promise<Buffer>;
 
-export { CircuitBreakerError, CircuitState, CommitmentNotFoundError, DEFAULT_CALENDARS, DEFAULT_RESILIENCE, EsploraClient, EsploraResponseError, NetworkError, OpenTimestampsClient, OpenTimestampsClientError, PUBLIC_ESPLORA_URL, SizeLimitExceededError, StampError, UpgradeError, ValidationError, hashBuffer, hashFile, isVerified, verifyTimestampAttestation };
+export { AbortError, CircuitBreakerError, CircuitState, CommitmentNotFoundError, DEFAULT_CALENDARS, DEFAULT_RESILIENCE, EsploraClient, EsploraResponseError, NetworkError, OpenTimestampsClient, OpenTimestampsClientError, PUBLIC_ESPLORA_URL, SizeLimitExceededError, StampError, TimeoutError, UpgradeError, ValidationError, hashBuffer, hashFile, isVerified, verifyTimestampAttestation };
 export type { BackoffStrategy, CircuitBreakerOptions, ClientErrorCode, ClientErrorOptions, ClientOptions, EsploraClientOptions, JitterType, Logger, NetworkErrorOptions, OperationOptions, ResilienceInput, ResilienceOptions, RetryOptions, UpgradeFailure, UpgradeResult, VerificationIndeterminate, VerificationInvalid, VerificationPending, VerificationResult, VerificationSuccess };
