@@ -606,7 +606,7 @@ npm run build   # tsup → dist/
 
 ### Testing
 
-The test suite uses [Vitest](https://vitest.dev), [MSW](https://mswjs.io) for HTTP mocking, and [fast-check](https://fast-check.dev) for property-based testing. The tests run in Node.js; `npm run browser:check` runs the fetch transport and the file hashing in a real Chrome (set `CHROME_PATH` if it is not in the usual place).
+The test suite uses [Vitest](https://vitest.dev), [MSW](https://mswjs.io) for HTTP mocking, and [fast-check](https://fast-check.dev) for property-based testing. The tests run in Node.js; `npm run browser:check` runs the fetch transport and the file hashing in a real Chrome (set `CHROME_PATH` if it is not in the usual place). Neither reaches the network: `npm run live:check` runs the client against the public calendars and explorers, and CI does so once a week.
 
 ```bash
 npm test                    # run all tests once

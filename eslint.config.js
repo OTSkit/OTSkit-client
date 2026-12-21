@@ -2,7 +2,7 @@ import js from '@eslint/js'
 import tseslint from 'typescript-eslint'
 import vitest from '@vitest/eslint-plugin'
 
-// Node globals the plain JavaScript files use. e2e/ and scripts/ are not type-checked yet.
+// Node globals the plain JavaScript files use. scripts/ is not type-checked yet.
 const nodeGlobals = Object.fromEntries(
   [
     'process',

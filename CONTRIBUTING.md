@@ -57,6 +57,11 @@ npm run test:watch
 # Mutation testing: breaks the code on purpose and reports what no test notices (~2 min)
 npm run mutation
 
+# The client against the public calendars and block explorers (not part of `npm test`; stamps one
+# random digest). Set OTS_PYTHON_BIN to the `ots` of opentimestamps-client to also check that the
+# reference client reads what this one writes. CI runs it once a week (.github/workflows/live.yml).
+npm run live:check
+
 # Build
 npm run build
 ```

@@ -34,6 +34,7 @@
     "api:check": "node scripts/api-check.mjs",
     "api:update": "node scripts/api-check.mjs --update",
     "browser:check": "node scripts/browser-smoke.mjs",
+    "live:check": "vitest run --config vitest.live.config.ts",
     "test:watch": "vitest",
     "lint": "eslint --max-warnings 0 .",
     "format": "prettier --write src tests",

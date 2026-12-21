@@ -1,10 +1,12 @@
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
     setupFiles: ['./vitest.setup.ts'],
+    // tests/live talks to the public servers: it has its own config and `npm run live:check`.
+    exclude: [...configDefaults.exclude, 'tests/live/**'],
     // A test that reaches its end without running a single assertion fails.
     expect: { requireAssertions: true },
     coverage: {
