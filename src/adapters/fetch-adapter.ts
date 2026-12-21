@@ -19,6 +19,21 @@ export interface FetchResponse {
   status: number
   statusText: string
   data: Uint8Array
+  /** What the `Retry-After` header of a response that is not a success asks, from now. */
+  retryAfterMs?: number
+}
+
+/**
+ * Reads `Retry-After` (RFC 9110 §10.2.3): a number of seconds or an HTTP date. Anything else
+ * is no indication at all.
+ */
+function parseRetryAfter(value: string | null): number | undefined {
+  if (value === null) return undefined
+  if (/^\d+$/.test(value)) return Number(value) * 1000
+  // Every HTTP date the standard still lets a server send ends in GMT; Date.parse alone would
+  // also take "-5" or "2026".
+  const date = /GMT$/.test(value) ? Date.parse(value) : NaN
+  return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now())
 }
 
 /** Reads the Content-Length header if it exists and is a valid integer. */
@@ -129,21 +144,26 @@ export async function executeRequest(
       refuseRedirect(request, response)
     }
 
-    let data: Uint8Array
-    if (response.ok) {
-      data = await readResponseBody(response, maxBytes)
-    } else {
-      await response.body?.cancel()
-      data = new Uint8Array(0)
+    const { ok, status, statusText } = response
+    if (ok) {
+      return { ok, status, statusText, data: await readResponseBody(response, maxBytes) }
     }
-
-    return { ok: response.ok, status: response.status, statusText: response.statusText, data }
+    await response.body?.cancel()
+    const retryAfterMs = parseRetryAfter(response.headers.get('retry-after'))
+    return {
+      ok,
+      status,
+      statusText,
+      data: new Uint8Array(0),
+      ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+    }
   } catch (error) {
     if (error instanceof NetworkError) throw error
     // Whoever aborted the signal says why the request ended; what fetch threw is that reason.
     if (request.signal?.aborted) throw interruption(request.signal)
     const detail = error instanceof Error ? error.message : String(error)
-    throw new NetworkError(`Network request failed: ${detail}`, { cause: error })
+    // No answer came, so nothing says the same request would fail again.
+    throw new NetworkError(`Network request failed: ${detail}`, { cause: error, retryable: true })
   }
 }
 
@@ -159,7 +179,14 @@ export function createTimeoutController(
 ): AbortController {
   const controller = new AbortController()
   const timeout = setTimeout(
-    () => controller.abort(new TimeoutError(`No answer within ${timeoutMs} ms (${option})`)),
+    () =>
+      controller.abort(
+        new TimeoutError(
+          `No answer within ${timeoutMs} ms (${option})`,
+          // Another attempt may be answered; when the whole request ran out there is none left.
+          option === 'attemptTimeoutMs' ? { retryable: true } : undefined
+        )
+      ),
     timeoutMs
   )
 

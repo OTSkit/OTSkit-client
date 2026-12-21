@@ -64,7 +64,7 @@ describe('ResilientNetworkLayer — HTTP status', () => {
     expect(value).toEqual({ ok: true, status: 200, statusText: 'OK', data: new Uint8Array([1]) })
   })
 
-  it.each([400, 404, 429, 499])(
+  it.each([399, 400, 404, 499, 501, 505])(
     '%d fails at once, is never retried and carries the status',
     async (code) => {
       const fetch = stubFetch(() => status(code, 'Nope'))
@@ -82,8 +82,8 @@ describe('ResilientNetworkLayer — HTTP status', () => {
     }
   )
 
-  it.each([399, 500, 503])(
-    '%d is retried up to maxAttempts and carries the status',
+  it.each([408, 429, 500, 502, 503, 504])(
+    '%d may pass: it is retried up to maxAttempts and carries the status',
     async (code) => {
       const fetch = stubFetch(() => status(code, 'Later'))
       const { error } = await settle(
@@ -94,11 +94,73 @@ describe('ResilientNetworkLayer — HTTP status', () => {
         code: 'OTS_CLIENT_HTTP_ERROR',
         message: `HTTP ${code}: Later`,
         status: code,
+        retryable: true,
       })
-      expect(error).not.toHaveProperty('retryable')
+      expect(error).not.toHaveProperty('retryAfterMs')
       expect(fetch).toHaveBeenCalledTimes(3)
     }
   )
+
+  it('a connection that fails is retried', async () => {
+    const fetch = stubFetch(() => Promise.reject(new TypeError('fetch failed')))
+    const { error } = await settle(
+      new ResilientNetworkLayer(constantRetries(3)).request(CAL, REQUEST)
+    )
+    expect(error).toMatchObject({ code: 'OTS_CLIENT_NETWORK_ERROR' })
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('a response over the size limit is not asked for again', async () => {
+    const fetch = stubFetch(() => Promise.resolve(new Response(new Uint8Array(11))))
+    const { error } = await settle(
+      new ResilientNetworkLayer(constantRetries(3)).request(CAL, {
+        ...REQUEST,
+        maxResponseBytes: 10,
+      })
+    )
+    expect(error).toBeInstanceOf(SizeLimitExceededError)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('a logger that throws after the answer came does not send the request again', async () => {
+    const fetch = stubFetch(() => status(200))
+    const broken = new TypeError('logger broke')
+    const log = {
+      ...logger(),
+      debug: (message: string) => {
+        if (message.includes('succeeded')) throw broken
+      },
+    }
+    const { error } = await settle(
+      new ResilientNetworkLayer(constantRetries(3), log).request(CAL, REQUEST)
+    )
+    expect(error).toBe(broken)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('every attempt sends the request as it was when the call was made', async () => {
+    const body = new Uint8Array([1, 2])
+    const request = {
+      url: `${CAL}/digest`,
+      method: 'POST' as const,
+      body,
+      headers: { Accept: 'a' },
+    }
+    const sent: unknown[] = []
+    stubFetch((url, init) => {
+      sent.push([url, [...(init.body as Uint8Array)], init.headers])
+      // What a caller might do while the call is in flight.
+      request.url = 'https://elsewhere.example/'
+      request.headers.Accept = 'b'
+      body[0] = 9
+      return status(503)
+    })
+    await settle(new ResilientNetworkLayer(constantRetries(2)).request(CAL, request))
+    expect(sent).toEqual([
+      [`${CAL}/digest`, [1, 2], { Accept: 'a' }],
+      [`${CAL}/digest`, [1, 2], { Accept: 'a' }],
+    ])
+  })
 
   it('a retry that succeeds returns the response', async () => {
     const fetch = stubFetch(() => status(200))
@@ -108,6 +170,112 @@ describe('ResilientNetworkLayer — HTTP status', () => {
     )
     expect(value).toMatchObject({ status: 200 })
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('ResilientNetworkLayer — Retry-After', () => {
+  /** Answers `code` with the header once, then 200; reports when each attempt started. */
+  function askToWait(code: number, retryAfter: string) {
+    const startedAt: number[] = []
+    const start = Date.now()
+    const fetch = stubFetch(() => {
+      startedAt.push(Date.now() - start)
+      return Promise.resolve(
+        startedAt.length === 1
+          ? new Response(null, { status: code, headers: { 'Retry-After': retryAfter } })
+          : new Response(new Uint8Array([1]))
+      )
+    })
+    return { fetch, startedAt }
+  }
+
+  it.each([429, 503])('waits what a %d asks before the next attempt', async (code) => {
+    const { startedAt } = askToWait(code, '2')
+    const { value } = await settle(
+      new ResilientNetworkLayer(constantRetries(3)).request(CAL, REQUEST)
+    )
+    expect(value).toMatchObject({ status: 200 })
+    expect(startedAt).toEqual([0, 2000])
+  })
+
+  it('a header that says nothing usable leaves the backoff', async () => {
+    const { startedAt } = askToWait(503, 'soon')
+    await settle(new ResilientNetworkLayer(constantRetries(3)).request(CAL, REQUEST))
+    expect(startedAt).toEqual([0, 100])
+  })
+
+  it('an answer that is final carries no wait, whatever its header says', async () => {
+    const fetch = stubFetch(() =>
+      Promise.resolve(new Response(null, { status: 404, headers: { 'Retry-After': '5' } }))
+    )
+    const { error } = await settle(
+      new ResilientNetworkLayer(constantRetries(3)).request(CAL, REQUEST)
+    )
+    expect(error).toMatchObject({ status: 404, retryable: false })
+    expect(error).not.toHaveProperty('retryAfterMs')
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('a wait that does not fit in requestTimeoutMs is not taken: the error comes back at once, with the wait asked', async () => {
+    const { fetch } = askToWait(429, '60')
+    const start = Date.now()
+    const { error } = await settle(
+      new ResilientNetworkLayer({ ...constantRetries(3), requestTimeoutMs: 30_000 }).request(
+        CAL,
+        REQUEST
+      )
+    )
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_HTTP_ERROR',
+      status: 429,
+      retryable: true,
+      retryAfterMs: 60_000,
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(Date.now() - start).toBe(0)
+  })
+})
+
+describe('ResilientNetworkLayer — reading the answer', () => {
+  const breakerOn: ResilienceInput = {
+    ...constantRetries(3),
+    circuitBreaker: { enabled: true, failureThreshold: 1, recoveryTimeoutMs: 1000 },
+  }
+  const unusable = new NetworkError('not what was asked for')
+
+  it('returns what the reader makes of the response', async () => {
+    stubFetch(() => status(200))
+    const { value } = await settle(
+      new ResilientNetworkLayer().request(CAL, REQUEST, undefined, (r) => r.data.length)
+    )
+    expect(value).toBe(1)
+  })
+
+  it('an answer the reader rejects is a failure of that server, and is not asked for again', async () => {
+    const fetch = stubFetch(() => status(200))
+    const layer = new ResilientNetworkLayer(breakerOn)
+    const { error } = await settle(
+      layer.request(CAL, REQUEST, undefined, () => {
+        throw unusable
+      })
+    )
+    expect(error).toBe(unusable)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(layer.getCircuitState(CAL)).toBe(CircuitState.OPEN)
+  })
+
+  it('a probe answered with something the reader rejects does not close the circuit', async () => {
+    const fetch = stubFetch(() => status(503))
+    const layer = new ResilientNetworkLayer({ ...breakerOn, ...noRetries })
+    await settle(layer.request(CAL, REQUEST))
+    vi.advanceTimersByTime(1000)
+    fetch.mockImplementation(() => status(200))
+    await settle(
+      layer.request(CAL, REQUEST, undefined, () => {
+        throw unusable
+      })
+    )
+    expect(layer.getCircuitState(CAL)).toBe(CircuitState.OPEN)
   })
 })
 
@@ -333,13 +501,43 @@ describe('ResilientNetworkLayer — User-Agent', () => {
 })
 
 describe('ResilientNetworkLayer — circuit breaker', () => {
-  const opensAfterOne: ResilienceInput = { ...noRetries, circuitBreaker: { failureThreshold: 1 } }
+  const opensAfterOne: ResilienceInput = {
+    ...noRetries,
+    circuitBreaker: { enabled: true, failureThreshold: 1 },
+  }
+
+  it('is off unless asked for: every request reaches fetch and no state is kept', async () => {
+    const fetch = stubFetch(() => status(503))
+    const layer = new ResilientNetworkLayer(noRetries)
+    for (let i = 0; i < 10; i++) await settle(layer.request(CAL, REQUEST))
+    expect(fetch).toHaveBeenCalledTimes(10)
+    expect(layer.getCircuitState(CAL)).toBeUndefined()
+  })
+
+  it('requests the caller aborts never open the circuit', async () => {
+    stubFetch(hang)
+    const layer = new ResilientNetworkLayer(opensAfterOne)
+    for (let i = 0; i < 5; i++) {
+      const controller = new AbortController()
+      const outcome = settle(layer.request(CAL, REQUEST, controller.signal))
+      controller.abort()
+      expect((await outcome).error).toMatchObject({ code: 'OTS_CLIENT_ABORTED' })
+    }
+    expect(layer.getCircuitState(CAL)).toBe(CircuitState.CLOSED)
+  })
+
+  it('a server that does not answer in time counts as a failure', async () => {
+    stubFetch(hang)
+    const layer = new ResilientNetworkLayer({ ...opensAfterOne, attemptTimeoutMs: 100 })
+    await settle(layer.request(CAL, REQUEST))
+    expect(layer.getCircuitState(CAL)).toBe(CircuitState.OPEN)
+  })
 
   it('a request that exhausts its retries counts as one failure, not one per attempt', async () => {
     stubFetch(() => status(503))
     const layer = new ResilientNetworkLayer({
       ...constantRetries(3),
-      circuitBreaker: { failureThreshold: 2 },
+      circuitBreaker: { enabled: true, failureThreshold: 2 },
     })
     await settle(layer.request(CAL, REQUEST))
     expect(layer.getCircuitState(CAL)).toBe(CircuitState.CLOSED)
@@ -420,6 +618,7 @@ describe('ResilientNetworkLayer — logging', () => {
     stubFetch(answerAfter(40, 503))
     const log = logger()
     const { error } = await settle(new ResilientNetworkLayer(noRetries, log).request(CAL, REQUEST))
+    expect(log.debug).not.toHaveBeenCalledWith(expect.stringContaining('succeeded'))
     expect(log.error).toHaveBeenCalledExactlyOnceWith(`Request to ${CAL} failed after 40ms`, error)
   })
 })

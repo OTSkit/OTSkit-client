@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { verifyAgainstRawHeader, VerificationError } from '@otskit/core'
 import type { Attestation } from '@otskit/core'
 import { ResilientNetworkLayer, USER_AGENT } from './resilience.js'
+import type { FetchResponse } from '../adapters/fetch-adapter.js'
 import { hexToBytes } from '../utils/hex.js'
 import type { Logger, ResilienceInput } from '../types.js'
 import {
@@ -104,7 +105,7 @@ export class EsploraClient {
       throw new ValidationError(`block height must be a non-negative safe integer; got ${height}`)
     }
     this.#logger?.debug(`Esplora block-height ${height}`)
-    const response = await this.#networkLayer
+    return this.#networkLayer
       .request(
         this.#url,
         {
@@ -112,7 +113,16 @@ export class EsploraClient {
           method: 'GET',
           headers: { Accept: 'text/plain' },
         },
-        signal
+        signal,
+        (response) => {
+          const text = this.#decode(response).trim()
+          if (!HEX64_RE.test(text)) {
+            throw new EsploraResponseError(
+              `esplora returned an invalid block hash for height ${height}`
+            )
+          }
+          return text.toLowerCase()
+        }
       )
       .catch((cause: unknown) => {
         if (!(cause instanceof NetworkError) || cause.status !== 404) throw cause
@@ -123,11 +133,6 @@ export class EsploraClient {
           'OTS_CLIENT_BLOCK_NOT_FOUND'
         )
       })
-    const text = this.#decode(response.data).trim()
-    if (!HEX64_RE.test(text)) {
-      throw new EsploraResponseError(`esplora returned an invalid block hash for height ${height}`)
-    }
-    return text.toLowerCase()
   }
 
   /**
@@ -140,19 +145,24 @@ export class EsploraClient {
       throw new ValidationError('block hash must be a 64-char hex string')
     }
     this.#logger?.debug(`Esplora raw header ${hash}`)
-    const response = await this.#networkLayer.request(
+    return this.#networkLayer.request(
       this.#url,
       {
         url: `${this.#url}/block/${hash}/header`,
         method: 'GET',
         headers: { Accept: 'text/plain' },
       },
-      signal
+      signal,
+      (response) => this.#readHeader(response, hash)
     )
+  }
+
+  /** Runs inside the request: a header that is not the one asked for counts against the explorer. */
+  #readHeader(response: FetchResponse, hash: string): Uint8Array {
     // Esplora serves the raw header as a hex string (160 chars), not binary bytes,
     // ignoring the requested Accept type. Decode it before checking the 80-byte size
     // and before self-authentication, both of which operate on the decoded header.
-    const hex = this.#decode(response.data).trim()
+    const hex = this.#decode(response).trim()
     let data: Uint8Array
     try {
       data = hexToBytes(hex)
@@ -176,8 +186,16 @@ export class EsploraClient {
     return data
   }
 
-  /** Decodes the response body as text, enforcing the size limit (fail-closed). */
-  #decode(data: Uint8Array): string {
+  /** Decodes the body of a 200 as text, enforcing the size limit (fail-closed). */
+  #decode({ status, data }: FetchResponse): string {
+    // Any other success means something else (partial content, changed by a proxy).
+    if (status !== 200) {
+      throw new NetworkError(`esplora answered HTTP ${status}; only 200 carries the answer`, {
+        code: 'OTS_CLIENT_HTTP_ERROR',
+        status,
+        retryable: false,
+      })
+    }
     if (data.length > MAX_ESPLORA_RESPONSE_SIZE) {
       throw new EsploraResponseError(
         `esplora response of ${data.length} bytes exceeds limit ${MAX_ESPLORA_RESPONSE_SIZE}`

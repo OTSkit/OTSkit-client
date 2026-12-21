@@ -124,6 +124,7 @@ declare class UpgradeError extends OpenTimestampsClientError {
 interface NetworkErrorOptions extends ClientErrorOptions {
     status?: number;
     retryable?: boolean;
+    retryAfterMs?: number;
 }
 /** A server could not be reached, or what it answered could not be used. */
 declare class NetworkError extends OpenTimestampsClientError {
@@ -131,10 +132,17 @@ declare class NetworkError extends OpenTimestampsClientError {
     /** HTTP status code when the failure originates from an HTTP response. */
     readonly status?: number;
     /**
-     * `false` when repeating the same request cannot help (a 4xx answer). Absent when the SDK
-     * does not know.
+     * `true` for a failure that may pass (no connection, no answer in time, HTTP 408, 429, 500,
+     * 502, 503, 504): the SDK repeats such a request while attempts and time remain. `false` when
+     * repeating the same request cannot help. Absent when the SDK does not know; it does not
+     * repeat that request either.
      */
     readonly retryable?: boolean;
+    /**
+     * How long the server asked to wait before asking again (its `Retry-After` header), in
+     * milliseconds. Present when the server sent it with a status that may pass.
+     */
+    readonly retryAfterMs?: number;
     constructor(message: string, options?: NetworkErrorOptions, code?: ClientErrorCode);
 }
 /**

@@ -6,6 +6,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { orchestrateStamp } from '../../src/core/stamp.js'
 import { ValidationError, StampError, NetworkError } from '../../src/errors.js'
 import type { ResilientNetworkLayer } from '../../src/network/resilience.js'
+import type { FetchResponse } from '../../src/adapters/fetch-adapter.js'
 import { pendingResponseFor } from '../mocks/handlers.js'
 import { describeProof, recordingLogger } from '../mocks/inspect.js'
 
@@ -21,10 +22,16 @@ const rejecting = (bad: Record<string, Error>) =>
 /** A network layer double: answers each calendar with a pending timestamp, or with `failures`. */
 function layer(failures: Record<string, Error> = {}) {
   const request = vi.fn(
-    (calendar: string, req: { url: string; body?: Uint8Array }, _signal?: AbortSignal) => {
+    async (
+      calendar: string,
+      req: { url: string; body?: Uint8Array },
+      _signal?: AbortSignal,
+      read: (response: FetchResponse) => unknown = (response) => response
+    ) => {
       const failure = failures[calendar]
-      if (failure) return Promise.reject(failure)
-      return Promise.resolve({
+      if (failure) throw failure
+      // Like the real layer, the double hands the response to the reader of the caller.
+      return read({
         ok: true,
         status: 200,
         statusText: 'OK',
@@ -182,8 +189,8 @@ describe('orchestrateStamp — submissions', () => {
 
   it('a calendar whose answer is not a timestamp counts as a failed submission', async () => {
     const net = layer()
-    net.request.mockImplementationOnce(() =>
-      Promise.resolve({ ok: true, status: 200, statusText: 'OK', data: new Uint8Array(100) })
+    net.request.mockImplementationOnce(async (_calendar, _req, _signal, read) =>
+      read!({ ok: true, status: 200, statusText: 'OK', data: new Uint8Array(100) })
     )
     const error = await stamp([A, B], net, allValid(), 2).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(StampError)

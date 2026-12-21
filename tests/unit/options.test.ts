@@ -72,10 +72,29 @@ describe('resilience options', () => {
     )
   })
 
+  it.each([1, 2, 0, null])(
+    'halfOpenMaxAttempts (%j) is gone: it says so instead of ignoring it',
+    (v) => {
+      expect(() => resolveResilience({ circuitBreaker: { halfOpenMaxAttempts: v } })).toThrow(
+        new ValidationError(
+          'resilience.circuitBreaker.halfOpenMaxAttempts must be left out: one probe is always sent'
+        )
+      )
+    }
+  )
+
+  it('the circuit breaker is off unless asked for', () => {
+    expect(resolveResilience(undefined).circuitBreaker.enabled).toBe(false)
+    expect(resolveResilience({ circuitBreaker: { enabled: true } }).circuitBreaker).toEqual({
+      enabled: true,
+      failureThreshold: 5,
+      recoveryTimeoutMs: 15000,
+    })
+  })
+
   describe.each([
     ['retries.maxAttempts', 1, Number.MAX_SAFE_INTEGER],
     ['circuitBreaker.failureThreshold', 1, Number.MAX_SAFE_INTEGER],
-    ['circuitBreaker.halfOpenMaxAttempts', 1, Number.MAX_SAFE_INTEGER],
     ['maxResponseBytes', 1, Number.MAX_SAFE_INTEGER],
     ['requestTimeoutMs', 1, TIMER_MAX],
     ['attemptTimeoutMs', 1, TIMER_MAX],

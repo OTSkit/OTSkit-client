@@ -73,6 +73,10 @@ export function resolveResilience(input: unknown): ResilienceOptions {
   for (const [old, now] of RENAMED) {
     if (root[old] !== undefined) reject(`resilience.${old}`, `given as resilience.${now}`)
   }
+  // Gone, not renamed: a value other than the old default would be silently ignored.
+  if (breaker.halfOpenMaxAttempts !== undefined) {
+    reject('resilience.circuitBreaker.halfOpenMaxAttempts', 'left out: one probe is always sent')
+  }
 
   const maxResponseBytes = integer(
     root.maxResponseBytes,
@@ -153,13 +157,6 @@ export function resolveResilience(input: unknown): ResilienceOptions {
         0,
         MAX_TIMER_MS,
         d.circuitBreaker.recoveryTimeoutMs
-      ),
-      halfOpenMaxAttempts: integer(
-        breaker.halfOpenMaxAttempts,
-        'resilience.circuitBreaker.halfOpenMaxAttempts',
-        1,
-        count,
-        d.circuitBreaker.halfOpenMaxAttempts ?? 1
       ),
     },
     ...(maxResponseBytes === 0 ? {} : { maxResponseBytes }),

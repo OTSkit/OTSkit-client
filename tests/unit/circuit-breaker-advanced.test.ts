@@ -3,15 +3,14 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { CircuitBreaker, CircuitState } from '../../src/network/circuit-breaker.js'
-import { CircuitBreakerError } from '../../src/errors.js'
+import { CircuitBreakerError, NetworkError } from '../../src/errors.js'
 
 const options = {
   enabled: true,
   failureThreshold: 3,
   recoveryTimeoutMs: 500,
-  halfOpenMaxAttempts: 1,
 }
-const boom = new Error('boom')
+const boom = new NetworkError('boom')
 
 /** An operation the test settles by hand. */
 function pending() {

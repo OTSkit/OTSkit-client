@@ -52,7 +52,7 @@ export class CalendarClient {
   async submit(digest: Uint8Array, signal?: AbortSignal): Promise<Timestamp> {
     assertCommitment(digest, MAX_DIGEST_LENGTH)
     this.logger?.debug(`Submitting digest to ${this.url}/digest`)
-    const response = await this.networkLayer.request(
+    return this.networkLayer.request(
       this.url,
       {
         url: joinUrl(this.url, '/digest'),
@@ -61,9 +61,9 @@ export class CalendarClient {
         body: digest,
         maxResponseBytes: MAX_CALENDAR_RESPONSE_SIZE,
       },
-      signal
+      signal,
+      (response) => this.#parseTimestamp(response, digest)
     )
-    return this.#parseTimestamp(response, digest)
   }
 
   /** Asks the calendar for a more complete Timestamp for `commitment` (upgrade). */
@@ -71,9 +71,8 @@ export class CalendarClient {
     assertCommitment(commitment, MAX_COMMITMENT_LENGTH)
     const path = `/timestamp/${bytesToHex(commitment)}`
     this.logger?.debug(`Querying ${this.url}${path}`)
-    let response
     try {
-      response = await this.networkLayer.request(
+      return await this.networkLayer.request(
         this.url,
         {
           url: joinUrl(this.url, path),
@@ -81,7 +80,8 @@ export class CalendarClient {
           headers: { Accept: ACCEPT },
           maxResponseBytes: MAX_CALENDAR_RESPONSE_SIZE,
         },
-        signal
+        signal,
+        (response) => this.#parseTimestamp(response, commitment)
       )
     } catch (err) {
       if (err instanceof NetworkError && err.status === 404) {
@@ -92,10 +92,12 @@ export class CalendarClient {
       }
       throw err
     }
-    return this.#parseTimestamp(response, commitment)
   }
 
-  /** Deserializes the calendar response as a Timestamp committed to `commitment`. */
+  /**
+   * Deserializes the calendar response as a Timestamp committed to `commitment`. Runs inside
+   * the request, so an answer that is not a timestamp counts against the calendar.
+   */
   #parseTimestamp(response: FetchResponse, commitment: Uint8Array): Timestamp {
     // A calendar answers 200 with the whole timestamp; any other success means something else
     // (partial content, content changed by a proxy, accepted but not done).

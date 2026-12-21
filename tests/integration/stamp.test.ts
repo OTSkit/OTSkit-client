@@ -52,6 +52,24 @@ const attestedMessages = (proof: Uint8Array) =>
     .timestamp.allAttestations()
     .map(({ msg }) => Buffer.from(msg).toString('hex'))
 
+describe('stamp() — a calendar that fails once', () => {
+  it('is sent the digest again: the calendar treats every submission as a new one', async () => {
+    server.use(
+      http.post(`${ALICE}/digest`, () => new HttpResponse(null, { status: 503 }), { once: true })
+    )
+    const requests = recordRequests()
+    const proof = await clientWith([ALICE, BOB], {
+      resilience: { retries: { backoff: { initialDelayMs: 0 } } },
+    }).stamp(TEST_HASH)
+    expect(requests.sort()).toEqual([
+      `POST ${ALICE}/digest`,
+      `POST ${ALICE}/digest`,
+      `POST ${BOB}/digest`,
+    ])
+    expect(describeProof(proof).attestations).toEqual([`pending ${ALICE}`, `pending ${BOB}`])
+  })
+})
+
 describe('stamp() - Integration', () => {
   it('returns a proof of the given hash with one pending attestation per calendar', async () => {
     const requests = recordRequests()

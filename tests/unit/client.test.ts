@@ -90,7 +90,10 @@ describe('OpenTimestampsClient — circuit breaker controls', () => {
       allowPrivateCalendars: true,
       calendars: [CAL, OTHER],
       logger,
-      resilience: { retries: { enabled: false }, circuitBreaker: { failureThreshold: 1 } },
+      resilience: {
+        retries: { enabled: false },
+        circuitBreaker: { enabled: true, failureThreshold: 1 },
+      },
     })
     await client.stamp(HASH).catch(() => {})
     return client

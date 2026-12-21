@@ -179,10 +179,48 @@ describe('upgrade() - Integration', () => {
     expect(requests).toEqual([queryOf(ALICE), queryOf(BOB)])
   })
 
+  it('asks again a calendar that says "too many requests", after the wait it names', async () => {
+    server.use(
+      http.get(
+        `${ALICE}/timestamp/:hex`,
+        () => new HttpResponse(null, { status: 429, headers: { 'Retry-After': '0' } }),
+        { once: true }
+      ),
+      confirms(ALICE),
+      answers(BOB, 404)
+    )
+    const requests = recordRequests()
+    const result = await new OpenTimestampsClient({
+      resilience: { retries: { backoff: { initialDelayMs: 0 } } },
+    }).upgrade(incomplete())
+    expect(result).toMatchObject({ complete: true, changed: true, failures: [] })
+    expect(requests).toEqual([queryOf(ALICE), queryOf(ALICE), queryOf(BOB)])
+  })
+
+  it('does not wait longer than the request may last: the failure says how long the calendar asked for', async () => {
+    server.use(
+      http.get(
+        `${ALICE}/timestamp/:hex`,
+        () => new HttpResponse(null, { status: 429, headers: { 'Retry-After': '3600' } })
+      ),
+      answers(BOB, 404)
+    )
+    const requests = recordRequests()
+    const error = await new OpenTimestampsClient().upgrade(incomplete()).catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_UPGRADE_FAILED',
+      failures: [{ calendar: ALICE, error: { status: 429, retryAfterMs: 3_600_000 } }],
+    })
+    expect(requests).toEqual([queryOf(ALICE), queryOf(BOB)])
+  })
+
   it('an open circuit is a failure of that calendar without a request', async () => {
     server.use(answers(ALICE, 500), answers(BOB, 404))
     const tripping = new OpenTimestampsClient({
-      resilience: { retries: { enabled: false }, circuitBreaker: { failureThreshold: 1 } },
+      resilience: {
+        retries: { enabled: false },
+        circuitBreaker: { enabled: true, failureThreshold: 1 },
+      },
     })
     await tripping.upgrade(incomplete()).catch(() => undefined)
     const requests = recordRequests()

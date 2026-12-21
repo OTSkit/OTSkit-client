@@ -127,6 +127,7 @@ declare class UpgradeError extends OpenTimestampsClientError {
 interface NetworkErrorOptions extends ClientErrorOptions {
     status?: number;
     retryable?: boolean;
+    retryAfterMs?: number;
 }
 /** A server could not be reached, or what it answered could not be used. */
 declare class NetworkError extends OpenTimestampsClientError {
@@ -134,10 +135,17 @@ declare class NetworkError extends OpenTimestampsClientError {
     /** HTTP status code when the failure originates from an HTTP response. */
     readonly status?: number;
     /**
-     * `false` when repeating the same request cannot help (a 4xx answer). Absent when the SDK
-     * does not know.
+     * `true` for a failure that may pass (no connection, no answer in time, HTTP 408, 429, 500,
+     * 502, 503, 504): the SDK repeats such a request while attempts and time remain. `false` when
+     * repeating the same request cannot help. Absent when the SDK does not know; it does not
+     * repeat that request either.
      */
     readonly retryable?: boolean;
+    /**
+     * How long the server asked to wait before asking again (its `Retry-After` header), in
+     * milliseconds. Present when the server sent it with a status that may pass.
+     */
+    readonly retryAfterMs?: number;
     constructor(message: string, options?: NetworkErrorOptions, code?: ClientErrorCode);
 }
 /**
@@ -186,23 +194,37 @@ interface Logger {
 type BackoffStrategy = 'exponential' | 'linear' | 'constant';
 /** Jitter type for randomizing backoff delays */
 type JitterType = 'none' | 'full' | 'equal';
-/** Retry configuration */
+/**
+ * Retry configuration. Only a failure that may pass is retried: no connection, no answer within
+ * `attemptTimeoutMs`, HTTP 408, 429, 500, 502, 503 or 504. A `Retry-After` longer than the
+ * backoff is waited for when it fits in `requestTimeoutMs`; otherwise the request ends there.
+ */
 interface RetryOptions {
     enabled: boolean;
+    /** Attempts in all, the first one included. */
     maxAttempts: number;
     backoff: {
         strategy: BackoffStrategy;
         initialDelayMs: number;
+        /** Cap of the computed delay; 0 means no wait at all. */
         maxDelayMs?: number;
         jitter: JitterType;
     };
 }
-/** Circuit breaker configuration */
+/**
+ * Circuit breaker configuration, per server. Off by default: it is for a process that keeps
+ * asking the same servers, where it saves requests to one that is down.
+ */
 interface CircuitBreakerOptions {
+    /** @default false */
     enabled: boolean;
+    /**
+     * Consecutive failed requests (each with its retries) that open the circuit. A final 4xx
+     * answer and a call the caller aborts are not failures.
+     */
     failureThreshold: number;
+    /** How long the circuit stays open before one request is let through as a probe. */
     recoveryTimeoutMs: number;
-    halfOpenMaxAttempts?: number;
 }
 /** Network resilience configuration */
 interface ResilienceOptions {
@@ -511,7 +533,8 @@ declare class OpenTimestampsClient {
      * Useful for monitoring and debugging
      *
      * @param calendarUrl The calendar URL to check
-     * @returns Circuit state: 'CLOSED', 'OPEN', or 'HALF_OPEN' (undefined if not yet initialized)
+     * @returns Circuit state: 'CLOSED', 'OPEN', or 'HALF_OPEN'; undefined if nothing was asked of
+     * that server yet or the circuit breaker is not enabled (it is off by default)
      */
     getCircuitState(calendarUrl: string): 'CLOSED' | 'OPEN' | 'HALF_OPEN' | undefined;
     /**

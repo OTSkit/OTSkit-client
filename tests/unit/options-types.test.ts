@@ -10,7 +10,7 @@ describe('the type of the resilience options', () => {
       { resilience: { retries: { enabled: false } } },
       { resilience: { retries: { maxAttempts: 1 } } },
       { resilience: { retries: { backoff: { jitter: 'none' } } } },
-      { resilience: { circuitBreaker: { halfOpenMaxAttempts: 2 } } },
+      { resilience: { circuitBreaker: { failureThreshold: 2 } } },
       { resilience: { requestTimeoutMs: 1000 } },
     ]
     // At run time the same literals are accepted too.

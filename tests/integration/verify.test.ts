@@ -98,6 +98,27 @@ describe('verify() — outcome', () => {
     ])
   })
 
+  it('asks again an explorer that fails once', async () => {
+    server.use(
+      http.get(
+        `${ESPLORA}/block-height/${BITCOIN_HEIGHT}`,
+        () => new HttpResponse(null, { status: 503 }),
+        { once: true }
+      )
+    )
+    const requests = recordRequests()
+    const result = await new OpenTimestampsClient({
+      resilience: { retries: { backoff: { initialDelayMs: 0 } } },
+    }).verify(complete())
+    expect(result).toMatchObject({ status: 'verified', blockHeight: BITCOIN_HEIGHT })
+    expect(requests).toEqual([
+      `GET ${ESPLORA}/block-height/${BITCOIN_HEIGHT}`,
+      `GET ${ESPLORA}/block-height/${BITCOIN_HEIGHT}`,
+      `GET ${WITNESS}/block-height/${BITCOIN_HEIGHT}`,
+      `GET ${ESPLORA}/block/${COMPLETE_BLOCK_HASH}/header`,
+    ])
+  })
+
   it.each([
     ['hex', 'aa'.repeat(32)],
     ['a Buffer', Buffer.alloc(32, 0xaa)],

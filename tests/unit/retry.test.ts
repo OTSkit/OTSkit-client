@@ -3,7 +3,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { withRetry } from '../../src/network/retry.js'
-import { NetworkError } from '../../src/errors.js'
+import { NetworkError, SizeLimitExceededError } from '../../src/errors.js'
 import type { RetryOptions } from '../../src/types.js'
 
 type Backoff = RetryOptions['backoff']
@@ -19,7 +19,10 @@ const logger = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.
 /** An operation that fails `failures` times and then succeeds, recording when it was called. */
 function flaky(failures: number) {
   const calledAt: number[] = []
-  const errors = Array.from({ length: failures }, (_, i) => new Error(`failure ${i + 1}`))
+  const errors = Array.from(
+    { length: failures },
+    (_, i) => new NetworkError(`failure ${i + 1}`, { retryable: true })
+  )
   const fn = vi.fn(() => {
     calledAt.push(Date.now())
     const error = errors[calledAt.length - 1]
@@ -87,9 +90,7 @@ describe('withRetry — attempts', () => {
     const { error } = await settle(withRetry(fn, options(), log))
     expect(error).toBe(clientError)
     expect(fn).toHaveBeenCalledTimes(1)
-    expect(log.debug).toHaveBeenCalledWith(
-      'Error is not retryable (4xx client error), failing immediately'
-    )
+    expect(log.debug).toHaveBeenCalledWith('Error is not retryable, failing immediately')
   })
 
   it('needs no logger to stop at a non-retryable error', async () => {
@@ -113,12 +114,18 @@ describe('withRetry — attempts', () => {
     expect(fn).toHaveBeenCalledTimes(1)
   })
 
-  it('retries when what was thrown is not an object, and ends with it wrapped as text', async () => {
+  it.each<[string, unknown]>([
+    ['an error that is not of this SDK (a logger that throws)', new TypeError('logger broke')],
+    ['a network error nobody classified', new NetworkError('unclassified')],
+    ['a response that is too large', new SizeLimitExceededError(10, 11)],
+    ['something that is not an error', null],
+  ])('never repeats the request after %s, and rejects with it untouched', async (_name, thrown) => {
     // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- the case under test
-    const fn = vi.fn(() => Promise.reject(null))
-    const { error } = await settle(withRetry(fn, options({}, 2)))
-    expect(error).toEqual(new Error('null'))
-    expect(fn).toHaveBeenCalledTimes(2)
+    const fn = vi.fn(() => Promise.reject(thrown))
+    const { error } = await settle(withRetry(fn, options()))
+    expect(error).toBe(thrown)
+    expect(fn).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('logs each attempt and each wait', async () => {
@@ -140,8 +147,7 @@ describe('withRetry — backoff', () => {
     ['exponential', { strategy: 'exponential' }, [100, 200, 400, 800]],
     ['exponential capped', { strategy: 'exponential', maxDelayMs: 250 }, [100, 200, 250, 250]],
     ['linear capped', { strategy: 'linear', maxDelayMs: 300 }, [100, 200, 300, 300]],
-    // 0 means "no cap" today (noted for R2).
-    ['maxDelayMs 0', { strategy: 'exponential', maxDelayMs: 0 }, [100, 200, 400, 800]],
+    ['maxDelayMs 0 is a cap of zero', { strategy: 'exponential', maxDelayMs: 0 }, [0, 0, 0, 0]],
   ])('%s waits %j → %j', async (_name, backoff, expected) => {
     const op = flaky(4)
     await settle(withRetry(op.fn, options(backoff)))
@@ -171,7 +177,71 @@ describe('withRetry — backoff', () => {
   })
 })
 
+describe('withRetry — the wait the server asks for (Retry-After)', () => {
+  const asked = (retryAfterMs: number) =>
+    new NetworkError('HTTP 429', { status: 429, retryable: true, retryAfterMs })
+
+  /** Fails once with `error`, then succeeds; reports the wait in between. */
+  function once(error: unknown) {
+    const calledAt: number[] = []
+    const fn = vi.fn(() => {
+      calledAt.push(Date.now())
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- an error in every case here
+      return calledAt.length === 1 ? Promise.reject(error) : Promise.resolve('ok')
+    })
+    return { fn, waited: () => calledAt[1]! - calledAt[0]! }
+  }
+
+  it('waits what the server asks when it is longer than the backoff', async () => {
+    const op = once(asked(1000))
+    expect(await settle(withRetry(op.fn, options()))).toEqual({ value: 'ok' })
+    expect(op.waited()).toBe(1000)
+  })
+
+  it('waits the backoff when the server asks for less', async () => {
+    const op = once(asked(0))
+    await settle(withRetry(op.fn, options()))
+    expect(op.waited()).toBe(100)
+  })
+
+  it('adds no jitter to the wait the server asked for', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const op = once(asked(1000))
+    await settle(withRetry(op.fn, options({ jitter: 'full' })))
+    expect(op.waited()).toBe(1000)
+  })
+
+  it('a wait that ends exactly at the deadline is not started: the error comes back at once', async () => {
+    const error = asked(1000)
+    const op = once(error)
+    const outcome = await settle(
+      withRetry(op.fn, options(), undefined, undefined, Date.now() + 1000)
+    )
+    expect(outcome.error).toBe(error)
+    expect(op.fn).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('a wait that ends before the deadline is taken', async () => {
+    const op = once(asked(1000))
+    const outcome = await settle(
+      withRetry(op.fn, options(), undefined, undefined, Date.now() + 1001)
+    )
+    expect(outcome).toEqual({ value: 'ok' })
+  })
+})
+
 describe('withRetry — cancellation', () => {
+  it('a signal aborted between the failure and the wait rejects with the abort and starts no wait', async () => {
+    const op = flaky(1)
+    const controller = new AbortController()
+    const log = { ...logger(), debug: (m: string) => m.startsWith('Retry') && controller.abort() }
+    const { error } = await settle(withRetry(op.fn, options(), log, controller.signal))
+    expect(error).toMatchObject({ code: 'OTS_CLIENT_ABORTED' })
+    expect(op.fn).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('an abort during the wait rejects with the abort, not the failure before it, and never retries', async () => {
     const op = flaky(1)
     const controller = new AbortController()
@@ -193,7 +263,7 @@ describe('withRetry — cancellation', () => {
 
   it('a signal already aborted when the attempt fails rejects without waiting', async () => {
     const controller = new AbortController()
-    const failure = new Error('failed while aborting')
+    const failure = new NetworkError('failed while aborting', { retryable: true })
     const fn = vi.fn(() => {
       controller.abort()
       return Promise.reject(failure)

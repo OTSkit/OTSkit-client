@@ -336,3 +336,32 @@ describe('CalendarClient.getTimestamp', () => {
     expect(logger.lines).toContain(`debug: Querying ${CAL}/timestamp/${DIGEST_HEX}`)
   })
 })
+
+describe('CalendarClient — what the circuit breaker of the calendar learns', () => {
+  const watched = () => {
+    const layer = new ResilientNetworkLayer({
+      retries: { enabled: false },
+      circuitBreaker: { enabled: true, failureThreshold: 1 },
+    })
+    return { layer, client: new CalendarClient(CAL, layer) }
+  }
+
+  it.each<[string, () => Response]>([
+    ['bytes that are not a timestamp', () => bytes(new Uint8Array([1, 2, 3]))],
+    ['a 206', () => bytes(bitcoinResponseFor(DIGEST, 700000), { status: 206 })],
+  ])('%s count against the calendar, on submit and on getTimestamp', async (_name, answer) => {
+    server.use(http.post(`${CAL}/digest`, answer), http.get(`${CAL}/timestamp/:hex`, answer))
+    for (const call of ['submit', 'getTimestamp'] as const) {
+      const { layer, client } = watched()
+      await expect(client[call](DIGEST)).rejects.toBeInstanceOf(NetworkError)
+      expect(layer.getCircuitState(CAL)).toBe('OPEN')
+    }
+  })
+
+  it('"not yet" (404) does not: the calendar answered', async () => {
+    server.use(http.get(`${CAL}/timestamp/:hex`, () => new HttpResponse(null, { status: 404 })))
+    const { layer, client } = watched()
+    await expect(client.getTimestamp(DIGEST)).rejects.toThrow(CommitmentNotFoundError)
+    expect(layer.getCircuitState(CAL)).toBe('CLOSED')
+  })
+})

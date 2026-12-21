@@ -3,7 +3,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { CircuitBreaker, CircuitState } from '../../src/network/circuit-breaker.js'
-import { CircuitBreakerError, NetworkError } from '../../src/errors.js'
+import { AbortError, CircuitBreakerError, NetworkError } from '../../src/errors.js'
 import type { CircuitBreakerOptions } from '../../src/types.js'
 
 const KEY = 'https://calendar.example.com'
@@ -15,7 +15,6 @@ const breaker = (overrides: Partial<CircuitBreakerOptions> = {}, logger = silent
       enabled: true,
       failureThreshold: 3,
       recoveryTimeoutMs: RECOVERY,
-      halfOpenMaxAttempts: 1,
       ...overrides,
     },
     logger
@@ -25,7 +24,9 @@ function silent() {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 }
 
-const boom = new Error('boom')
+const boom = new NetworkError('boom')
+const notFound = new NetworkError('HTTP 404', { status: 404, retryable: false })
+const answer404 = () => Promise.reject(notFound)
 const fail = () => Promise.reject(boom)
 const succeed = () => Promise.resolve('ok')
 
@@ -69,13 +70,53 @@ describe('CircuitBreaker — closed', () => {
     expect(cb.getState(KEY)).toBe(CircuitState.OPEN)
   })
 
-  it('errors marked retryable: false (4xx) never open the circuit', async () => {
+  it('a 4xx answer never opens the circuit: the server is there', async () => {
     const cb = breaker()
-    const notFound = new NetworkError('HTTP 404', { retryable: false })
-    for (let i = 0; i < 10; i++) {
-      await expect(cb.execute(KEY, () => Promise.reject(notFound))).rejects.toBe(notFound)
-    }
+    for (let i = 0; i < 10; i++) await expect(cb.execute(KEY, answer404)).rejects.toBe(notFound)
     expect(cb.getState(KEY)).toBe(CircuitState.CLOSED)
+  })
+
+  it('a 4xx answer in between resets the count of consecutive failures, like a success', async () => {
+    const cb = breaker()
+    await failTimes(cb, 2)
+    await expect(cb.execute(KEY, answer404)).rejects.toBe(notFound)
+    await failTimes(cb, 2)
+    expect(cb.getState(KEY)).toBe(CircuitState.CLOSED)
+  })
+
+  it.each<[string, unknown]>([
+    ["the caller's abort", new AbortError('gave up')],
+    ['an error that is not of this SDK', new TypeError('logger broke')],
+  ])(
+    '%s says nothing about the server: it neither opens the circuit nor resets the count',
+    async (_n, error) => {
+      const cb = breaker()
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- an error in every case here
+      const neutral = () => Promise.reject(error)
+      for (let i = 0; i < 10; i++) await expect(cb.execute(KEY, neutral)).rejects.toBe(error)
+      expect(cb.getState(KEY)).toBe(CircuitState.CLOSED)
+
+      await failTimes(cb, 2)
+      await expect(cb.execute(KEY, neutral)).rejects.toBe(error)
+      await failTimes(cb, 1)
+      expect(cb.getState(KEY)).toBe(CircuitState.OPEN)
+    }
+  )
+
+  it.each<[string, NetworkError]>([
+    ['a 5xx answer', new NetworkError('HTTP 501', { status: 501, retryable: false })],
+    [
+      'a 429 that outlasted the retries',
+      new NetworkError('HTTP 429', { status: 429, retryable: true }),
+    ],
+    [
+      'an answer that is not what was asked for',
+      new NetworkError('not a timestamp', { retryable: false }),
+    ],
+  ])('%s counts as a failure', async (_n, error) => {
+    const cb = breaker({ failureThreshold: 1 })
+    await expect(cb.execute(KEY, () => Promise.reject(error))).rejects.toBe(error)
+    expect(cb.getState(KEY)).toBe(CircuitState.OPEN)
   })
 
   it('errors marked retryable: true count as failures', async () => {
@@ -168,35 +209,73 @@ describe('CircuitBreaker — half-open', () => {
     await expect(cb.execute(KEY, succeed)).resolves.toBe('ok')
   })
 
-  it('rejects a second request while the single allowed probe is in flight', async () => {
-    const logger = silent()
-    const cb = await opened(logger)
-    const probe = cb.execute(KEY, () => new Promise<string>(() => {}))
+  it('a second request during the probe is rejected and changes nothing: the probe still closes the circuit', async () => {
+    const cb = await opened()
+    let finish!: (value: string) => void
+    const probe = cb.execute(KEY, () => new Promise<string>((r) => (finish = r)))
     const second = vi.fn(succeed)
     await expect(cb.execute(KEY, second)).rejects.toBeInstanceOf(CircuitBreakerError)
     expect(second).not.toHaveBeenCalled()
-    expect(logger.warn).toHaveBeenCalledWith(
-      `Circuit breaker for ${KEY} reopening after failed HALF_OPEN attempts`
+    expect(cb.getState(KEY)).toBe(CircuitState.HALF_OPEN)
+
+    finish('ok')
+    await probe
+    expect(cb.getState(KEY)).toBe(CircuitState.CLOSED)
+  })
+
+  it('a probe answered with a 4xx closes the circuit', async () => {
+    const cb = await opened()
+    await expect(cb.execute(KEY, answer404)).rejects.toBe(notFound)
+    expect(cb.getState(KEY)).toBe(CircuitState.CLOSED)
+  })
+
+  it('a probe the caller aborts decides nothing: the next request is the probe', async () => {
+    const cb = await opened()
+    const aborted = new AbortError('gave up')
+    await expect(cb.execute(KEY, () => Promise.reject(aborted))).rejects.toBe(aborted)
+    expect(cb.getState(KEY)).toBe(CircuitState.HALF_OPEN)
+    await expect(cb.execute(KEY, succeed)).resolves.toBe('ok')
+    expect(cb.getState(KEY)).toBe(CircuitState.CLOSED)
+  })
+})
+
+describe('CircuitBreaker — a request admitted before the circuit opened', () => {
+  /** One request in flight, then three failures open the circuit. */
+  async function openedWithOneInFlight() {
+    const cb = breaker()
+    let settle!: { resolve: (v: string) => void; reject: (e: unknown) => void }
+    const old = cb.execute(
+      KEY,
+      () => new Promise<string>((resolve, reject) => (settle = { resolve, reject }))
     )
-    void probe
+    await failTimes(cb, 3)
+    return { cb, old, settle }
+  }
+
+  it('failing while the circuit is open does not start the recovery wait over', async () => {
+    const { cb, old, settle } = await openedWithOneInFlight()
+    vi.advanceTimersByTime(RECOVERY - 1)
+    settle.reject(boom)
+    await expect(old).rejects.toBe(boom)
+    vi.advanceTimersByTime(1)
+    await expect(cb.execute(KEY, succeed)).resolves.toBe('ok')
   })
 
-  it('halfOpenMaxAttempts lets that many probes run at once and rejects the next', async () => {
-    const cb = await opened(silent(), { halfOpenMaxAttempts: 3 })
-    const op = vi.fn(() => new Promise<string>(() => {}))
-    for (let i = 0; i < 3; i++) void cb.execute(KEY, op)
-    expect(op).toHaveBeenCalledTimes(3)
-    await expect(cb.execute(KEY, op)).rejects.toBeInstanceOf(CircuitBreakerError)
-    expect(op).toHaveBeenCalledTimes(3)
-  })
+  it.each(['succeeds', 'fails'])('%s during a later probe without deciding it', async (how) => {
+    const { cb, old, settle } = await openedWithOneInFlight()
+    vi.advanceTimersByTime(RECOVERY)
+    let finish!: (value: string) => void
+    const probe = cb.execute(KEY, () => new Promise<string>((r) => (finish = r)))
 
-  it('built directly with halfOpenMaxAttempts 0 it still allows one probe', async () => {
-    // The public options reject 0; this is the class's own fallback.
-    const cb = await opened(silent(), { halfOpenMaxAttempts: 0 })
-    const op = vi.fn(() => new Promise<string>(() => {}))
-    void cb.execute(KEY, op)
-    await expect(cb.execute(KEY, op)).rejects.toBeInstanceOf(CircuitBreakerError)
-    expect(op).toHaveBeenCalledTimes(1)
+    if (how === 'succeeds') settle.resolve('late')
+    else settle.reject(boom)
+    await old.catch(() => {})
+    expect(cb.getState(KEY)).toBe(CircuitState.HALF_OPEN)
+    await expect(cb.execute(KEY, succeed)).rejects.toBeInstanceOf(CircuitBreakerError)
+
+    finish('ok')
+    await probe
+    expect(cb.getState(KEY)).toBe(CircuitState.CLOSED)
   })
 })
 

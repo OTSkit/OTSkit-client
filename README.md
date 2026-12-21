@@ -28,11 +28,11 @@
 - **`verify()`** — Verify a completed proof against the Bitcoin blockchain via Esplora
 
 ### Enterprise-Grade Resilience
-- **Circuit Breaker** — Per-calendar isolation; one failing calendar never affects the others
+- **Circuit Breaker (opt-in)** — Per-server isolation for processes that keep asking the same servers; off by default
 - **Exponential Backoff** — Three strategies (`exponential`, `linear`, `constant`) with three jitter modes (`full`, `equal`, `none`)
 - **Two time limits** — `requestTimeoutMs` (one request to one server, retries included) and `attemptTimeoutMs` (each attempt). For a limit on the whole call, pass `AbortSignal.timeout(ms)` as `signal`
 - **Threshold Submissions** — `stamp()` requires N-of-M successful submissions (default 2-of-4); configurable
-- **Fail-Fast on 4xx** — Client errors are never retried; only 5xx and network failures trigger retries
+- **Retries only what may pass** — A failed connection, an attempt that timed out and HTTP 408, 429, 500, 502, 503, 504; any other answer is final. `Retry-After` is honoured when it fits in `requestTimeoutMs`
 
 ### Developer Experience
 - **TypeScript-first** — Strict types throughout; full IntelliSense for every option and error
@@ -240,6 +240,9 @@ const client = new OpenTimestampsClient({ logger: console })
 
 ### Monitoring circuit breakers
 
+The circuit breaker is off by default; these report `undefined` until it is enabled with
+`resilience: { circuitBreaker: { enabled: true } }`.
+
 ```typescript
 const state = client.getCircuitState('https://alice.btc.calendar.opentimestamps.org')
 // 'CLOSED' | 'OPEN' | 'HALF_OPEN' | undefined
@@ -302,19 +305,30 @@ resilience: {
     backoff: {
       strategy: 'exponential', // 'exponential' | 'linear' | 'constant'
       initialDelayMs: 200,     // default
-      maxDelayMs: 5_000,       // default; caps the computed delay
+      maxDelayMs: 5_000,       // default; caps the computed delay (0 = no wait)
       jitter: 'full',          // 'full' | 'equal' | 'none'
     },
   },
 
   circuitBreaker: {
-    enabled: true,            // default
-    failureThreshold: 5,      // consecutive failures before OPEN (default)
-    recoveryTimeoutMs: 15_000,// time in OPEN before trying HALF_OPEN (default)
-    halfOpenMaxAttempts: 1,   // probing requests in HALF_OPEN state (default)
+    enabled: false,           // default: off
+    failureThreshold: 5,      // consecutive failed requests before OPEN (default)
+    recoveryTimeoutMs: 15_000,// time in OPEN before one probe is let through (default)
   },
 }
 ```
+
+**What is retried.** A request is sent again, up to `maxAttempts` times in all, only after a
+failure that may pass: no connection, no answer within `attemptTimeoutMs`, or HTTP 408, 429, 500,
+502, 503 or 504. Any other answer ends the request at the first attempt: another 4xx or 5xx, a
+redirect, a response that is too large or that is not what was asked for. `stamp` retries its
+submission too: a calendar treats every submission as a new one, so sending a digest twice only
+leaves an unused entry there.
+
+**`Retry-After`.** When a 408, 429 or 5xx answer carries it (seconds or an HTTP date), the next
+attempt waits that long if it is longer than the backoff. If the wait would not be over within
+`requestTimeoutMs`, the request ends at once with that HTTP error, and `error.retryAfterMs` says
+how long the server asked for. A browser only sees the header if the server exposes it to CORS.
 
 **Backoff strategies:**
 
@@ -337,9 +351,16 @@ resilience: {
 ```
 CLOSED ──(failureThreshold consecutive failures)──► OPEN
 OPEN   ──(recoveryTimeoutMs elapsed)             ──► HALF_OPEN
-HALF_OPEN ──(success)                            ──► CLOSED
-HALF_OPEN ──(failure)                            ──► OPEN
+HALF_OPEN ──(the probe is answered)              ──► CLOSED
+HALF_OPEN ──(the probe fails)                    ──► OPEN
 ```
+
+One request, retries included, counts once. It counts as a failure when the server could not be
+reached, did not answer in time, or answered something that cannot be used (a 5xx, a 429 that
+outlasted the retries, bytes that are not a timestamp). A final 4xx such as the 404 of "not
+confirmed yet" is an answer: it resets the count and closes a probing circuit. A call the caller
+aborts counts as neither. In `HALF_OPEN` one request goes through as the probe; the others are
+rejected with `CircuitBreakerError` until it ends.
 
 ---
 
@@ -422,9 +443,9 @@ All errors extend `OpenTimestampsClientError extends Error`.
 | `StampError` | `stamp()` did not reach `minimumSuccessfulSubmissions`. Has `.successfulSubmissions` and `.failedSubmissions` arrays |
 | `UpgradeError` | No calendar confirmed the timestamp yet |
 | `AbortError` | The caller's signal aborted the call (`OTS_CLIENT_ABORTED`). `.cause` is the signal's reason |
-| `NetworkError` | A server could not be reached or its answer could not be used. Has `.status?: number` |
+| `NetworkError` | A server could not be reached or its answer could not be used. Has `.status?`, `.retryable?` (`true` for a failure that may pass) and `.retryAfterMs?` (what `Retry-After` asked) |
 | `TimeoutError extends NetworkError` | A server did not answer within `requestTimeoutMs` or `attemptTimeoutMs` (`OTS_CLIENT_TIMEOUT`) |
-| `CircuitBreakerError extends NetworkError` | Request rejected because the circuit is OPEN |
+| `CircuitBreakerError extends NetworkError` | Request rejected because the circuit is OPEN, or probing with another request. Only with the circuit breaker enabled |
 | `CommitmentNotFoundError extends NetworkError` | Calendar returned 404 for a commitment |
 | `SizeLimitExceededError extends NetworkError` | A response exceeded its size limit (10 000 bytes for a calendar). Has `.maxBytes`, `.actualBytes?` and `.status?` |
 | `EsploraResponseError extends NetworkError` | Esplora returned an invalid, malformed, or oversized response |

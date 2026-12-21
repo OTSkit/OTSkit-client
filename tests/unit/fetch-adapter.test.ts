@@ -32,6 +32,16 @@ const chunked = (...chunks: number[]) =>
   )
 
 describe('createTimeoutController', () => {
+  it.each([
+    ['attemptTimeoutMs', true],
+    ['requestTimeoutMs', undefined],
+  ] as const)('the TimeoutError of %s has retryable %s', (option, retryable) => {
+    vi.useFakeTimers()
+    const { signal } = createTimeoutController(10, option)
+    vi.advanceTimersByTime(10)
+    expect((signal.reason as TimeoutError).retryable).toBe(retryable)
+  })
+
   it('aborts exactly when the limit is reached, with a TimeoutError that names the option', () => {
     vi.useFakeTimers()
     const controller = createTimeoutController(100, 'attemptTimeoutMs')
@@ -209,6 +219,42 @@ describe('executeRequest — the status decides before the body', () => {
   })
 })
 
+describe('executeRequest — Retry-After', () => {
+  const NOW = Date.UTC(2026, 11, 21, 12, 0, 0)
+  const answered = async (status: number, retryAfter?: string) => {
+    vi.useFakeTimers({ now: NOW })
+    stubFetch(() =>
+      Promise.resolve(
+        new Response(null, {
+          status,
+          ...(retryAfter === undefined ? {} : { headers: { 'Retry-After': retryAfter } }),
+        })
+      )
+    )
+    return executeRequest({ url: URL, method: 'GET' }, 10)
+  }
+
+  it.each<[string, string, number]>([
+    ['seconds', '120', 120_000],
+    ['zero seconds', '0', 0],
+    ['a date 30 s ahead', new Date(NOW + 30_000).toUTCString(), 30_000],
+    ['a date in the past', new Date(NOW - 30_000).toUTCString(), 0],
+  ])('reads %s as milliseconds from now', async (_name, header, expected) => {
+    expect(await answered(503, header)).toMatchObject({ status: 503, retryAfterMs: expected })
+  })
+
+  it.each(['abc', '-5', '1.5', '', '2026-12-21', '12 potatoes'])(
+    'takes %j as no indication at all',
+    async (header) => {
+      expect(await answered(503, header)).not.toHaveProperty('retryAfterMs')
+    }
+  )
+
+  it('a response without the header carries no wait', async () => {
+    expect(await answered(503)).not.toHaveProperty('retryAfterMs')
+  })
+})
+
 describe('executeRequest — bounded body', () => {
   it('accepts a body of exactly the limit, across chunks', async () => {
     stubFetch(() => Promise.resolve(chunked(4, 6)))
@@ -299,7 +345,11 @@ describe('executeRequest — failures become NetworkError', () => {
     const refused = new TypeError('fetch failed')
     const error = await failing(refused)
     expect(error).toBeInstanceOf(NetworkError)
-    expect(error).toMatchObject({ message: 'Network request failed: fetch failed', cause: refused })
+    expect(error).toMatchObject({
+      message: 'Network request failed: fetch failed',
+      cause: refused,
+      retryable: true, // no answer came: it may pass
+    })
   })
 
   it('a thrown non-Error keeps its text and stays as the cause', async () => {

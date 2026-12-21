@@ -243,7 +243,8 @@ export class OpenTimestampsClient {
    * Useful for monitoring and debugging
    *
    * @param calendarUrl The calendar URL to check
-   * @returns Circuit state: 'CLOSED', 'OPEN', or 'HALF_OPEN' (undefined if not yet initialized)
+   * @returns Circuit state: 'CLOSED', 'OPEN', or 'HALF_OPEN'; undefined if nothing was asked of
+   * that server yet or the circuit breaker is not enabled (it is off by default)
    */
   getCircuitState(calendarUrl: string): 'CLOSED' | 'OPEN' | 'HALF_OPEN' | undefined {
     return this.#networkLayer.getCircuitState(calendarUrl)

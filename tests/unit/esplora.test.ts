@@ -380,3 +380,69 @@ describe('EsploraClient — built by a caller', () => {
     ])
   })
 })
+
+describe('EsploraClient — what the circuit breaker of the explorer learns', () => {
+  const watched = () => {
+    const layer = new ResilientNetworkLayer({
+      retries: { enabled: false },
+      circuitBreaker: { enabled: true, failureThreshold: 1 },
+    })
+    return { layer, client: esploraOver(layer) }
+  }
+
+  it('an answer that is not a block hash counts against the explorer', async () => {
+    server.use(
+      http.get(`${PUBLIC_ESPLORA_URL}/block-height/${HEIGHT}`, () => HttpResponse.text('nope'))
+    )
+    const { layer, client } = watched()
+    await expect(client.blockHash(HEIGHT)).rejects.toBeInstanceOf(EsploraResponseError)
+    expect(layer.getCircuitState(PUBLIC_ESPLORA_URL)).toBe('OPEN')
+  })
+
+  it('a header that is not the one asked for counts against the explorer', async () => {
+    const { header, hash } = makeRawHeader(DIGEST, TIME)
+    header[0] = header[0]! ^ 0xff
+    server.use(
+      http.get(`${PUBLIC_ESPLORA_URL}/block/${hash}/header`, () =>
+        HttpResponse.text(Buffer.from(header).toString('hex'))
+      )
+    )
+    const { layer, client } = watched()
+    await expect(client.rawBlockHeader(hash)).rejects.toBeInstanceOf(EsploraResponseError)
+    expect(layer.getCircuitState(PUBLIC_ESPLORA_URL)).toBe('OPEN')
+  })
+
+  it('"no block at that height" (404) does not: the explorer answered', async () => {
+    server.use(
+      http.get(
+        `${PUBLIC_ESPLORA_URL}/block-height/${HEIGHT}`,
+        () => new HttpResponse(null, { status: 404 })
+      )
+    )
+    const { layer, client } = watched()
+    await expect(client.blockHash(HEIGHT)).rejects.toMatchObject({
+      code: 'OTS_CLIENT_BLOCK_NOT_FOUND',
+    })
+    expect(layer.getCircuitState(PUBLIC_ESPLORA_URL)).toBe('CLOSED')
+  })
+
+  it.each(['blockHash', 'rawBlockHeader'] as const)(
+    '%s takes only a 200: a 206 with the right content in it is not the answer',
+    async (call) => {
+      const { header, hash } = makeRawHeader(DIGEST, TIME)
+      server.use(
+        http.get(`${PUBLIC_ESPLORA_URL}/block-height/${HEIGHT}`, () =>
+          HttpResponse.text(BLOCKHASH, { status: 206 })
+        ),
+        http.get(`${PUBLIC_ESPLORA_URL}/block/${hash}/header`, () =>
+          HttpResponse.text(Buffer.from(header).toString('hex'), { status: 206 })
+        )
+      )
+      const client = newClient()
+      const error = await (
+        call === 'blockHash' ? client.blockHash(HEIGHT) : client.rawBlockHeader(hash)
+      ).catch((e: unknown) => e)
+      expect(error).toMatchObject({ code: 'OTS_CLIENT_HTTP_ERROR', status: 206, retryable: false })
+    }
+  )
+})

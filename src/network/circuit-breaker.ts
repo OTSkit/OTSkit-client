@@ -3,7 +3,7 @@
  */
 
 import { CircuitBreakerOptions, Logger } from '../types.js'
-import { CircuitBreakerError, isNotRetryable } from '../errors.js'
+import { CircuitBreakerError, NetworkError, isRetryable } from '../errors.js'
 
 export enum CircuitState {
   CLOSED = 'CLOSED',
@@ -13,14 +13,30 @@ export enum CircuitState {
 // An enum is a plain object at run time; callers compare against these values.
 Object.freeze(CircuitState)
 
-interface CircuitStats {
+interface Circuit {
+  state: CircuitState
   consecutiveFailures: number
-  lastFailureTime?: number
-  halfOpenAttempts: number
+  openedAt: number
+  /** The one request allowed through in HALF_OPEN is in flight. */
+  probing: boolean
+  /** Goes up each time the circuit starts probing; a request only decides for its own. */
+  generation: number
+}
+
+/** What the end of a request says about the server. */
+type Outcome = 'alive' | 'failed' | 'nothing'
+
+function outcomeOf(error: unknown): Outcome {
+  // The caller's abort and errors from outside this SDK say nothing about the server.
+  if (!(error instanceof NetworkError)) return 'nothing'
+  // A 4xx that will not pass ("no such commitment yet") is an answer: the server is there.
+  const { status } = error
+  const answered = status !== undefined && status >= 400 && status < 500 && !isRetryable(error)
+  return answered ? 'alive' : 'failed'
 }
 
 export class CircuitBreaker {
-  private readonly circuits = new Map<string, { state: CircuitState; stats: CircuitStats }>()
+  private readonly circuits = new Map<string, Circuit>()
 
   constructor(
     private readonly options: CircuitBreakerOptions,
@@ -28,103 +44,84 @@ export class CircuitBreaker {
   ) {}
 
   /**
-   * Execute a request through the circuit breaker
+   * Runs `fn` unless the circuit of `key` is open. After the recovery wait one request goes
+   * through as a probe; the others are rejected until it ends, without changing anything.
    */
   async execute<T>(key: string, fn: () => Promise<T>): Promise<T> {
     if (!this.options.enabled) {
       return fn()
     }
 
-    const circuit = this.getOrCreateCircuit(key)
-
-    // Check if circuit is open
-    if (circuit.state === CircuitState.OPEN) {
-      const shouldAttemptRecovery = this.shouldAttemptRecovery(circuit)
-
-      if (shouldAttemptRecovery) {
-        this.logger?.info(`Circuit breaker for ${key} entering HALF_OPEN state`)
-        circuit.state = CircuitState.HALF_OPEN
-        circuit.stats.halfOpenAttempts = 0
-      } else {
-        throw new CircuitBreakerError(key)
-      }
-    }
-
-    // Check if too many half-open attempts
-    if (circuit.state === CircuitState.HALF_OPEN) {
-      const maxAttempts = this.options.halfOpenMaxAttempts || 1
-      if (circuit.stats.halfOpenAttempts >= maxAttempts) {
-        /* v8 ignore next */
-        this.logger?.warn(`Circuit breaker for ${key} reopening after failed HALF_OPEN attempts`)
-        circuit.state = CircuitState.OPEN
-        circuit.stats.lastFailureTime = Date.now()
-        throw new CircuitBreakerError(key)
-      }
-      circuit.stats.halfOpenAttempts++
-    }
-
-    try {
-      const result = await fn()
-      this.onSuccess(key, circuit)
-      return result
-    } catch (error) {
-      // 4xx semantic errors (e.g., "commitment not found yet") are not infrastructure
-      // failures — they must not open the circuit against an otherwise healthy calendar.
-      if (!isNotRetryable(error)) {
-        this.onFailure(key, circuit)
-      }
-      throw error
-    }
-  }
-
-  private getOrCreateCircuit(key: string) {
     let circuit = this.circuits.get(key)
     if (!circuit) {
       circuit = {
         state: CircuitState.CLOSED,
-        stats: {
-          consecutiveFailures: 0,
-          halfOpenAttempts: 0,
-        },
+        consecutiveFailures: 0,
+        openedAt: 0,
+        probing: false,
+        generation: 0,
       }
       this.circuits.set(key, circuit)
     }
-    return circuit
-  }
 
-  private shouldAttemptRecovery(circuit: { state: CircuitState; stats: CircuitStats }): boolean {
-    /* v8 ignore next */
-    if (!circuit.stats.lastFailureTime) return false
-
-    const elapsed = Date.now() - circuit.stats.lastFailureTime
-    return elapsed >= this.options.recoveryTimeoutMs
-  }
-
-  private onSuccess(key: string, circuit: { state: CircuitState; stats: CircuitStats }) {
-    if (circuit.state === CircuitState.HALF_OPEN) {
-      this.logger?.info(`Circuit breaker for ${key} closing after successful HALF_OPEN attempt`)
-      circuit.state = CircuitState.CLOSED
+    if (circuit.state === CircuitState.OPEN) {
+      if (Date.now() - circuit.openedAt < this.options.recoveryTimeoutMs) {
+        throw new CircuitBreakerError(key)
+      }
+      this.logger?.info(`Circuit breaker for ${key} entering HALF_OPEN state`)
+      circuit.state = CircuitState.HALF_OPEN
+      circuit.probing = false
+      circuit.generation++
     }
 
-    circuit.stats.consecutiveFailures = 0
-    circuit.stats.halfOpenAttempts = 0
+    if (circuit.state === CircuitState.HALF_OPEN) {
+      if (circuit.probing) throw new CircuitBreakerError(key)
+      circuit.probing = true
+    }
+
+    const { generation } = circuit
+    let outcome: Outcome = 'alive'
+    try {
+      return await fn()
+    } catch (error) {
+      outcome = outcomeOf(error)
+      throw error
+    } finally {
+      // A request admitted before the circuit opened, or before reset(), decides nothing now.
+      if (circuit.generation === generation && this.circuits.get(key) === circuit) {
+        this.settle(key, circuit, outcome)
+      }
+    }
   }
 
-  private onFailure(key: string, circuit: { state: CircuitState; stats: CircuitStats }) {
-    circuit.stats.consecutiveFailures++
-    circuit.stats.lastFailureTime = Date.now()
+  private settle(key: string, circuit: Circuit, outcome: Outcome): void {
+    if (circuit.state === CircuitState.OPEN) return
 
     if (circuit.state === CircuitState.HALF_OPEN) {
-      this.logger?.warn(`Circuit breaker for ${key} reopening after failed HALF_OPEN attempt`)
-      circuit.state = CircuitState.OPEN
+      circuit.probing = false
+      if (outcome === 'alive') {
+        this.logger?.info(`Circuit breaker for ${key} closing after successful HALF_OPEN attempt`)
+        circuit.state = CircuitState.CLOSED
+        circuit.consecutiveFailures = 0
+      } else if (outcome === 'failed') {
+        this.logger?.warn(`Circuit breaker for ${key} reopening after failed HALF_OPEN attempt`)
+        circuit.state = CircuitState.OPEN
+        circuit.openedAt = Date.now()
+      }
       return
     }
 
-    if (circuit.stats.consecutiveFailures >= this.options.failureThreshold) {
-      this.logger?.warn(
-        `Circuit breaker for ${key} opening after ${circuit.stats.consecutiveFailures} consecutive failures`
-      )
-      circuit.state = CircuitState.OPEN
+    if (outcome === 'alive') {
+      circuit.consecutiveFailures = 0
+    } else if (outcome === 'failed') {
+      circuit.consecutiveFailures++
+      if (circuit.consecutiveFailures >= this.options.failureThreshold) {
+        this.logger?.warn(
+          `Circuit breaker for ${key} opening after ${circuit.consecutiveFailures} consecutive failures`
+        )
+        circuit.state = CircuitState.OPEN
+        circuit.openedAt = Date.now()
+      }
     }
   }
 

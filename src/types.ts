@@ -18,24 +18,38 @@ export type BackoffStrategy = 'exponential' | 'linear' | 'constant'
 /** Jitter type for randomizing backoff delays */
 export type JitterType = 'none' | 'full' | 'equal'
 
-/** Retry configuration */
+/**
+ * Retry configuration. Only a failure that may pass is retried: no connection, no answer within
+ * `attemptTimeoutMs`, HTTP 408, 429, 500, 502, 503 or 504. A `Retry-After` longer than the
+ * backoff is waited for when it fits in `requestTimeoutMs`; otherwise the request ends there.
+ */
 export interface RetryOptions {
   enabled: boolean
+  /** Attempts in all, the first one included. */
   maxAttempts: number
   backoff: {
     strategy: BackoffStrategy
     initialDelayMs: number
+    /** Cap of the computed delay; 0 means no wait at all. */
     maxDelayMs?: number
     jitter: JitterType
   }
 }
 
-/** Circuit breaker configuration */
+/**
+ * Circuit breaker configuration, per server. Off by default: it is for a process that keeps
+ * asking the same servers, where it saves requests to one that is down.
+ */
 export interface CircuitBreakerOptions {
+  /** @default false */
   enabled: boolean
+  /**
+   * Consecutive failed requests (each with its retries) that open the circuit. A final 4xx
+   * answer and a call the caller aborts are not failures.
+   */
   failureThreshold: number
+  /** How long the circuit stays open before one request is let through as a probe. */
   recoveryTimeoutMs: number
-  halfOpenMaxAttempts?: number
 }
 
 /** Network resilience configuration */
@@ -253,10 +267,9 @@ export const DEFAULT_RESILIENCE: DeepReadonly<ResilienceOptions> = Object.freeze
     }),
   }),
   circuitBreaker: Object.freeze({
-    enabled: true,
+    enabled: false,
     failureThreshold: 5,
     recoveryTimeoutMs: 15000,
-    halfOpenMaxAttempts: 1,
   }),
 })
 
