@@ -202,11 +202,10 @@ export class OpenTimestampsClient {
    * ```typescript
    * const result = await client.verify(completeProof, originalHash)
    *
-   * if (result.valid) {
-   *   console.log(`Timestamp confirmed in Bitcoin block ${result.blockHeight}`)
-   *   console.log(`Block timestamp: ${new Date(result.timestamp! * 1000)}`)
+   * if (result.status === 'verified') {
+   *   console.log(`Block ${result.blockHeight}, ${new Date(result.blockTime * 1000)}`)
    * } else {
-   *   console.error(`Verification failed: ${result.error}`)
+   *   console.error(`${result.status} (${result.code}): ${result.reason}`)
    * }
    * ```
    */

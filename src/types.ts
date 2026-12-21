@@ -2,6 +2,8 @@
  * Type definitions for the OpenTimestamps Client SDK
  */
 
+import type { ClientErrorCode } from './errors.js'
+
 /** Logger interface for observability. */
 export interface Logger {
   debug(message: string, ...args: unknown[]): void
@@ -120,6 +122,9 @@ export interface OperationOptions {
  * `esploraUrl`, only that explorer is asked. Proof of work, confirmations and membership in
  * the best chain are not checked: for that, compare `blockHash` with a Bitcoin node you run,
  * or point `esploraUrl` at an explorer backed by one.
+ *
+ * When the proof has several Bitcoin attestations, this is the lowest block that verified:
+ * the earliest date the proof could be checked against.
  */
 export interface VerificationSuccess {
   readonly status: 'verified'
@@ -130,24 +135,52 @@ export interface VerificationSuccess {
   readonly blockHash: string
 }
 
-/** The timestamp parses but has no Bitcoin confirmation yet. This is the normal state. */
+/**
+ * No Bitcoin attestation yet, and the proof names a calendar that has still to confirm it:
+ * `upgrade()` later. This is the normal state of a fresh timestamp.
+ *
+ * In the three results that are not `verified`, `code` is the contract and `reason` a diagnostic
+ * for people that may change in any release. New codes may come in a minor version.
+ */
 export interface VerificationPending {
   readonly status: 'pending'
+  readonly code: 'OTS_CLIENT_NOT_CONFIRMED_YET'
   readonly reason: string
 }
 
 /**
- * Cryptographic verification failed: the digest does not match the merkle root.
- * Points to tampering with either the file or the proof.
+ * The check was completed and contradicts the proof; asking again will not change it.
+ * Every Bitcoin attestation was compared with its block and none matches
+ * (`ATTESTATION_MISMATCH`), the file is not the one that was stamped (`FILE_HASH_MISMATCH`),
+ * or it was hashed with an algorithm that proves nothing today (`WEAK_HASH`).
  */
 export interface VerificationInvalid {
   readonly status: 'invalid'
+  readonly code:
+    | 'OTS_CLIENT_FILE_HASH_MISMATCH'
+    | 'OTS_CLIENT_WEAK_HASH'
+    | 'OTS_CLIENT_ATTESTATION_MISMATCH'
   readonly reason: string
 }
 
-/** Infrastructure error: the explorer is unreachable, so the timestamp's state is unknown. */
-export interface VerificationNetworkError {
-  readonly status: 'network_error'
+/**
+ * The check could not be completed, so the proof is neither confirmed nor contradicted.
+ *
+ * - `OTS_CLIENT_NO_BITCOIN_ATTESTATION`: the proof has only attestations this client cannot
+ *   check (Litecoin, unknown kinds) and no calendar left to ask. Waiting will not help.
+ * - `OTS_CLIENT_TOO_MANY_ATTESTATIONS`: the lowest attestations do not match their blocks and
+ *   the proof has more than this client checks in one call.
+ * - Any other code is that of the error that kept the lowest unchecked attestation from being
+ *   compared with its block: the explorer could not be reached, has no block at that height
+ *   (`OTS_CLIENT_BLOCK_NOT_FOUND`), disagrees with the second one
+ *   (`OTS_CLIENT_EXPLORERS_DISAGREE`)… Most of these are worth another try later.
+ */
+export interface VerificationIndeterminate {
+  readonly status: 'indeterminate'
+  readonly code:
+    | 'OTS_CLIENT_NO_BITCOIN_ATTESTATION'
+    | 'OTS_CLIENT_TOO_MANY_ATTESTATIONS'
+    | ClientErrorCode
   readonly reason: string
 }
 
@@ -156,7 +189,7 @@ export type VerificationResult =
   | VerificationSuccess
   | VerificationPending
   | VerificationInvalid
-  | VerificationNetworkError
+  | VerificationIndeterminate
 
 /** Type guard: true when verification succeeded. */
 export const isVerified = (r: VerificationResult): r is VerificationSuccess =>

@@ -3,11 +3,11 @@
  * Returns a discriminated union so callers can do exhaustive narrowing. Node-only
  * (node:crypto timing-safe compare + Esplora HTTP client).
  */
-import { DetachedTimestampFile, OpSHA1, OpRIPEMD160 } from '@otskit/core'
+import { DetachedTimestampFile, OpSHA1, OpRIPEMD160, VerificationError } from '@otskit/core'
 import { timingSafeEqual } from 'node:crypto'
 import { ResilientNetworkLayer } from '../network/resilience.js'
 import { WITNESS_ESPLORA_URL, checkAttestation, esploraOver } from '../network/esplora.js'
-import { ValidationError, NetworkError, EsploraResponseError } from '../errors.js'
+import { ValidationError, NetworkError } from '../errors.js'
 import { Logger, VerificationResult } from '../types.js'
 import { copyBytes, validateHash } from './shared.js'
 import { bytesToHex } from '../utils/hex.js'
@@ -47,6 +47,7 @@ export async function orchestrateVerify(
   if (detached.fileHashOp instanceof OpSHA1 || detached.fileHashOp instanceof OpRIPEMD160) {
     return {
       status: 'invalid',
+      code: 'OTS_CLIENT_WEAK_HASH',
       reason:
         `This proof uses ${detached.fileHashOp.tagName} (a weak hash algorithm). ` +
         `Re-stamp the original file with SHA-256 to get a verifiable proof.`,
@@ -57,48 +58,56 @@ export async function orchestrateVerify(
     if (!timingSafeEq(expected, detached.fileDigest())) {
       return {
         status: 'invalid',
+        code: 'OTS_CLIENT_FILE_HASH_MISMATCH',
         reason: 'File hash does not match proof — file may have been modified',
       }
     }
   }
 
-  const allBitcoin = detached.timestamp
-    .allAttestations()
-    .filter(({ attestation }) => attestation.kind === 'bitcoin')
+  const all = detached.timestamp.allAttestations()
 
   // Deduplicate by height AND commitment: several calendars can anchor in the same block by
   // different merkle paths, so the height alone does not identify an attestation. Keying on it
   // would discard a valid branch without ever checking it.
   const seen = new Set<string>()
-  const deduped = allBitcoin.filter(({ msg, attestation }) => {
-    if (attestation.kind !== 'bitcoin') return false
+  const deduped = all.flatMap(({ msg, attestation }) => {
+    if (attestation.kind !== 'bitcoin') return []
     const key = `${attestation.height}:${bytesToHex(msg)}`
     if (seen.has(key)) {
       logger?.debug(`Skipping duplicate Bitcoin attestation at height ${attestation.height}`)
-      return false
+      return []
     }
     seen.add(key)
-    return true
+    return [{ msg, attestation }]
   })
 
-  // Cap against crafted proofs that could trigger a DoS via excessive HTTP calls.
-  const bitcoinAtts = deduped.slice(0, MAX_BITCOIN_ATTESTATIONS)
-  if (deduped.length > MAX_BITCOIN_ATTESTATIONS) {
-    logger?.warn(
-      `Proof has ${deduped.length} unique Bitcoin attestations; verifying only the first ${MAX_BITCOIN_ATTESTATIONS}`
-    )
+  if (deduped.length === 0) {
+    // Only a calendar can still bring a Bitcoin attestation. Without one, waiting is no use.
+    if (all.some(({ attestation }) => attestation.kind === 'pending')) {
+      return {
+        status: 'pending',
+        code: 'OTS_CLIENT_NOT_CONFIRMED_YET',
+        reason: 'No Bitcoin attestation yet — a calendar has still to confirm this timestamp',
+      }
+    }
+    return {
+      status: 'indeterminate',
+      code: 'OTS_CLIENT_NO_BITCOIN_ATTESTATION',
+      reason:
+        'No Bitcoin attestation and no calendar left to ask: this client cannot verify the proof',
+    }
   }
 
-  if (bitcoinAtts.length === 0) {
-    const hasLitecoin = detached.timestamp
-      .allAttestations()
-      .some(({ attestation }) => attestation.kind === 'litecoin')
-    return {
-      status: 'pending',
-      reason: hasLitecoin
-        ? 'Litecoin-only attestation is not supported by this client'
-        : 'No Bitcoin attestation found — timestamp not yet confirmed',
-    }
+  // Lowest block first: the first that verifies is the earliest date the proof can show.
+  // Capped against crafted proofs that could trigger a DoS via excessive HTTP calls.
+  const bitcoinAtts = deduped
+    .sort((a, b) => a.attestation.height - b.attestation.height)
+    .slice(0, MAX_BITCOIN_ATTESTATIONS)
+  const skipped = deduped.length - bitcoinAtts.length
+  if (skipped > 0) {
+    logger?.warn(
+      `Proof has ${deduped.length} unique Bitcoin attestations; verifying only the ${MAX_BITCOIN_ATTESTATIONS} lowest`
+    )
   }
 
   const explorer = esploraOver(networkLayer, {
@@ -114,37 +123,58 @@ export async function orchestrateVerify(
           ...(logger !== undefined ? { logger } : {}),
         })
       : undefined
-  let lastNetworkError: string | undefined
-  let lastCryptoError: string | undefined
+  /** The lowest attestation that could not be compared with its block, and why. */
+  let unchecked: { height: number; error: NetworkError } | undefined
+  let mismatch: string | undefined
 
-  // Try ALL Bitcoin attestations: valid if ANY of them verifies. The raw block header
-  // stores the merkle root in the same internal byte order as the OTS tree digest, so
-  // the digest is compared against the header as-is (no reversal).
+  // One attestation that verifies is enough. The raw block header stores the merkle root in
+  // the same internal byte order as the OTS tree digest, so the digest is compared against
+  // the header as-is (no reversal).
   for (const { msg, attestation } of bitcoinAtts) {
-    /* v8 ignore next */
-    if (attestation.kind !== 'bitcoin') continue
+    const { height } = attestation
+    let block: { blockHash: string; blockTime: number }
     try {
-      const block = await checkAttestation(msg, attestation, explorer, witness, signal)
-      logger?.info(`Verified against Bitcoin block ${attestation.height}`)
-      return { status: 'verified', blockHeight: attestation.height, ...block }
+      block = await checkAttestation(msg, attestation, explorer, witness, signal)
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      if (err instanceof NetworkError || err instanceof EsploraResponseError) {
-        lastNetworkError = message
-        logger?.warn(`Network error at block ${attestation.height}: ${message}`)
+      if (err instanceof VerificationError) {
+        mismatch = err.message
+        logger?.warn(`Attestation does not match block ${height}: ${err.message}`)
+      } else if (err instanceof NetworkError) {
+        unchecked ??= { height, error: err }
+        logger?.warn(`Could not check block ${height}: ${err.message}`)
       } else {
-        lastCryptoError = message
-        logger?.warn(`Crypto verification failed at block ${attestation.height}: ${message}`)
+        // Not a finding about the proof nor about the explorer: a failure of this code.
+        throw err
       }
+      continue
+    }
+    logger?.info(`Verified against Bitcoin block ${height}`)
+    return { status: 'verified', blockHeight: height, ...block }
+  }
+
+  // Invalid only when every attestation was compared with its block and none matches. One
+  // left unchecked could still verify, so it is not a verdict on the proof.
+  if (unchecked !== undefined) {
+    return {
+      status: 'indeterminate',
+      code: unchecked.error.code,
+      reason:
+        `Could not check Bitcoin block ${unchecked.height}: ${unchecked.error.message}` +
+        (mismatch !== undefined ? ' (another attestation does not match its block)' : ''),
     }
   }
-
-  if (lastCryptoError !== undefined) {
-    return { status: 'invalid', reason: `Cryptographic verification failed: ${lastCryptoError}` }
+  if (skipped > 0) {
+    return {
+      status: 'indeterminate',
+      code: 'OTS_CLIENT_TOO_MANY_ATTESTATIONS',
+      reason:
+        `None of the ${MAX_BITCOIN_ATTESTATIONS} lowest Bitcoin attestations matches its block ` +
+        `and ${skipped} more ${skipped === 1 ? 'was' : 'were'} not checked`,
+    }
   }
-
   return {
-    status: 'network_error',
-    reason: `Could not reach Bitcoin blockchain: ${lastNetworkError ?? 'unknown error'}`,
+    status: 'invalid',
+    code: 'OTS_CLIENT_ATTESTATION_MISMATCH',
+    reason: `Cryptographic verification failed: ${mismatch}`,
   }
 }

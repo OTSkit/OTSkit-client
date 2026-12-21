@@ -47,8 +47,8 @@ async function main() {
     case 'invalid':
       console.log(`❌ The chain contradicts this proof: ${result.reason}`)
       break
-    case 'network_error':
-      console.log(`⚠️  Could not reach the explorer, status unknown: ${result.reason}`)
+    case 'indeterminate':
+      console.log(`⚠️  Could not complete the check (${result.code}): ${result.reason}`)
       break
   }
 }

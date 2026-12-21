@@ -35,6 +35,13 @@ export type ClientErrorCode =
   | 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE'
   /** The block explorer answered with something that is not what was asked for. */
   | 'OTS_CLIENT_INVALID_ESPLORA_RESPONSE'
+  /**
+   * The block explorer has no block at that height (HTTP 404). It says nothing about why: the
+   * explorer may be behind, or the height may not exist.
+   */
+  | 'OTS_CLIENT_BLOCK_NOT_FOUND'
+  /** The two explorers report different blocks for the same height. */
+  | 'OTS_CLIENT_EXPLORERS_DISAGREE'
   /** Too few calendars accepted the digest. */
   | 'OTS_CLIENT_STAMP_FAILED'
   /**

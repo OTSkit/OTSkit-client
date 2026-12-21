@@ -7,7 +7,12 @@ import type { Attestation } from '@otskit/core'
 import { ResilientNetworkLayer } from './resilience.js'
 import { hexToBytes } from '../utils/hex.js'
 import type { Logger, ResilienceInput } from '../types.js'
-import { EsploraResponseError, NetworkError, ValidationError } from '../errors.js'
+import {
+  EsploraResponseError,
+  NetworkError,
+  OpenTimestampsClientError,
+  ValidationError,
+} from '../errors.js'
 
 /** Default public Esplora explorer (Bitcoin mainnet). */
 export const PUBLIC_ESPLORA_URL = 'https://blockstream.info/api'
@@ -98,15 +103,25 @@ export class EsploraClient {
       throw new ValidationError(`block height must be a non-negative safe integer; got ${height}`)
     }
     this.#logger?.debug(`Esplora block-height ${height}`)
-    const response = await this.#networkLayer.request(
-      this.#url,
-      {
-        url: `${this.#url}/block-height/${height}`,
-        method: 'GET',
-        headers: { Accept: 'text/plain' },
-      },
-      signal
-    )
+    const response = await this.#networkLayer
+      .request(
+        this.#url,
+        {
+          url: `${this.#url}/block-height/${height}`,
+          method: 'GET',
+          headers: { Accept: 'text/plain' },
+        },
+        signal
+      )
+      .catch((cause: unknown) => {
+        if (!(cause instanceof NetworkError) || cause.status !== 404) throw cause
+        // The explorer answered: it has no such block. Not the same as failing to reach it.
+        throw new NetworkError(
+          `the explorer has no block at height ${height}`,
+          { cause, status: 404, retryable: false },
+          'OTS_CLIENT_BLOCK_NOT_FOUND'
+        )
+      })
     const text = this.#decode(response.data).trim()
     if (!HEX64_RE.test(text)) {
       throw new EsploraResponseError(`esplora returned an invalid block hash for height ${height}`)
@@ -224,11 +239,14 @@ export async function checkAttestation(
       const { hostname } = new URL(WITNESS_ESPLORA_URL)
       throw new NetworkError(
         `the second explorer (${hostname}) did not confirm block ${height}: ${(cause as Error).message}`,
-        { cause }
+        { cause },
+        cause instanceof OpenTimestampsClientError ? cause.code : undefined
       )
     })
     if (confirmed !== blockHash) {
-      throw new EsploraResponseError(`the explorers disagree about the block at height ${height}`)
+      throw new EsploraResponseError(`the explorers disagree about the block at height ${height}`, {
+        code: 'OTS_CLIENT_EXPLORERS_DISAGREE',
+      })
     }
   }
   // The header is bound to the hash: sha256d(header) == block hash.

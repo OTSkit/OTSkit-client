@@ -24,7 +24,7 @@ export type {
   VerificationSuccess,
   VerificationPending,
   VerificationInvalid,
-  VerificationNetworkError,
+  VerificationIndeterminate,
   BackoffStrategy,
   JitterType,
 } from './types.js'

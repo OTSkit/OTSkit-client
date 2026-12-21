@@ -196,8 +196,14 @@ describe('package entry', () => {
     expect(
       entry.isVerified({ status: 'verified', blockHeight: 1, blockHash: 'ab', blockTime: 2 })
     ).toBe(true)
-    expect(entry.isVerified({ status: 'pending', reason: 'r' })).toBe(false)
-    expect(entry.isVerified({ status: 'invalid', reason: 'r' })).toBe(false)
-    expect(entry.isVerified({ status: 'network_error', reason: 'r' })).toBe(false)
+    expect(
+      entry.isVerified({ status: 'pending', code: 'OTS_CLIENT_NOT_CONFIRMED_YET', reason: 'r' })
+    ).toBe(false)
+    expect(entry.isVerified({ status: 'invalid', code: 'OTS_CLIENT_WEAK_HASH', reason: 'r' })).toBe(
+      false
+    )
+    expect(
+      entry.isVerified({ status: 'indeterminate', code: 'OTS_CLIENT_NETWORK_ERROR', reason: 'r' })
+    ).toBe(false)
   })
 })

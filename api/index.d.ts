@@ -2,8 +2,161 @@ import { Attestation } from '@otskit/core';
 export { Attestation, BitcoinAttestation, DetachedTimestampFile, PendingAttestation, Timestamp } from '@otskit/core';
 
 /**
+ * Error classes of the OpenTimestamps Client SDK.
+ */
+/**
+ * Stable identifier of a failure. It is the contract: a code keeps its meaning within a major
+ * version, while `message` is a diagnostic for people and may change in any release. New codes
+ * may be added in a minor version, so keep a default branch.
+ *
+ * The code says what failed for the caller of this SDK. When the failure started somewhere else
+ * (the proof parser of `@otskit/core`, `fetch`, DNS), that error is in `cause`, with its own
+ * code if it has one. `error.code` also works where `instanceof` does not: between the `import`
+ * and `require()` builds, between two installed copies and after a bundler renames the classes.
+ */
+type ClientErrorCode = 
+/** An argument or option of the call is wrong. */
+'OTS_CLIENT_INVALID_ARGUMENT'
+/** The bytes given as a proof are not a readable .ots file. `cause` is the parser's error. */
+ | 'OTS_CLIENT_INVALID_PROOF'
+/** A calendar URL is malformed, not http(s), carries credentials or points to a private address. */
+ | 'OTS_CLIENT_CALENDAR_URL_REJECTED'
+/** The hostname of a calendar URL could not be resolved. */
+ | 'OTS_CLIENT_DNS_LOOKUP_FAILED'
+/** The request got no response: connection, abort or time limit. */
+ | 'OTS_CLIENT_NETWORK_ERROR'
+/** The server answered with an error status, available in `status`. */
+ | 'OTS_CLIENT_HTTP_ERROR'
+/** The circuit breaker of that server is open; nothing was sent. */
+ | 'OTS_CLIENT_CIRCUIT_OPEN'
+/** The calendar does not know the commitment yet (HTTP 404). */
+ | 'OTS_CLIENT_COMMITMENT_NOT_FOUND'
+/** The response is larger than allowed. */
+ | 'OTS_CLIENT_RESPONSE_TOO_LARGE'
+/** The calendar answered with bytes that are not a timestamp. `cause` is the parser's error. */
+ | 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE'
+/** The block explorer answered with something that is not what was asked for. */
+ | 'OTS_CLIENT_INVALID_ESPLORA_RESPONSE'
+/**
+ * The block explorer has no block at that height (HTTP 404). It says nothing about why: the
+ * explorer may be behind, or the height may not exist.
+ */
+ | 'OTS_CLIENT_BLOCK_NOT_FOUND'
+/** The two explorers report different blocks for the same height. */
+ | 'OTS_CLIENT_EXPLORERS_DISAGREE'
+/** Too few calendars accepted the digest. */
+ | 'OTS_CLIENT_STAMP_FAILED'
+/**
+ * The proof has no Bitcoin attestation and names no calendar this client may ask: asking
+ * again with the same proof cannot help.
+ */
+ | 'OTS_CLIENT_NO_CALENDAR_TO_ASK'
+/** Nothing new came for the proof and at least one calendar failed. See `failures`. */
+ | 'OTS_CLIENT_UPGRADE_FAILED';
+/** What every error of this SDK accepts besides its message. */
+interface ClientErrorOptions {
+    /** Whatever was caught. Any value, not only an `Error`. */
+    cause?: unknown;
+    /** A narrower code than the default of the class. */
+    code?: ClientErrorCode;
+}
+/**
+ * Base class for all SDK-specific errors. `name` and `code` are written out as literals, so
+ * they survive a minifier that renames the classes.
+ */
+declare abstract class OpenTimestampsClientError extends Error {
+    abstract readonly name: string;
+    readonly code: ClientErrorCode;
+    constructor(message: string, code: ClientErrorCode, options?: ClientErrorOptions);
+}
+/** A wrong argument, option, URL or proof file. */
+declare class ValidationError extends OpenTimestampsClientError {
+    readonly name = "ValidationError";
+    constructor(message: string, options?: ClientErrorOptions);
+}
+/** Error during stamp operation */
+declare class StampError extends OpenTimestampsClientError {
+    readonly name = "StampError";
+    readonly successfulSubmissions: Array<{
+        calendar: string;
+        proof?: Uint8Array;
+    }>;
+    readonly failedSubmissions: Array<{
+        calendar: string;
+        error: Error;
+    }>;
+    constructor(message: string, successful: Array<{
+        calendar: string;
+        proof?: Uint8Array;
+    }>, failed: Array<{
+        calendar: string;
+        error: Error;
+    }>, options?: ClientErrorOptions);
+}
+/**
+ * The round could not say anything about the proof: nothing new came and at least one calendar
+ * failed (`failures` names each), or the proof names no calendar that can be asked.
+ */
+declare class UpgradeError extends OpenTimestampsClientError {
+    readonly name = "UpgradeError";
+    /** The calendars that failed, each with its error. Empty when none was asked. */
+    readonly failures: ReadonlyArray<{
+        calendar: string;
+        error: Error;
+    }>;
+    constructor(message: string, failures?: ReadonlyArray<{
+        calendar: string;
+        error: Error;
+    }>, options?: ClientErrorOptions);
+}
+interface NetworkErrorOptions extends ClientErrorOptions {
+    status?: number;
+    retryable?: boolean;
+}
+/** Network-related error (timeout, all retries failed, etc.) */
+declare class NetworkError extends OpenTimestampsClientError {
+    readonly name: string;
+    /** HTTP status code when the failure originates from an HTTP response. */
+    readonly status?: number;
+    /**
+     * `false` when repeating the same request cannot help (a 4xx answer). Absent when the SDK
+     * does not know.
+     */
+    readonly retryable?: boolean;
+    constructor(message: string, options?: NetworkErrorOptions, code?: ClientErrorCode);
+}
+/** Circuit breaker is open, request rejected */
+declare class CircuitBreakerError extends NetworkError {
+    readonly name = "CircuitBreakerError";
+    constructor(calendar: string);
+}
+/** The calendar does not yet know the queried commitment (HTTP 404). */
+declare class CommitmentNotFoundError extends NetworkError {
+    readonly name = "CommitmentNotFoundError";
+    constructor(message: string, options?: NetworkErrorOptions);
+}
+/** The calendar response exceeds the allowed size limit (DoS defense). */
+declare class CalendarResponseTooLargeError extends NetworkError {
+    readonly name = "CalendarResponseTooLargeError";
+    constructor(message: string, options?: NetworkErrorOptions);
+}
+/** Invalid Esplora response: empty, non-JSON, malformed, or too large (DoS defense). */
+declare class EsploraResponseError extends NetworkError {
+    readonly name = "EsploraResponseError";
+    constructor(message: string, options?: NetworkErrorOptions);
+}
+/** Response exceeds the allowed byte limit (DoS defense). */
+declare class SizeLimitExceededError extends NetworkError {
+    readonly name = "SizeLimitExceededError";
+    readonly maxBytes: number;
+    readonly actualBytes?: number;
+    constructor(maxBytes: number, actualBytes?: number, options?: NetworkErrorOptions);
+}
+
+/**
  * Type definitions for the OpenTimestamps Client SDK
  */
+
 /** Logger interface for observability. */
 interface Logger {
     debug(message: string, ...args: unknown[]): void;
@@ -108,6 +261,9 @@ interface OperationOptions {
  * `esploraUrl`, only that explorer is asked. Proof of work, confirmations and membership in
  * the best chain are not checked: for that, compare `blockHash` with a Bitcoin node you run,
  * or point `esploraUrl` at an explorer backed by one.
+ *
+ * When the proof has several Bitcoin attestations, this is the lowest block that verified:
+ * the earliest date the proof could be checked against.
  */
 interface VerificationSuccess {
     readonly status: 'verified';
@@ -117,26 +273,48 @@ interface VerificationSuccess {
     /** Hash of that block, in the usual display order (64 lowercase hex characters). */
     readonly blockHash: string;
 }
-/** The timestamp parses but has no Bitcoin confirmation yet. This is the normal state. */
+/**
+ * No Bitcoin attestation yet, and the proof names a calendar that has still to confirm it:
+ * `upgrade()` later. This is the normal state of a fresh timestamp.
+ *
+ * In the three results that are not `verified`, `code` is the contract and `reason` a diagnostic
+ * for people that may change in any release. New codes may come in a minor version.
+ */
 interface VerificationPending {
     readonly status: 'pending';
+    readonly code: 'OTS_CLIENT_NOT_CONFIRMED_YET';
     readonly reason: string;
 }
 /**
- * Cryptographic verification failed: the digest does not match the merkle root.
- * Points to tampering with either the file or the proof.
+ * The check was completed and contradicts the proof; asking again will not change it.
+ * Every Bitcoin attestation was compared with its block and none matches
+ * (`ATTESTATION_MISMATCH`), the file is not the one that was stamped (`FILE_HASH_MISMATCH`),
+ * or it was hashed with an algorithm that proves nothing today (`WEAK_HASH`).
  */
 interface VerificationInvalid {
     readonly status: 'invalid';
+    readonly code: 'OTS_CLIENT_FILE_HASH_MISMATCH' | 'OTS_CLIENT_WEAK_HASH' | 'OTS_CLIENT_ATTESTATION_MISMATCH';
     readonly reason: string;
 }
-/** Infrastructure error: the explorer is unreachable, so the timestamp's state is unknown. */
-interface VerificationNetworkError {
-    readonly status: 'network_error';
+/**
+ * The check could not be completed, so the proof is neither confirmed nor contradicted.
+ *
+ * - `OTS_CLIENT_NO_BITCOIN_ATTESTATION`: the proof has only attestations this client cannot
+ *   check (Litecoin, unknown kinds) and no calendar left to ask. Waiting will not help.
+ * - `OTS_CLIENT_TOO_MANY_ATTESTATIONS`: the lowest attestations do not match their blocks and
+ *   the proof has more than this client checks in one call.
+ * - Any other code is that of the error that kept the lowest unchecked attestation from being
+ *   compared with its block: the explorer could not be reached, has no block at that height
+ *   (`OTS_CLIENT_BLOCK_NOT_FOUND`), disagrees with the second one
+ *   (`OTS_CLIENT_EXPLORERS_DISAGREE`)… Most of these are worth another try later.
+ */
+interface VerificationIndeterminate {
+    readonly status: 'indeterminate';
+    readonly code: 'OTS_CLIENT_NO_BITCOIN_ATTESTATION' | 'OTS_CLIENT_TOO_MANY_ATTESTATIONS' | ClientErrorCode;
     readonly reason: string;
 }
 /** Result of verify(). Switch on result.status for exhaustive narrowing. */
-type VerificationResult = VerificationSuccess | VerificationPending | VerificationInvalid | VerificationNetworkError;
+type VerificationResult = VerificationSuccess | VerificationPending | VerificationInvalid | VerificationIndeterminate;
 /** Type guard: true when verification succeeded. */
 declare const isVerified: (r: VerificationResult) => r is VerificationSuccess;
 type DeepReadonly<T> = {
@@ -269,11 +447,10 @@ declare class OpenTimestampsClient {
      * ```typescript
      * const result = await client.verify(completeProof, originalHash)
      *
-     * if (result.valid) {
-     *   console.log(`Timestamp confirmed in Bitcoin block ${result.blockHeight}`)
-     *   console.log(`Block timestamp: ${new Date(result.timestamp! * 1000)}`)
+     * if (result.status === 'verified') {
+     *   console.log(`Block ${result.blockHeight}, ${new Date(result.blockTime * 1000)}`)
      * } else {
-     *   console.error(`Verification failed: ${result.error}`)
+     *   console.error(`${result.status} (${result.code}): ${result.reason}`)
      * }
      * ```
      */
@@ -298,151 +475,6 @@ declare class OpenTimestampsClient {
      * Use this to clear all failure states
      */
     resetAllCircuits(): void;
-}
-
-/**
- * Error classes of the OpenTimestamps Client SDK.
- */
-/**
- * Stable identifier of a failure. It is the contract: a code keeps its meaning within a major
- * version, while `message` is a diagnostic for people and may change in any release. New codes
- * may be added in a minor version, so keep a default branch.
- *
- * The code says what failed for the caller of this SDK. When the failure started somewhere else
- * (the proof parser of `@otskit/core`, `fetch`, DNS), that error is in `cause`, with its own
- * code if it has one. `error.code` also works where `instanceof` does not: between the `import`
- * and `require()` builds, between two installed copies and after a bundler renames the classes.
- */
-type ClientErrorCode = 
-/** An argument or option of the call is wrong. */
-'OTS_CLIENT_INVALID_ARGUMENT'
-/** The bytes given as a proof are not a readable .ots file. `cause` is the parser's error. */
- | 'OTS_CLIENT_INVALID_PROOF'
-/** A calendar URL is malformed, not http(s), carries credentials or points to a private address. */
- | 'OTS_CLIENT_CALENDAR_URL_REJECTED'
-/** The hostname of a calendar URL could not be resolved. */
- | 'OTS_CLIENT_DNS_LOOKUP_FAILED'
-/** The request got no response: connection, abort or time limit. */
- | 'OTS_CLIENT_NETWORK_ERROR'
-/** The server answered with an error status, available in `status`. */
- | 'OTS_CLIENT_HTTP_ERROR'
-/** The circuit breaker of that server is open; nothing was sent. */
- | 'OTS_CLIENT_CIRCUIT_OPEN'
-/** The calendar does not know the commitment yet (HTTP 404). */
- | 'OTS_CLIENT_COMMITMENT_NOT_FOUND'
-/** The response is larger than allowed. */
- | 'OTS_CLIENT_RESPONSE_TOO_LARGE'
-/** The calendar answered with bytes that are not a timestamp. `cause` is the parser's error. */
- | 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE'
-/** The block explorer answered with something that is not what was asked for. */
- | 'OTS_CLIENT_INVALID_ESPLORA_RESPONSE'
-/** Too few calendars accepted the digest. */
- | 'OTS_CLIENT_STAMP_FAILED'
-/**
- * The proof has no Bitcoin attestation and names no calendar this client may ask: asking
- * again with the same proof cannot help.
- */
- | 'OTS_CLIENT_NO_CALENDAR_TO_ASK'
-/** Nothing new came for the proof and at least one calendar failed. See `failures`. */
- | 'OTS_CLIENT_UPGRADE_FAILED';
-/** What every error of this SDK accepts besides its message. */
-interface ClientErrorOptions {
-    /** Whatever was caught. Any value, not only an `Error`. */
-    cause?: unknown;
-    /** A narrower code than the default of the class. */
-    code?: ClientErrorCode;
-}
-/**
- * Base class for all SDK-specific errors. `name` and `code` are written out as literals, so
- * they survive a minifier that renames the classes.
- */
-declare abstract class OpenTimestampsClientError extends Error {
-    abstract readonly name: string;
-    readonly code: ClientErrorCode;
-    constructor(message: string, code: ClientErrorCode, options?: ClientErrorOptions);
-}
-/** A wrong argument, option, URL or proof file. */
-declare class ValidationError extends OpenTimestampsClientError {
-    readonly name = "ValidationError";
-    constructor(message: string, options?: ClientErrorOptions);
-}
-/** Error during stamp operation */
-declare class StampError extends OpenTimestampsClientError {
-    readonly name = "StampError";
-    readonly successfulSubmissions: Array<{
-        calendar: string;
-        proof?: Uint8Array;
-    }>;
-    readonly failedSubmissions: Array<{
-        calendar: string;
-        error: Error;
-    }>;
-    constructor(message: string, successful: Array<{
-        calendar: string;
-        proof?: Uint8Array;
-    }>, failed: Array<{
-        calendar: string;
-        error: Error;
-    }>, options?: ClientErrorOptions);
-}
-/**
- * The round could not say anything about the proof: nothing new came and at least one calendar
- * failed (`failures` names each), or the proof names no calendar that can be asked.
- */
-declare class UpgradeError extends OpenTimestampsClientError {
-    readonly name = "UpgradeError";
-    /** The calendars that failed, each with its error. Empty when none was asked. */
-    readonly failures: ReadonlyArray<{
-        calendar: string;
-        error: Error;
-    }>;
-    constructor(message: string, failures?: ReadonlyArray<{
-        calendar: string;
-        error: Error;
-    }>, options?: ClientErrorOptions);
-}
-interface NetworkErrorOptions extends ClientErrorOptions {
-    status?: number;
-    retryable?: boolean;
-}
-/** Network-related error (timeout, all retries failed, etc.) */
-declare class NetworkError extends OpenTimestampsClientError {
-    readonly name: string;
-    /** HTTP status code when the failure originates from an HTTP response. */
-    readonly status?: number;
-    /**
-     * `false` when repeating the same request cannot help (a 4xx answer). Absent when the SDK
-     * does not know.
-     */
-    readonly retryable?: boolean;
-    constructor(message: string, options?: NetworkErrorOptions, code?: ClientErrorCode);
-}
-/** Circuit breaker is open, request rejected */
-declare class CircuitBreakerError extends NetworkError {
-    readonly name = "CircuitBreakerError";
-    constructor(calendar: string);
-}
-/** The calendar does not yet know the queried commitment (HTTP 404). */
-declare class CommitmentNotFoundError extends NetworkError {
-    readonly name = "CommitmentNotFoundError";
-    constructor(message: string, options?: NetworkErrorOptions);
-}
-/** The calendar response exceeds the allowed size limit (DoS defense). */
-declare class CalendarResponseTooLargeError extends NetworkError {
-    readonly name = "CalendarResponseTooLargeError";
-    constructor(message: string, options?: NetworkErrorOptions);
-}
-/** Invalid Esplora response: empty, non-JSON, malformed, or too large (DoS defense). */
-declare class EsploraResponseError extends NetworkError {
-    readonly name = "EsploraResponseError";
-    constructor(message: string, options?: NetworkErrorOptions);
-}
-/** Response exceeds the allowed byte limit (DoS defense). */
-declare class SizeLimitExceededError extends NetworkError {
-    readonly name = "SizeLimitExceededError";
-    readonly maxBytes: number;
-    readonly actualBytes?: number;
-    constructor(maxBytes: number, actualBytes?: number, options?: NetworkErrorOptions);
 }
 
 /**
@@ -496,4 +528,4 @@ declare function hashBuffer(data: Uint8Array): Buffer;
 declare function hashFile(path: string): Promise<Buffer>;
 
 export { CalendarResponseTooLargeError, CircuitBreakerError, CircuitState, CommitmentNotFoundError, DEFAULT_CALENDARS, DEFAULT_RESILIENCE, EsploraClient, EsploraResponseError, NetworkError, OpenTimestampsClient, OpenTimestampsClientError, PUBLIC_ESPLORA_URL, SizeLimitExceededError, StampError, UpgradeError, ValidationError, hashBuffer, hashFile, isVerified, verifyTimestampAttestation };
-export type { BackoffStrategy, CircuitBreakerOptions, ClientErrorCode, ClientErrorOptions, ClientOptions, EsploraClientOptions, JitterType, Logger, NetworkErrorOptions, OperationOptions, ResilienceInput, ResilienceOptions, RetryOptions, UpgradeFailure, UpgradeResult, VerificationInvalid, VerificationNetworkError, VerificationPending, VerificationResult, VerificationSuccess };
+export type { BackoffStrategy, CircuitBreakerOptions, ClientErrorCode, ClientErrorOptions, ClientOptions, EsploraClientOptions, JitterType, Logger, NetworkErrorOptions, OperationOptions, ResilienceInput, ResilienceOptions, RetryOptions, UpgradeFailure, UpgradeResult, VerificationIndeterminate, VerificationInvalid, VerificationPending, VerificationResult, VerificationSuccess };

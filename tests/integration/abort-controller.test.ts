@@ -249,7 +249,7 @@ describe('upgrade() cancellation', () => {
 
 describe('verify() cancellation', () => {
   // verify() takes no per-call options: the constructor signal is the only way to cancel it.
-  it('an aborted constructor signal turns a verifiable proof into network_error', async () => {
+  it('an aborted constructor signal leaves a verifiable proof indeterminate', async () => {
     const controller = new AbortController()
     controller.abort()
     const result = await new OpenTimestampsClient({ signal: controller.signal }).verify(
@@ -257,8 +257,9 @@ describe('verify() cancellation', () => {
       'aa'.repeat(32)
     )
     expect(result).toEqual({
-      status: 'network_error',
-      reason: 'Could not reach Bitcoin blockchain: Request aborted',
+      status: 'indeterminate',
+      code: 'OTS_CLIENT_NETWORK_ERROR',
+      reason: 'Could not check Bitcoin block 123456: Request aborted',
     })
   })
 

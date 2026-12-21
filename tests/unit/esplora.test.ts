@@ -79,7 +79,25 @@ describe('EsploraClient.blockHash', () => {
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(NetworkError)
     expect(error).not.toBeInstanceOf(EsploraResponseError)
-    expect(error).toMatchObject({ status: 404 })
+    expect(error).toMatchObject({
+      status: 404,
+      code: 'OTS_CLIENT_BLOCK_NOT_FOUND',
+      retryable: false,
+      message: `the explorer has no block at height ${HEIGHT}`,
+    })
+  })
+
+  it('any other error status keeps the code of an HTTP error', async () => {
+    server.use(
+      http.get(
+        `${PUBLIC_ESPLORA_URL}/block-height/${HEIGHT}`,
+        () => new HttpResponse(null, { status: 500 })
+      )
+    )
+    await expect(newClient().blockHash(HEIGHT)).rejects.toMatchObject({
+      status: 500,
+      code: 'OTS_CLIENT_HTTP_ERROR',
+    })
   })
 })
 

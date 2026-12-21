@@ -157,18 +157,18 @@ switch (result.status) {
     console.log(result.blockTime)    // Unix timestamp of the block
     break
   case 'pending':
-    console.log(result.reason)       // No Bitcoin attestation yet — upgrade() again later
+    console.log(result.code)         // A calendar has still to confirm — upgrade() again later
     break
   case 'invalid':
-    console.log(result.reason)       // The chain contradicts the proof
+    console.log(result.code)         // Every check was made and contradicts the proof
     break
-  case 'network_error':
-    console.log(result.reason)       // Explorer unreachable; the proof remains unknown
+  case 'indeterminate':
+    console.log(result.code)         // The check could not be completed; the proof remains unknown
     break
 }
 ```
 
-`verify()` always returns `VerificationResult` — it never throws for invalid proofs, only for unexpected network failures. The four states are distinct on purpose: only `verified` means the explorers report a Bitcoin block that commits to the proof (see above for what is and is not checked), and `network_error` says nothing either way. For a plain check, the exported `isVerified(result)` type guard narrows to the success variant.
+`verify()` always returns `VerificationResult` — it never throws for invalid proofs, only for unexpected network failures. The four states are distinct on purpose: only `verified` means the explorers report a Bitcoin block that commits to the proof (see above for what is and is not checked), and `indeterminate` says nothing either way: `invalid` is only returned when every Bitcoin attestation was compared with its block and none matches. Each of the three carries a stable `code` and a `reason` for people; with several Bitcoin attestations, the lowest block that verifies is the one reported. For a plain check, the exported `isVerified(result)` type guard narrows to the success variant.
 
 ### Error handling
 
