@@ -8,7 +8,7 @@ import * as browserEntry from '../../src/browser.js'
 import { OpenTimestampsClient } from '../../src/client.js'
 import {
   CalendarClient,
-  DEFAULT_AGGREGATORS,
+  DEFAULT_CALENDAR_PATTERNS,
   DEFAULT_CALENDAR_WHITELIST,
   UrlWhitelist,
 } from '../../src/network/calendar.js'
@@ -16,12 +16,12 @@ import { ResilientNetworkLayer } from '../../src/network/resilience.js'
 import { resolveResilience } from '../../src/core/options.js'
 import type { ClientOptions } from '../../src/types.js'
 import { recordRequests } from '../mocks/inspect.js'
+import { CALENDAR_BEHIND } from '../mocks/handlers.js'
 
 const HASH = 'a'.repeat(64)
 const ALICE = 'https://alice.btc.calendar.opentimestamps.org'
 const BOB = 'https://bob.btc.calendar.opentimestamps.org'
 const FINNEY = 'https://finney.calendar.eternitywall.com'
-const CATALLAXY = 'https://btc.calendar.catallaxy.com'
 
 const quiet: ClientOptions = {
   allowPrivateCalendars: true,
@@ -63,7 +63,7 @@ describe('the exported defaults', () => {
   const defaults: Array<[string, object]> = [
     ['DEFAULT_CALENDARS', entry.DEFAULT_CALENDARS],
     ['DEFAULT_RESILIENCE', entry.DEFAULT_RESILIENCE],
-    ['DEFAULT_AGGREGATORS', DEFAULT_AGGREGATORS],
+    ['DEFAULT_CALENDAR_PATTERNS', DEFAULT_CALENDAR_PATTERNS],
     ['DEFAULT_CALENDAR_WHITELIST', DEFAULT_CALENDAR_WHITELIST],
     ['CircuitState', entry.CircuitState],
     ['BROWSER_CALENDARS', browserEntry.BROWSER_CALENDARS],
@@ -84,7 +84,9 @@ describe('the exported defaults', () => {
     await new OpenTimestampsClient(quiet).stamp(HASH)
 
     expect(requests.sort()).toEqual(
-      [ALICE, BOB, CATALLAXY, FINNEY].map((url) => `POST ${url}/digest`).sort()
+      Object.keys(CALENDAR_BEHIND)
+        .map((url) => `POST ${url}/digest`)
+        .sort()
     )
   })
 

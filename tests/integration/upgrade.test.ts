@@ -423,4 +423,124 @@ describe('upgrade() - Integration', () => {
       ])
     })
   })
+
+  describe('a calendar of your own', () => {
+    const MINE = 'https://ots.mine.example'
+    // allowPrivateCalendars skips the DNS lookup of the made-up host.
+    const quiet = { allowPrivateCalendars: true, resilience: { retries: { enabled: false } } }
+    const namedBy = (fill: number, ...uris: string[]) => {
+      const dtf = proofOver(fill)
+      const leaf = dtf.timestamp.add(new OpSHA256())
+      for (const uri of uris) leaf.addAttestation(makePending(uri))
+      return { proof: bytesOf(dtf), commitment: leaf.getDigest() }
+    }
+
+    it('is asked when the proof names it and the client lists it in upgradeCalendars', async () => {
+      const { proof, commitment } = namedBy(0x60, MINE)
+      server.use(confirmsFor(MINE, commitment))
+      const requests = recordRequests()
+      const result = await new OpenTimestampsClient({
+        ...quiet,
+        upgradeCalendars: [MINE],
+      }).upgrade(proof)
+      expect(requests).toEqual([queryOf(MINE, hexOf(commitment))])
+      expect(result).toMatchObject({ complete: true, changed: true, failures: [] })
+    })
+
+    it.each([
+      ['lists nothing', {}],
+      ['only stamps with it', { calendars: [MINE, ALICE] }],
+      ['stamps with it and lists another', { calendars: [MINE, ALICE], upgradeCalendars: [ALICE] }],
+      ['only allows private calendars', { allowPrivateCalendars: true }],
+      ['lists an empty upgradeCalendars', { upgradeCalendars: [] }],
+    ])('is not asked by a client that %s', async (_label, options) => {
+      const { proof } = namedBy(0x61, MINE)
+      const requests = recordRequests()
+      const error = await new OpenTimestampsClient({ ...quiet, ...options })
+        .upgrade(proof)
+        .catch((e: unknown) => e)
+      expect(error).toMatchObject({ code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK' })
+      expect(requests).toEqual([])
+    })
+
+    it('is asked besides the public calendars, not instead of them', async () => {
+      const { proof, commitment } = namedBy(0x62, ALICE, MINE)
+      server.use(answers(ALICE, 404), answers(MINE, 404))
+      const requests = recordRequests()
+      const result = await new OpenTimestampsClient({
+        ...quiet,
+        upgradeCalendars: [MINE],
+      }).upgrade(proof)
+      expect(requests).toEqual([
+        queryOf(ALICE, hexOf(commitment)),
+        queryOf(MINE, hexOf(commitment)),
+      ])
+      expect(result).toMatchObject({ complete: false, changed: false, failures: [] })
+    })
+
+    it('is listed as one exact URL: another host, port, scheme or path is not asked', async () => {
+      const { proof } = namedBy(
+        0x63,
+        'https://sub.ots.mine.example',
+        'https://ots.mine.example:8443',
+        'http://ots.mine.example',
+        'https://ots.mine.example/other'
+      )
+      const requests = recordRequests()
+      const error = await new OpenTimestampsClient({ ...quiet, upgradeCalendars: [MINE] })
+        .upgrade(proof)
+        .catch((e: unknown) => e)
+      expect(error).toMatchObject({ code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK' })
+      expect(requests).toEqual([])
+    })
+
+    it('belongs to the client that listed it, as it was when the client was built', async () => {
+      const { proof, commitment } = namedBy(0x64, MINE)
+      server.use(answers(MINE, 404))
+      const list = [MINE]
+      const mine = new OpenTimestampsClient({ ...quiet, upgradeCalendars: list })
+      const other = new OpenTimestampsClient(quiet)
+      list[0] = 'https://elsewhere.example'
+      const requests = recordRequests()
+
+      const result = await mine.upgrade(proof)
+      const error = await other.upgrade(proof).catch((e: unknown) => e)
+
+      expect(result).toMatchObject({ complete: false, changed: false })
+      expect(error).toMatchObject({ code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK' })
+      expect(requests).toEqual([queryOf(MINE, hexOf(commitment))])
+    })
+
+    describe('at a private address', () => {
+      const LOCAL = 'http://127.0.0.1:8080'
+      const noRetries = { resilience: { retries: { enabled: false } } }
+
+      it('is not contacted unless the client allows private calendars: the round fails', async () => {
+        const { proof } = namedBy(0x65, LOCAL)
+        const requests = recordRequests()
+        const error = await new OpenTimestampsClient({ ...noRetries, upgradeCalendars: [LOCAL] })
+          .upgrade(proof)
+          .catch((e: unknown) => e)
+        expect(error).toBeInstanceOf(UpgradeError)
+        expect(error).toMatchObject({ code: 'OTS_CLIENT_UPGRADE_FAILED' })
+        expect((error as UpgradeError).failures).toMatchObject([
+          { calendar: LOCAL, error: { code: 'OTS_CLIENT_CALENDAR_URL_REJECTED' } },
+        ])
+        expect(requests).toEqual([])
+      })
+
+      it('is asked when the client allows private calendars', async () => {
+        const { proof, commitment } = namedBy(0x66, LOCAL)
+        server.use(answers(LOCAL, 404))
+        const requests = recordRequests()
+        const result = await new OpenTimestampsClient({
+          ...noRetries,
+          allowPrivateCalendars: true,
+          upgradeCalendars: [LOCAL],
+        }).upgrade(proof)
+        expect(requests).toEqual([queryOf(LOCAL, hexOf(commitment))])
+        expect(result).toMatchObject({ complete: false, changed: false, failures: [] })
+      })
+    })
+  })
 })

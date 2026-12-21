@@ -7,6 +7,7 @@
 import { ResilientNetworkLayer } from './network/resilience.js'
 import { orchestrateStamp } from './core/stamp.js'
 import { upgradeProofBytes } from './core/upgrade-core.js'
+import { DEFAULT_CALENDAR_WHITELIST } from './network/calendar.js'
 import { assertSafeCalendarUrlStructural } from './security/ssrf-web.js'
 import { DEFAULT_RESILIENCE } from './types.js'
 import { checkLogger, optionsBag, resolveMinimumSubmissions } from './core/options.js'
@@ -86,6 +87,12 @@ export class OpenTimestampsBrowserClient {
    * came and a calendar failed, or when the proof names no calendar that may be asked.
    */
   upgrade(proof: Uint8Array): Promise<UpgradeResult> {
-    return upgradeProofBytes(proof, this.#layer, this.#logger)
+    return upgradeProofBytes(
+      proof,
+      DEFAULT_CALENDAR_WHITELIST,
+      undefined,
+      this.#layer,
+      this.#logger
+    )
   }
 }

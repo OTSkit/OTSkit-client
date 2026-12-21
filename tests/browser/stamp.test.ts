@@ -2,10 +2,10 @@
 import { describe, it, expect } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from '../mocks/server.js'
-import { pendingResponseFor } from '../mocks/handlers.js'
+import { CALENDAR_BEHIND, pendingResponseFor } from '../mocks/handlers.js'
 import { OpenTimestampsBrowserClient, BROWSER_CALENDARS } from '../../src/browser.js'
 import { StampError } from '../../src/errors.js'
-import { describeProof } from '../mocks/inspect.js'
+import { describeProof, recordRequests } from '../mocks/inspect.js'
 
 const TEST_HASH = '1f02d20a78657fab24c5028383f23a45e11a8a25c102a86c6e768855b5059e3a'
 
@@ -16,9 +16,12 @@ const POOLS = [
   'https://a.pool.eternitywall.com',
 ]
 
+// What each pool names in its answer, as the real ones do: the calendar behind it.
+const CALENDARS = POOLS.map((pool) => CALENDAR_BEHIND[pool]!)
+
 const up = (url: string) =>
   http.post(`${url}/digest`, async ({ request }) => {
-    const b = pendingResponseFor(new Uint8Array(await request.arrayBuffer()), url)
+    const b = pendingResponseFor(new Uint8Array(await request.arrayBuffer()), CALENDAR_BEHIND[url]!)
     return HttpResponse.arrayBuffer(
       b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
     )
@@ -37,7 +40,7 @@ describe('OpenTimestampsBrowserClient.stamp()', () => {
     expect(Object.getPrototypeOf(proof)).toBe(Uint8Array.prototype)
     expect(describeProof(proof)).toEqual({
       fileDigest: TEST_HASH,
-      attestations: POOLS.map((url) => `pending ${url}`).sort(),
+      attestations: CALENDARS.map((url) => `pending ${url}`).sort(),
     })
   })
 
@@ -72,6 +75,25 @@ describe('OpenTimestampsBrowserClient.stamp()', () => {
     const proof = await new OpenTimestampsBrowserClient({ minimumSuccessfulSubmissions: 1 }).stamp(
       TEST_HASH
     )
-    expect(describeProof(proof).attestations).toEqual([`pending ${POOLS[0]!}`])
+    expect(describeProof(proof).attestations).toEqual([`pending ${CALENDARS[0]!}`])
+  })
+
+  it('what it stamps, upgrade can ask about: each pool names a calendar of the allowlist', async () => {
+    server.use(
+      ...POOLS.map(up),
+      ...CALENDARS.map((url) =>
+        http.get(`${url}/timestamp/:hex`, () => new HttpResponse(null, { status: 404 }))
+      )
+    )
+    const client = new OpenTimestampsBrowserClient()
+    const proof = await client.stamp(TEST_HASH)
+    const requests = recordRequests()
+
+    const result = await client.upgrade(proof)
+
+    expect(result).toMatchObject({ complete: false, changed: false, failures: [] })
+    expect(requests.map((r) => new URL(r.split(' ')[1]!).origin).sort()).toEqual(
+      [...CALENDARS].sort()
+    )
   })
 })

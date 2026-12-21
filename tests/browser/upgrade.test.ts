@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from '../mocks/server.js'
 import { OpenTimestampsBrowserClient } from '../../src/browser.js'
+import { DetachedTimestampFile, OpSHA256, makePending } from '@otskit/core'
 import { UpgradeError, ValidationError } from '../../src/errors.js'
 import {
   FAKE_INCOMPLETE_OTS,
@@ -84,6 +85,19 @@ describe('OpenTimestampsBrowserClient.upgrade()', () => {
     expect(result).toMatchObject({ complete: true, changed: false })
     expect(Array.from(result.proof)).toEqual(Array.from(FAKE_COMPLETE_OTS))
     expect(result.proof).not.toBe(complete)
+    expect(requests).toEqual([])
+  })
+
+  it('does not ask a calendar outside the public ones, whatever the proof names', async () => {
+    const dtf = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0x70))
+    const leaf = dtf.timestamp.add(new OpSHA256())
+    leaf.addAttestation(makePending('https://a.pool.opentimestamps.org'))
+    leaf.addAttestation(makePending('http://192.168.1.1'))
+    const requests = recordRequests()
+    const error = await new OpenTimestampsBrowserClient()
+      .upgrade(dtf.serializeToBytes())
+      .catch((e: unknown) => e)
+    expect(error).toMatchObject({ code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK' })
     expect(requests).toEqual([])
   })
 

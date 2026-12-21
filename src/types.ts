@@ -61,8 +61,18 @@ export interface ResilienceInput {
 
 /** Client configuration options */
 export interface ClientOptions {
-  /** List of OpenTimestamps calendar URLs */
+  /** Where `stamp` submits digests. Defaults to the public aggregators (DEFAULT_CALENDARS). */
   calendars?: readonly string[]
+
+  /**
+   * Calendars `upgrade` may ask besides the public ones, as exact base URLs (no wildcard). A
+   * proof names the calendar that can complete it; one outside the public list is only asked if
+   * it is listed here. `calendars` does not imply it: a calendar of your own goes in both.
+   * A listed calendar passes the private-address check of `stamp` (see `allowPrivateCalendars`).
+   *
+   * @default [] (only the public calendars)
+   */
+  upgradeCalendars?: readonly string[]
 
   /** Network resilience configuration */
   resilience?: ResilienceInput
@@ -84,7 +94,7 @@ export interface ClientOptions {
   esploraUrl?: string
 
   /**
-   * Allows calendar URLs that resolve to private/reserved IPs.
+   * Allows calendar URLs (`calendars` and `upgradeCalendars`) that resolve to private/reserved IPs.
    *
    * **Do not enable in production.** Useful for local testing or corporate networks.
    *
@@ -146,12 +156,16 @@ type DeepReadonly<T> = { readonly [K in keyof T]: T[K] extends object ? DeepRead
 // The exported defaults are frozen: every importer in the process holds the same objects, so a
 // write to one would reconfigure the clients of all of them. To change a value, pass options.
 
-/** Default calendar servers. Read-only: pass `calendars` to a client to use others. */
+/**
+ * Where a client stamps by default: the public aggregators, the names their operators publish
+ * for submitting digests. Each one answers with a pending attestation that names the calendar
+ * behind it, which is where `upgrade` asks later. Read-only: pass `calendars` to use others.
+ */
 export const DEFAULT_CALENDARS: readonly string[] = Object.freeze([
-  'https://alice.btc.calendar.opentimestamps.org', // Peter Todd
-  'https://bob.btc.calendar.opentimestamps.org', // Peter Todd
-  'https://finney.calendar.eternitywall.com', // Eternity Wall
-  'https://btc.calendar.catallaxy.com', // Catallaxy
+  'https://a.pool.opentimestamps.org', // Peter Todd (alice)
+  'https://b.pool.opentimestamps.org', // Peter Todd (bob)
+  'https://a.pool.eternitywall.com', // Eternity Wall (finney)
+  'https://ots.btc.catallaxy.com', // Catallaxy
 ])
 
 /** Default resilience configuration. Read-only at every level (Object.freeze is shallow). */

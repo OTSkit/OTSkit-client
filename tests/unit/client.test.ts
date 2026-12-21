@@ -21,11 +21,30 @@ const DEFAULTS = [
 const offline = { allowPrivateCalendars: true, resilience: { retries: { enabled: false } } }
 
 describe('OpenTimestampsClient — calendars', () => {
-  it('stamps against the four default calendars when none are given', async () => {
+  it('stamps against the four public aggregators when no calendars are given', async () => {
     const requests = recordRequests()
     const proof = await new OpenTimestampsClient(offline).stamp(HASH)
-    expect(requests.sort()).toEqual(DEFAULTS.map((url) => `POST ${url}/digest`).sort())
+    expect(requests.sort()).toEqual(
+      [
+        'POST https://a.pool.eternitywall.com/digest',
+        'POST https://a.pool.opentimestamps.org/digest',
+        'POST https://b.pool.opentimestamps.org/digest',
+        'POST https://ots.btc.catallaxy.com/digest',
+      ].sort()
+    )
+    // The proof names the calendar behind each aggregator: that is where upgrade asks.
     expect(describeProof(proof).attestations).toEqual(DEFAULTS.map((u) => `pending ${u}`).sort())
+  })
+
+  it('upgrade asks the four calendars a default stamp names, not the aggregators', async () => {
+    const client = new OpenTimestampsClient(offline)
+    const proof = await client.stamp(HASH)
+    const requests = recordRequests()
+    const result = await client.upgrade(proof)
+    expect(requests.map((r) => new URL(r.split(' ')[1]!).origin).sort()).toEqual(
+      [...DEFAULTS].sort()
+    )
+    expect(result).toMatchObject({ complete: false, changed: false, failures: [] })
   })
 
   it('stamps against the given calendars and no others', async () => {

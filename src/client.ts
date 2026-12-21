@@ -14,12 +14,18 @@ import { ResilientNetworkLayer } from './network/resilience.js'
 import { orchestrateStamp, orchestrateUpgrade, orchestrateVerify } from './core/orchestration.js'
 import { assertSafeCalendarUrl } from './security/ssrf.js'
 import {
+  DEFAULT_CALENDAR_PATTERNS,
+  DEFAULT_CALENDAR_WHITELIST,
+  UrlWhitelist,
+} from './network/calendar.js'
+import {
   boolean,
   checkLogger,
   checkSignal,
   optionsBag,
   resolveCalendars,
   resolveMinimumSubmissions,
+  resolveUpgradeCalendars,
 } from './core/options.js'
 
 /**
@@ -48,6 +54,8 @@ import {
  */
 export class OpenTimestampsClient {
   readonly #calendars: readonly string[]
+  /** What a proof may send `upgrade` to: the public calendars and the ones this client lists. */
+  readonly #upgradeAllowed: UrlWhitelist
   readonly #networkLayer: ResilientNetworkLayer
   readonly #logger: ClientOptions['logger']
   readonly #globalSignal: AbortSignal | undefined
@@ -66,6 +74,11 @@ export class OpenTimestampsClient {
     const given = optionsBag(options, 'options')
     const logger = checkLogger(given.logger)
     this.#calendars = resolveCalendars(given.calendars, DEFAULT_CALENDARS)
+    const own = resolveUpgradeCalendars(given.upgradeCalendars)
+    this.#upgradeAllowed =
+      own.length === 0
+        ? DEFAULT_CALENDAR_WHITELIST
+        : new UrlWhitelist([...DEFAULT_CALENDAR_PATTERNS, ...own])
     this.#minimumSuccessfulSubmissions = resolveMinimumSubmissions(
       given.minimumSuccessfulSubmissions,
       this.#calendars.length
@@ -160,9 +173,17 @@ export class OpenTimestampsClient {
   ): Promise<UpgradeResult<Buffer>> {
     const signal = this.#signalFor(options)
 
+    const allowPrivate = this.#allowPrivateCalendars
     return orchestrateUpgrade(
       incompleteProof,
-      this.#calendars,
+      this.#upgradeAllowed,
+      // A calendar this client listed gets the check `stamp` gives its own. The public ones are
+      // asked as before.
+      async (uri) => {
+        if (!DEFAULT_CALENDAR_WHITELIST.contains(uri)) {
+          await assertSafeCalendarUrl(uri, { allowPrivate })
+        }
+      },
       this.#networkLayer,
       this.#logger,
       signal

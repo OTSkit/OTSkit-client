@@ -58,8 +58,17 @@ interface ResilienceInput {
 }
 /** Client configuration options */
 interface ClientOptions {
-    /** List of OpenTimestamps calendar URLs */
+    /** Where `stamp` submits digests. Defaults to the public aggregators (DEFAULT_CALENDARS). */
     calendars?: readonly string[];
+    /**
+     * Calendars `upgrade` may ask besides the public ones, as exact base URLs (no wildcard). A
+     * proof names the calendar that can complete it; one outside the public list is only asked if
+     * it is listed here. `calendars` does not imply it: a calendar of your own goes in both.
+     * A listed calendar passes the private-address check of `stamp` (see `allowPrivateCalendars`).
+     *
+     * @default [] (only the public calendars)
+     */
+    upgradeCalendars?: readonly string[];
     /** Network resilience configuration */
     resilience?: ResilienceInput;
     /** Optional logger for observability */
@@ -75,7 +84,7 @@ interface ClientOptions {
      */
     esploraUrl?: string;
     /**
-     * Allows calendar URLs that resolve to private/reserved IPs.
+     * Allows calendar URLs (`calendars` and `upgradeCalendars`) that resolve to private/reserved IPs.
      *
      * **Do not enable in production.** Useful for local testing or corporate networks.
      *
@@ -122,7 +131,11 @@ declare const isVerified: (r: VerificationResult) => r is VerificationSuccess;
 type DeepReadonly<T> = {
     readonly [K in keyof T]: T[K] extends object ? DeepReadonly<T[K]> : T[K];
 };
-/** Default calendar servers. Read-only: pass `calendars` to a client to use others. */
+/**
+ * Where a client stamps by default: the public aggregators, the names their operators publish
+ * for submitting digests. Each one answers with a pending attestation that names the calendar
+ * behind it, which is where `upgrade` asks later. Read-only: pass `calendars` to use others.
+ */
 declare const DEFAULT_CALENDARS: readonly string[];
 /** Default resilience configuration. Read-only at every level (Object.freeze is shallow). */
 declare const DEFAULT_RESILIENCE: DeepReadonly<ResilienceOptions>;

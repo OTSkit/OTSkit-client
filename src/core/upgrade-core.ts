@@ -1,14 +1,14 @@
 /**
  * Shared upgrade logic, expressed over Uint8Array so it runs in both Node and the browser.
  * Queries, once, the calendars named by the pending attestations of a proof without Bitcoin
- * (validated against the allowlist), merges the returned Timestamps, and returns the proof to
+ * (those the client's allowlist admits), merges the returned Timestamps, and returns the proof to
  * keep with what the round found. A calendar that answers 404 has nothing yet: that is not a
  * failure. Throws UpgradeError if nothing changed and a calendar failed, or if none can be asked.
  * No Buffer here, so the browser bundle stays free of node: built-ins.
  */
 import { DetachedTimestampFile, type Timestamp } from '@otskit/core'
 import { ResilientNetworkLayer } from '../network/resilience.js'
-import { CalendarClient, DEFAULT_CALENDAR_WHITELIST } from '../network/calendar.js'
+import { CalendarClient, type UrlWhitelist } from '../network/calendar.js'
 import { ValidationError, UpgradeError, CommitmentNotFoundError } from '../errors.js'
 import { Logger, UpgradeFailure, UpgradeResult } from '../types.js'
 import { copyBytes } from './shared.js'
@@ -36,8 +36,15 @@ function pendingAttestations(node: Timestamp): Array<{ node: Timestamp; uri: str
   return here.concat(node.branches.flatMap((branch) => pendingAttestations(branch.stamp)))
 }
 
+/**
+ * `allowed` decides which calendars a proof may send the client to. `checkDestination`, when
+ * given, runs before a calendar is contacted and rejects one that must not be: its rejection
+ * is that calendar's failure.
+ */
 export async function upgradeProofBytes(
   incompleteProof: Uint8Array,
+  allowed: UrlWhitelist,
+  checkDestination: ((uri: string) => Promise<void>) | undefined,
   networkLayer: ResilientNetworkLayer,
   logger?: Logger,
   signal?: AbortSignal
@@ -67,13 +74,14 @@ export async function upgradeProofBytes(
   const failures: UpgradeFailure[] = []
   let asked = 0
   for (const { node, uri } of pendingAttestations(detached.timestamp)) {
-    if (!DEFAULT_CALENDAR_WHITELIST.contains(uri)) {
+    if (!allowed.contains(uri)) {
       logger?.warn(`Ignoring attestation from non-whitelisted calendar ${uri}`)
       continue
     }
     asked++
     let upgraded: Timestamp
     try {
+      await checkDestination?.(uri)
       upgraded = await new CalendarClient(uri, networkLayer, logger).getTimestamp(
         node.getDigest(),
         signal

@@ -186,6 +186,41 @@ describe('client options', () => {
     expect(build({ calendars: ['http://localhost:8080/ots', B] })).not.toThrow()
   })
 
+  it('upgradeCalendars may be left out or empty: no calendar besides the public ones', () => {
+    expect(build({ upgradeCalendars: undefined })).not.toThrow()
+    expect(build({ upgradeCalendars: [] })).not.toThrow()
+  })
+
+  it.each([
+    ['a string', A],
+    ['null', null],
+    ['an object with a length', { length: 1 }],
+  ])('upgradeCalendars cannot be %s', (_label, value) => {
+    expect(build({ upgradeCalendars: value })).toThrow(
+      new ValidationError('upgradeCalendars must be an array of URLs')
+    )
+  })
+
+  it.each([
+    ['a number', 5],
+    ['text that is not a URL', 'not a url'],
+    ['a URL that is not http(s)', 'ftp://a.example.com'],
+    ['a URL with credentials', 'https://user:pw@a.example.com'],
+    ['a URL with a query', 'https://a.example.com/?x=1'],
+    ['a URL with a fragment', 'https://a.example.com/#x'],
+    ['a wildcard pattern', 'https://*.example.com'],
+  ])('a calendar for upgrade cannot be %s', (_label, value) => {
+    expect(build({ upgradeCalendars: [A, value] })).toThrow(
+      new ValidationError(
+        'upgradeCalendars[1] must be an exact http(s) URL without credentials, query or fragment'
+      )
+    )
+  })
+
+  it('a calendar for upgrade may have a port and a base path', () => {
+    expect(build({ upgradeCalendars: ['http://localhost:8080/ots'] })).not.toThrow()
+  })
+
   it.each([
     ['"no"', 'no'],
     ['1', 1],

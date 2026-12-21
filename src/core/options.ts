@@ -214,6 +214,42 @@ export function resolveCalendars(value: unknown, defaults: readonly string[]): r
   return list as string[]
 }
 
+/**
+ * The calendars `upgrade` may ask besides the public ones. `undefined` and an empty list both
+ * mean none. Each entry is one exact base URL: a pattern would let a proof pick the host.
+ * The result is a copy, like `resolveCalendars`.
+ */
+export function resolveUpgradeCalendars(value: unknown): readonly string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) reject('upgradeCalendars', 'an array of URLs')
+  const list: unknown[] = Array.from(value as unknown[])
+  for (let i = 0; i < list.length; i++) {
+    const url = list[i]
+    let parsed: URL | undefined
+    if (typeof url === 'string' && !url.includes('*')) {
+      try {
+        parsed = new URL(url)
+      } catch {
+        // Not a URL: reported below.
+      }
+    }
+    const exact =
+      parsed !== undefined &&
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      parsed.username === '' &&
+      parsed.password === '' &&
+      parsed.search === '' &&
+      parsed.hash === ''
+    if (!exact) {
+      reject(
+        `upgradeCalendars[${i}]`,
+        'an exact http(s) URL without credentials, query or fragment'
+      )
+    }
+  }
+  return list as string[]
+}
+
 /** The stamp threshold: an integer from 1 to the number of calendars. */
 export function resolveMinimumSubmissions(value: unknown, calendarCount: number): number {
   const minimum = value ?? 2

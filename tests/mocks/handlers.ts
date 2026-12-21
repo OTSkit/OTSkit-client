@@ -15,6 +15,17 @@ const CALENDAR_URLS = [
   'https://btc.calendar.catallaxy.com',
 ]
 
+/**
+ * The public aggregators and the calendar each one names in the pending attestation it answers
+ * with (what the real servers did on 2026-12-21): a pool never names itself.
+ */
+export const CALENDAR_BEHIND: Readonly<Record<string, string>> = {
+  'https://a.pool.opentimestamps.org': 'https://alice.btc.calendar.opentimestamps.org',
+  'https://b.pool.opentimestamps.org': 'https://bob.btc.calendar.opentimestamps.org',
+  'https://a.pool.eternitywall.com': 'https://finney.calendar.eternitywall.com',
+  'https://ots.btc.catallaxy.com': 'https://btc.calendar.catallaxy.com',
+}
+
 /** The two shapes of the bare-tree writer: core 1.0 has `serializeToBytes`, core 0.2 a stream context. */
 interface TreeWriter {
   serializeToBytes?(): Uint8Array
@@ -104,6 +115,13 @@ export const handlers = [
     http.post(`${url}/digest`, async ({ request }) => {
       const digest = new Uint8Array(await request.arrayBuffer())
       return otsResponse(pendingResponseFor(digest, url))
+    })
+  ),
+  // An aggregator takes the digest and answers for the calendar behind it.
+  ...Object.entries(CALENDAR_BEHIND).map(([pool, calendar]) =>
+    http.post(`${pool}/digest`, async ({ request }) => {
+      const digest = new Uint8Array(await request.arrayBuffer())
+      return otsResponse(pendingResponseFor(digest, calendar))
     })
   ),
   // Real OTS protocol: upgrade. Default is pending (not yet confirmed).

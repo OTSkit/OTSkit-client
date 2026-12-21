@@ -212,18 +212,13 @@ export class UrlWhitelist {
 // The patterns are private; this keeps `contains` itself from being swapped for every list.
 Object.freeze(UrlWhitelist.prototype)
 
-/** Default trusted calendars for verification/upgrade. `*` covers one DNS label. */
-export const DEFAULT_CALENDAR_WHITELIST = new UrlWhitelist([
+/** The public calendars a pending attestation may name. `*` covers one DNS label. */
+export const DEFAULT_CALENDAR_PATTERNS: readonly string[] = Object.freeze([
   'https://*.calendar.opentimestamps.org', // Peter Todd
   'https://*.btc.calendar.opentimestamps.org', // Peter Todd (alice, bob)
   'https://*.calendar.eternitywall.com', // Eternity Wall
   'https://*.calendar.catallaxy.com', // Catallaxy
 ])
 
-/** Default aggregators to submit digests to when stamping. */
-export const DEFAULT_AGGREGATORS: readonly string[] = Object.freeze([
-  'https://a.pool.opentimestamps.org', // Peter Todd
-  'https://b.pool.opentimestamps.org', // Peter Todd
-  'https://a.pool.eternitywall.com', // Eternity Wall
-  'https://ots.btc.catallaxy.com', // Catallaxy
-])
+/** What `upgrade` asks when a client lists no calendar of its own. */
+export const DEFAULT_CALENDAR_WHITELIST = new UrlWhitelist(DEFAULT_CALENDAR_PATTERNS)
