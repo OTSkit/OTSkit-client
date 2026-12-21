@@ -23,12 +23,12 @@ async function main() {
 
   // 3. Upgrade to get Bitcoin confirmation (may take time)
   console.log('\n⏫ Upgrading timestamp...')
-  const upgraded = await client.upgrade(proof)
+  const { proof: upgraded, complete } = await client.upgrade(proof)
 
-  if (upgraded.equals(proof)) {
-    console.log('⏳ No Bitcoin confirmation yet (try again later)')
+  if (complete) {
+    console.log('✅ Bitcoin attestation received!')
   } else {
-    console.log('✅ Bitcoin confirmation received!')
+    console.log('⏳ No Bitcoin attestation yet (try again later)')
   }
 
   // 4. Verify the timestamp

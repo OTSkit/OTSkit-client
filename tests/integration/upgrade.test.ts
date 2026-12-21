@@ -26,7 +26,6 @@ import { describeProof, recordRequests, recordingLogger } from '../mocks/inspect
 const ALICE = 'https://alice.btc.calendar.opentimestamps.org'
 const BOB = 'https://bob.btc.calendar.opentimestamps.org'
 const COMMITMENT_HEX = Buffer.from(INCOMPLETE_COMMITMENT).toString('hex')
-const NOT_YET = 'No calendar has confirmed the timestamp yet (Bitcoin not yet mined)'
 
 const queryOf = (url: string, hex = COMMITMENT_HEX) => `GET ${url}/timestamp/${hex}`
 
@@ -68,9 +67,10 @@ describe('upgrade() - Integration', () => {
   it('merges the Bitcoin attestation a calendar returns and keeps everything the proof had', async () => {
     server.use(confirms(ALICE))
     const requests = recordRequests()
-    const upgraded = await client().upgrade(incomplete())
-    expect(upgraded).toBeInstanceOf(Buffer)
-    expect(describeProof(upgraded)).toEqual(UPGRADED)
+    const result = await client().upgrade(incomplete())
+    expect(result.proof).toBeInstanceOf(Buffer)
+    expect(describeProof(result.proof)).toEqual(UPGRADED)
+    expect(result).toMatchObject({ complete: true, changed: true, failures: [] })
     // Every pending attestation is queried, with the commitment of the leaf that holds it.
     expect(requests).toEqual([queryOf(ALICE), queryOf(BOB)])
   })
@@ -83,14 +83,17 @@ describe('upgrade() - Integration', () => {
     expect(input.equals(Buffer.from(FAKE_INCOMPLETE_OTS))).toBe(true)
   })
 
-  it('throws UpgradeError when every calendar answers and none has confirmed', async () => {
+  it('resolves with the same proof, not complete and not changed, when every calendar answers 404', async () => {
+    server.use(answers(ALICE, 404), answers(BOB, 404))
     const requests = recordRequests()
-    const error = await client()
-      .upgrade(incomplete())
-      .catch((e: unknown) => e)
-    expect(error).toBeInstanceOf(UpgradeError)
-    expect((error as Error).message).toBe(NOT_YET)
-    expect(error).toHaveProperty('code', 'OTS_CLIENT_UPGRADE_FAILED')
+    const result = await client().upgrade(incomplete())
+    expect(result).toEqual({
+      proof: incomplete(),
+      complete: false,
+      changed: false,
+      failures: [],
+    })
+    expect(result.proof).toBeInstanceOf(Buffer)
     expect(requests).toEqual([queryOf(ALICE), queryOf(BOB)])
   })
 
@@ -98,12 +101,17 @@ describe('upgrade() - Integration', () => {
     const requests = recordRequests()
     const logger = recordingLogger()
     const result = await client(logger).upgrade(Buffer.from(FAKE_COMPLETE_OTS))
-    expect(result.equals(Buffer.from(FAKE_COMPLETE_OTS))).toBe(true)
+    expect(result).toEqual({
+      proof: Buffer.from(FAKE_COMPLETE_OTS),
+      complete: true,
+      changed: false,
+      failures: [],
+    })
     expect(requests).toEqual([])
     expect(logger.lines).toContain('info: Proof already complete; nothing to upgrade')
   })
 
-  it('reports calendars that fail with 503 the same way as "not yet" (today: see U2)', async () => {
+  it('rejects with UPGRADE_FAILED, naming each calendar and its error, when nothing is new and a calendar failed', async () => {
     server.use(answers(ALICE, 503), answers(BOB, 503))
     const requests = recordRequests()
     const logger = recordingLogger()
@@ -111,8 +119,14 @@ describe('upgrade() - Integration', () => {
       .upgrade(incomplete())
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(UpgradeError)
-    expect((error as Error).message).toBe(NOT_YET)
-    expect(error).toHaveProperty('code', 'OTS_CLIENT_UPGRADE_FAILED')
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_UPGRADE_FAILED',
+      failures: [
+        { calendar: ALICE, error: { code: 'OTS_CLIENT_HTTP_ERROR', status: 503 } },
+        { calendar: BOB, error: { code: 'OTS_CLIENT_HTTP_ERROR', status: 503 } },
+      ],
+    })
+    expect((error as Error).message).not.toMatch(/mined|confirmed/)
     expect(requests).toEqual([queryOf(ALICE), queryOf(BOB)])
     expect(logger.lines.filter((l) => l.startsWith('warn'))).toEqual([
       `warn: Failed to query ${ALICE}: HTTP 503: Service Unavailable`,
@@ -120,7 +134,95 @@ describe('upgrade() - Integration', () => {
     ])
   })
 
-  it('skips a corrupt calendar response and still merges the valid one', async () => {
+  it.each([
+    ['HTTP 500', () => new HttpResponse(null, { status: 500 }), 'OTS_CLIENT_HTTP_ERROR'],
+    ['HTTP 429', () => new HttpResponse(null, { status: 429 }), 'OTS_CLIENT_HTTP_ERROR'],
+    ['no connection', () => HttpResponse.error(), 'OTS_CLIENT_NETWORK_ERROR'],
+    [
+      'bytes that are not a timestamp',
+      () => HttpResponse.arrayBuffer(new Uint8Array([0xff, 0xff, 0xff]).buffer),
+      'OTS_CLIENT_INVALID_CALENDAR_RESPONSE',
+    ],
+    ['an empty body', () => new HttpResponse(null), 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE'],
+    [
+      'a response over the size limit',
+      () => HttpResponse.arrayBuffer(new Uint8Array(20_000).buffer),
+      'OTS_CLIENT_RESPONSE_TOO_LARGE',
+    ],
+  ])('a calendar answering with %s is a failure with its own code', async (_what, answer, code) => {
+    server.use(http.get(`${ALICE}/timestamp/:hex`, answer), answers(BOB, 404))
+    const error = await client()
+      .upgrade(incomplete())
+      .catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      name: 'UpgradeError',
+      code: 'OTS_CLIENT_UPGRADE_FAILED',
+      failures: [{ calendar: ALICE, error: { code } }],
+    })
+  })
+
+  it('a calendar that does not answer in time is a failure, and the next one is still asked', async () => {
+    server.use(
+      http.get(`${ALICE}/timestamp/:hex`, () => new Promise<never>(() => {})),
+      answers(BOB, 404)
+    )
+    const requests = recordRequests()
+    const error = await new OpenTimestampsClient({
+      resilience: { connectTimeoutMs: 20, retries: { enabled: false } },
+    })
+      .upgrade(incomplete())
+      .catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_UPGRADE_FAILED',
+      failures: [{ calendar: ALICE, error: { code: 'OTS_CLIENT_NETWORK_ERROR' } }],
+    })
+    expect(requests).toEqual([queryOf(ALICE), queryOf(BOB)])
+  })
+
+  it('an open circuit is a failure of that calendar without a request', async () => {
+    server.use(answers(ALICE, 500), answers(BOB, 404))
+    const tripping = new OpenTimestampsClient({
+      resilience: { retries: { enabled: false }, circuitBreaker: { failureThreshold: 1 } },
+    })
+    await tripping.upgrade(incomplete()).catch(() => undefined)
+    const requests = recordRequests()
+    const error = await tripping.upgrade(incomplete()).catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_UPGRADE_FAILED',
+      failures: [{ calendar: ALICE, error: { code: 'OTS_CLIENT_CIRCUIT_OPEN' } }],
+    })
+    expect(requests).toEqual([queryOf(BOB)])
+  })
+
+  it.each([
+    [404, 500],
+    [500, 404],
+  ])(
+    'one calendar saying %i and the other %i is a failure: the one that failed may be the one that knows',
+    async (alice, bob) => {
+      server.use(answers(ALICE, alice), answers(BOB, bob))
+      const error = await client()
+        .upgrade(incomplete())
+        .catch((e: unknown) => e)
+      expect(error).toMatchObject({
+        code: 'OTS_CLIENT_UPGRADE_FAILED',
+        failures: [{ calendar: alice === 500 ? ALICE : BOB, error: { status: 500 } }],
+      })
+    }
+  )
+
+  it('a calendar that answers with what the proof already has changes nothing and is no failure', async () => {
+    server.use(
+      http.get(`${ALICE}/timestamp/:hex`, () =>
+        bodyOf(pendingResponseFor(INCOMPLETE_COMMITMENT, ALICE))
+      ),
+      answers(BOB, 404)
+    )
+    const result = await client().upgrade(incomplete())
+    expect(result).toEqual({ proof: incomplete(), complete: false, changed: false, failures: [] })
+  })
+
+  it('names the calendar that failed, with its error, next to what another calendar gave', async () => {
     server.use(
       http.get(`${ALICE}/timestamp/:hex`, () =>
         HttpResponse.arrayBuffer(new Uint8Array([0xff, 0xff, 0xff]).buffer)
@@ -128,25 +230,25 @@ describe('upgrade() - Integration', () => {
       confirms(BOB)
     )
     const requests = recordRequests()
-    const logger = recordingLogger()
-    const upgraded = await client(logger).upgrade(incomplete())
-    expect(describeProof(upgraded)).toEqual(UPGRADED)
+    const result = await client().upgrade(incomplete())
+    expect(describeProof(result.proof)).toEqual(UPGRADED)
+    expect(result).toMatchObject({ complete: true, changed: true })
     expect(requests).toEqual([queryOf(ALICE), queryOf(BOB)])
-    expect(logger.lines.filter((l) => l.startsWith('warn: Failed to query'))).toHaveLength(1)
+    expect(result.failures).toHaveLength(1)
+    expect(result.failures[0]).toMatchObject({
+      calendar: ALICE,
+      error: { name: 'NetworkError', code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE' },
+    })
   })
 
   it('a 404 is the quiet "not yet": logged at debug, never as a failed query', async () => {
     server.use(answers(ALICE, 404), confirms(BOB))
     const logger = recordingLogger()
-    const upgraded = await client(logger).upgrade(incomplete())
-    expect(describeProof(upgraded)).toEqual(UPGRADED)
+    const result = await client(logger).upgrade(incomplete())
+    expect(describeProof(result.proof)).toEqual(UPGRADED)
+    expect(result.failures).toEqual([])
     expect(logger.lines).toContain(`debug: Calendar ${ALICE} has not confirmed yet`)
     expect(logger.lines.filter((l) => l.startsWith('warn'))).toEqual([])
-  })
-
-  it('throws UpgradeError when both calendars answer 404', async () => {
-    server.use(answers(ALICE, 404), answers(BOB, 404))
-    await expect(client().upgrade(incomplete())).rejects.toThrow(NOT_YET)
   })
 
   it('throws ValidationError, with the parser error as cause, for bytes that are not a proof', async () => {
@@ -164,9 +266,11 @@ describe('upgrade() - Integration', () => {
     server.use(http.get('https://evil.example.com/timestamp/:hex', () => new HttpResponse(null)))
     const requests = recordRequests()
     const logger = recordingLogger()
-    await expect(client(logger).upgrade(Buffer.from(dtf.serializeToBytes()))).rejects.toThrow(
-      NOT_YET
-    )
+    const error = await client(logger)
+      .upgrade(Buffer.from(dtf.serializeToBytes()))
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(UpgradeError)
+    expect(error).toMatchObject({ code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK', failures: [] })
     expect(requests).toEqual([])
     expect(logger.lines).toContain(
       'warn: Ignoring attestation from non-whitelisted calendar https://evil.example.com'
@@ -179,11 +283,10 @@ describe('upgrade() - Integration', () => {
     leaf.addAttestation(makePending('https://evil.example.com'))
     leaf.addAttestation(makePending(ALICE))
     server.use(answers(ALICE, 404))
-    await expect(
-      new OpenTimestampsClient({ calendars: [ALICE, BOB] }).upgrade(
-        Buffer.from(dtf.serializeToBytes())
-      )
-    ).rejects.toThrow(NOT_YET)
+    const result = await new OpenTimestampsClient({ calendars: [ALICE, BOB] }).upgrade(
+      Buffer.from(dtf.serializeToBytes())
+    )
+    expect(result).toMatchObject({ complete: false, changed: false, failures: [] })
   })
 
   it('queries the pending attestation that sits next to one of an unknown kind', async () => {
@@ -194,7 +297,9 @@ describe('upgrade() - Integration', () => {
     )
     leaf.addAttestation(makePending(ALICE))
     const requests = recordRequests()
-    await expect(client().upgrade(Buffer.from(dtf.serializeToBytes()))).rejects.toThrow(NOT_YET)
+    server.use(answers(ALICE, 404))
+    const result = await client().upgrade(Buffer.from(dtf.serializeToBytes()))
+    expect(result).toMatchObject({ complete: false, changed: false })
     expect(requests).toEqual([queryOf(ALICE, Buffer.from(leaf.getDigest()).toString('hex'))])
   })
 
@@ -206,7 +311,7 @@ describe('upgrade() - Integration', () => {
       dtf.timestamp.add(new OpAppend(new Uint8Array([1]))).addAttestation(makeLitecoin(100))
       server.use(confirmsFor(ALICE, leaf.getDigest()))
       const requests = recordRequests()
-      const upgraded = await client().upgrade(bytesOf(dtf))
+      const { proof: upgraded } = await client().upgrade(bytesOf(dtf))
       expect(requests).toEqual([queryOf(ALICE, hexOf(leaf.getDigest()))])
       expect(describeProof(upgraded).attestations).toEqual([
         `bitcoin ${BITCOIN_HEIGHT}`,
@@ -215,13 +320,23 @@ describe('upgrade() - Integration', () => {
       ])
     })
 
-    it('a proof with nothing but Litecoin has no calendar to ask and is not upgraded (today: see U2)', async () => {
-      const dtf = proofOver(0x42)
-      dtf.timestamp.add(new OpSHA256()).addAttestation(makeLitecoin(100))
-      const requests = recordRequests()
-      await expect(client().upgrade(bytesOf(dtf))).rejects.toThrow(NOT_YET)
-      expect(requests).toEqual([])
-    })
+    it.each([
+      ['Litecoin', makeLitecoin(100)],
+      ['an unknown kind', makeUnknown(new Uint8Array(8).fill(7), new Uint8Array([1]))],
+    ])(
+      'a proof with nothing but %s has no calendar to ask: NO_CALENDAR_TO_ASK, no request',
+      async (_kind, attestation) => {
+        const dtf = proofOver(0x42)
+        dtf.timestamp.add(new OpSHA256()).addAttestation(attestation)
+        const requests = recordRequests()
+        const error = await client()
+          .upgrade(bytesOf(dtf))
+          .catch((e: unknown) => e)
+        expect(error).toBeInstanceOf(UpgradeError)
+        expect(error).toMatchObject({ code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK', failures: [] })
+        expect(requests).toEqual([])
+      }
+    )
 
     it('Bitcoin anywhere in the tree completes it: pending attestations in other branches are not asked', async () => {
       const dtf = proofOver(0x43)
@@ -232,7 +347,8 @@ describe('upgrade() - Integration', () => {
         .addAttestation(makeBitcoin(BITCOIN_HEIGHT))
       const requests = recordRequests()
       const result = await client().upgrade(bytesOf(dtf))
-      expect(result.equals(bytesOf(dtf))).toBe(true)
+      expect(result.proof.equals(bytesOf(dtf))).toBe(true)
+      expect(result).toMatchObject({ complete: true, changed: false })
       expect(requests).toEqual([])
     })
   })
@@ -246,7 +362,7 @@ describe('upgrade() - Integration', () => {
       lower.addAttestation(makePending(BOB))
       server.use(answers(ALICE, 404), confirmsFor(BOB, lower.getDigest()))
       const requests = recordRequests()
-      const upgraded = await client().upgrade(bytesOf(dtf))
+      const { proof: upgraded } = await client().upgrade(bytesOf(dtf))
       expect(requests).toEqual([
         queryOf(ALICE, hexOf(upper.getDigest())),
         queryOf(BOB, hexOf(lower.getDigest())),
@@ -268,7 +384,7 @@ describe('upgrade() - Integration', () => {
       lower.addAttestation(makePending(ALICE))
       server.use(confirmsFor(ALICE, lower.getDigest()))
       const requests = recordRequests()
-      const upgraded = await client().upgrade(bytesOf(dtf))
+      const { proof: upgraded } = await client().upgrade(bytesOf(dtf))
       expect(requests).toEqual([queryOf(ALICE, hexOf(lower.getDigest()))])
       expect(describeProof(upgraded).attestations).toEqual([
         `bitcoin ${BITCOIN_HEIGHT}`,
@@ -289,13 +405,16 @@ describe('upgrade() - Integration', () => {
         answers(BOB, 404)
       )
       const first = recordRequests()
-      const partial = await client().upgrade(bytesOf(dtf))
+      const round = await client().upgrade(bytesOf(dtf))
+      const partial = round.proof
+      // Something new that is not Bitcoin: worth keeping, and not complete.
+      expect(round).toMatchObject({ complete: false, changed: true, failures: [] })
       expect(first).toEqual([queryOf(ALICE, commitment)])
       expect(describeProof(partial).attestations).toEqual([`pending ${ALICE}`, `pending ${BOB}`])
 
       server.use(confirmsFor(BOB, leaf.getDigest()))
       const second = recordRequests()
-      const upgraded = await client().upgrade(partial)
+      const { proof: upgraded } = await client().upgrade(partial)
       expect(second).toEqual([queryOf(ALICE, commitment), queryOf(BOB, commitment)])
       expect(describeProof(upgraded).attestations).toEqual([
         `bitcoin ${BITCOIN_HEIGHT}`,

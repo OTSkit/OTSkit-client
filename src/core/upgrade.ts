@@ -4,7 +4,7 @@
  * logic lives in upgrade-core.ts so the browser bundle can reuse it without pulling in Buffer.
  */
 import { ResilientNetworkLayer } from '../network/resilience.js'
-import { Logger } from '../types.js'
+import { Logger, UpgradeResult } from '../types.js'
 import { upgradeProofBytes } from './upgrade-core.js'
 
 export async function orchestrateUpgrade(
@@ -13,7 +13,7 @@ export async function orchestrateUpgrade(
   networkLayer: ResilientNetworkLayer,
   logger?: Logger,
   signal?: AbortSignal
-): Promise<Buffer> {
-  const upgraded = await upgradeProofBytes(incompleteProof, networkLayer, logger, signal)
-  return Buffer.from(upgraded)
+): Promise<UpgradeResult<Buffer>> {
+  const result = await upgradeProofBytes(incompleteProof, networkLayer, logger, signal)
+  return { ...result, proof: Buffer.from(result.proof) }
 }

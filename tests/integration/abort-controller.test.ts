@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { DetachedTimestampFile } from '@otskit/core'
 import { OpenTimestampsClient } from '../../src/client.js'
-import { StampError, UpgradeError } from '../../src/errors.js'
+import { StampError } from '../../src/errors.js'
 import type { ClientOptions } from '../../src/types.js'
 import { server } from '../mocks/server.js'
 import {
@@ -199,8 +199,9 @@ describe('upgrade() cancellation', () => {
     controller.abort()
     release()
 
-    expect(await upgrading).toBeInstanceOf(UpgradeError)
-    // Alice was in flight; Bob is asked with a signal that is already aborted and never reached.
+    // The caller stopped the round: that is what the rejection says, not a calendar failure.
+    expect(await upgrading).toMatchObject({ name: 'NetworkError', message: 'Request aborted' })
+    // Alice was in flight; Bob is not asked.
     const hex = Buffer.from(INCOMPLETE_COMMITMENT).toString('hex')
     expect(calendars.seen).toEqual([`${ALICE}/${hex}`])
   })
@@ -209,18 +210,40 @@ describe('upgrade() cancellation', () => {
     const calendars = confirmingCalendars()
     const controller = new AbortController()
     controller.abort()
-    await expect(
-      client().upgrade(Buffer.from(FAKE_INCOMPLETE_OTS), { signal: controller.signal })
-    ).rejects.toThrow(UpgradeError)
+    const error = await client()
+      .upgrade(Buffer.from(FAKE_INCOMPLETE_OTS), { signal: controller.signal })
+      .catch((e: unknown) => e)
+    expect(error).toMatchObject({ name: 'NetworkError', message: 'Request aborted' })
     expect(calendars.seen).toEqual([])
+  })
+
+  it('an abort during the second calendar rejects even though the first one had confirmed', async () => {
+    let bobAsked!: () => void
+    const bobEntered = new Promise<void>((r) => (bobAsked = r))
+    server.use(
+      http.get(`${ALICE}/timestamp/:hex`, () =>
+        body(bitcoinResponseFor(INCOMPLETE_COMMITMENT, BITCOIN_HEIGHT))
+      ),
+      http.get(`${BOB}/timestamp/:hex`, async () => {
+        bobAsked()
+        await new Promise(() => {})
+      })
+    )
+    const controller = new AbortController()
+    const upgrading = client()
+      .upgrade(Buffer.from(FAKE_INCOMPLETE_OTS), { signal: controller.signal })
+      .catch((e: unknown) => e)
+    await bobEntered
+    controller.abort()
+    expect(await upgrading).toMatchObject({ name: 'NetworkError', message: 'Request aborted' })
   })
 
   it('the same proof upgrades when the signal never fires', async () => {
     confirmingCalendars()
-    const upgraded = await client().upgrade(Buffer.from(FAKE_INCOMPLETE_OTS), {
+    const { proof } = await client().upgrade(Buffer.from(FAKE_INCOMPLETE_OTS), {
       signal: new AbortController().signal,
     })
-    expect(pendingUris(upgraded)).toContain('bitcoin')
+    expect(pendingUris(proof)).toContain('bitcoin')
   })
 })
 

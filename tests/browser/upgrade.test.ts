@@ -28,33 +28,62 @@ const confirms = (url: string) =>
 describe('OpenTimestampsBrowserClient.upgrade()', () => {
   it('merges the Bitcoin attestation and returns a plain Uint8Array, not a Buffer', async () => {
     server.use(confirms(ALICE))
-    const upgraded = await new OpenTimestampsBrowserClient().upgrade(
+    const result = await new OpenTimestampsBrowserClient().upgrade(
       new Uint8Array(FAKE_INCOMPLETE_OTS)
     )
-    expect(Object.getPrototypeOf(upgraded)).toBe(Uint8Array.prototype)
-    expect(describeProof(upgraded)).toEqual({
+    expect(result).toMatchObject({ complete: true, changed: true, failures: [] })
+    expect(Object.getPrototypeOf(result.proof)).toBe(Uint8Array.prototype)
+    expect(describeProof(result.proof)).toEqual({
       fileDigest: 'aa'.repeat(32),
       attestations: [`bitcoin ${BITCOIN_HEIGHT}`, `pending ${ALICE}`, `pending ${BOB}`],
     })
   })
 
-  it('throws UpgradeError after asking both calendars when none has confirmed', async () => {
+  it('resolves unchanged and not complete after asking both calendars when none has confirmed', async () => {
+    server.use(
+      ...[ALICE, BOB].map((url) =>
+        http.get(`${url}/timestamp/:hex`, () => new HttpResponse(null, { status: 404 }))
+      )
+    )
     const requests = recordRequests()
-    await expect(
-      new OpenTimestampsBrowserClient().upgrade(new Uint8Array(FAKE_INCOMPLETE_OTS))
-    ).rejects.toThrow(UpgradeError)
+    const result = await new OpenTimestampsBrowserClient().upgrade(
+      new Uint8Array(FAKE_INCOMPLETE_OTS)
+    )
+    expect(result).toEqual({
+      proof: new Uint8Array(FAKE_INCOMPLETE_OTS),
+      complete: false,
+      changed: false,
+      failures: [],
+    })
     expect(requests).toEqual([
       `GET ${ALICE}/timestamp/${COMMITMENT_HEX}`,
       `GET ${BOB}/timestamp/${COMMITMENT_HEX}`,
     ])
   })
 
+  it('rejects with UpgradeError, naming the calendars, when they fail and nothing is new', async () => {
+    server.use(
+      ...[ALICE, BOB].map((url) =>
+        http.get(`${url}/timestamp/:hex`, () => new HttpResponse(null, { status: 400 }))
+      )
+    )
+    const error = await new OpenTimestampsBrowserClient()
+      .upgrade(new Uint8Array(FAKE_INCOMPLETE_OTS))
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(UpgradeError)
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_UPGRADE_FAILED',
+      failures: [{ calendar: ALICE }, { calendar: BOB }],
+    })
+  })
+
   it('returns a copy equal to the proof, without requests, when it is already complete', async () => {
     const requests = recordRequests()
     const complete = new Uint8Array(FAKE_COMPLETE_OTS)
     const result = await new OpenTimestampsBrowserClient().upgrade(complete)
-    expect(Array.from(result)).toEqual(Array.from(FAKE_COMPLETE_OTS))
-    expect(result).not.toBe(complete)
+    expect(result).toMatchObject({ complete: true, changed: false })
+    expect(Array.from(result.proof)).toEqual(Array.from(FAKE_COMPLETE_OTS))
+    expect(result.proof).not.toBe(complete)
     expect(requests).toEqual([])
   })
 

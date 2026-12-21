@@ -37,7 +37,12 @@ export type ClientErrorCode =
   | 'OTS_CLIENT_INVALID_ESPLORA_RESPONSE'
   /** Too few calendars accepted the digest. */
   | 'OTS_CLIENT_STAMP_FAILED'
-  /** The proof could not be upgraded. */
+  /**
+   * The proof has no Bitcoin attestation and names no calendar this client may ask: asking
+   * again with the same proof cannot help.
+   */
+  | 'OTS_CLIENT_NO_CALENDAR_TO_ASK'
+  /** Nothing new came for the proof and at least one calendar failed. See `failures`. */
   | 'OTS_CLIENT_UPGRADE_FAILED'
 
 /** What every error of this SDK accepts besides its message. */
@@ -90,12 +95,22 @@ export class StampError extends OpenTimestampsClientError {
   }
 }
 
-/** Error during upgrade operation */
+/**
+ * The round could not say anything about the proof: nothing new came and at least one calendar
+ * failed (`failures` names each), or the proof names no calendar that can be asked.
+ */
 export class UpgradeError extends OpenTimestampsClientError {
   override readonly name = 'UpgradeError'
+  /** The calendars that failed, each with its error. Empty when none was asked. */
+  public readonly failures: ReadonlyArray<{ calendar: string; error: Error }>
 
-  constructor(message: string, options?: ClientErrorOptions) {
+  constructor(
+    message: string,
+    failures: ReadonlyArray<{ calendar: string; error: Error }> = [],
+    options?: ClientErrorOptions
+  ) {
     super(message, 'OTS_CLIENT_UPGRADE_FAILED', options)
+    this.failures = failures
   }
 }
 

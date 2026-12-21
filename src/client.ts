@@ -2,7 +2,13 @@
  * Main OpenTimestamps Client SDK
  */
 
-import { ClientOptions, OperationOptions, VerificationResult, DEFAULT_CALENDARS } from './types.js'
+import {
+  ClientOptions,
+  OperationOptions,
+  UpgradeResult,
+  VerificationResult,
+  DEFAULT_CALENDARS,
+} from './types.js'
 import { ValidationError } from './errors.js'
 import { ResilientNetworkLayer } from './network/resilience.js'
 import { orchestrateStamp, orchestrateUpgrade, orchestrateVerify } from './core/orchestration.js'
@@ -123,26 +129,35 @@ export class OpenTimestampsClient {
   }
 
   /**
-   * Upgrade an incomplete timestamp proof by querying calendars for Bitcoin confirmation
+   * Ask, once, the calendars a proof without Bitcoin names for what they have, and merge it.
    *
-   * @param incompleteProof The initial .ots proof returned by stamp()
+   * "Not yet" is not an error: when every calendar answers and none has anything new, the
+   * result is the same proof with `complete: false` and `changed: false`. Ask again later
+   * (Bitcoin typically takes an hour or more after stamping).
+   *
+   * @param incompleteProof The .ots proof returned by stamp() or by an earlier upgrade()
    * @param options Operation-specific options
-   * @returns Upgraded .ots proof with Bitcoin attestation (if available)
+   * @returns The proof to keep, whether it now holds a Bitcoin attestation (`complete`), whether
+   *   this round added anything (`changed`) and the calendars that failed (`failures`).
+   *   `complete` is not a verification: only verify() checks the attestation against the chain.
    *
    * @throws {ValidationError} If the proof format is invalid
-   * @throws {UpgradeError} If no calendar has confirmed the timestamp yet
-   * @throws {NetworkError} If network errors occur
+   * @throws {UpgradeError} `OTS_CLIENT_UPGRADE_FAILED` when nothing new came and at least one
+   *   calendar failed (see `failures`); `OTS_CLIENT_NO_CALENDAR_TO_ASK` when the proof names no
+   *   calendar this client may ask
+   * @throws {NetworkError} If the signal aborts the round
    *
    * @example
    * ```typescript
-   * // Proof already has pending attestations from stamp()
-   * const upgradedProof = await client.upgrade(incompleteProof)
-   *
-   * // If upgrade throws UpgradeError, Bitcoin hasn't confirmed yet
-   * // Retry later (typically ~60 minutes after stamp)
+   * const { proof, complete, changed } = await client.upgrade(incompleteProof)
+   * if (changed) await writeFile(path, proof)
+   * if (!complete) retryLater()
    * ```
    */
-  async upgrade(incompleteProof: Uint8Array, options?: OperationOptions): Promise<Buffer> {
+  async upgrade(
+    incompleteProof: Uint8Array,
+    options?: OperationOptions
+  ): Promise<UpgradeResult<Buffer>> {
     const signal = this.#signalFor(options)
 
     return orchestrateUpgrade(

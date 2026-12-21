@@ -126,6 +126,30 @@ type DeepReadonly<T> = {
 declare const DEFAULT_CALENDARS: readonly string[];
 /** Default resilience configuration. Read-only at every level (Object.freeze is shallow). */
 declare const DEFAULT_RESILIENCE: DeepReadonly<ResilienceOptions>;
+/** A calendar named by the proof that could not be asked, or whose answer could not be used. */
+interface UpgradeFailure {
+    /** The calendar URL as the proof names it. */
+    calendar: string;
+    /** Why: an error of this SDK, with its `code`. */
+    error: Error;
+}
+/**
+ * What one round of `upgrade` left. `Bytes` is `Buffer` in the Node client and `Uint8Array` in
+ * the browser one.
+ */
+interface UpgradeResult<Bytes extends Uint8Array = Uint8Array> {
+    /** The proof to keep: the merged one when `changed`, otherwise a copy of the one given. */
+    proof: Bytes;
+    /**
+     * The proof holds a Bitcoin attestation. Nothing was checked against the chain: only `verify`
+     * says whether that attestation is true.
+     */
+    complete: boolean;
+    /** This round added something to the proof. It can be `true` without `complete`. */
+    changed: boolean;
+    /** Calendars that failed in a round that still got something from another one. */
+    failures: readonly UpgradeFailure[];
+}
 
 /**
  * Main OpenTimestamps Client SDK
@@ -183,26 +207,32 @@ declare class OpenTimestampsClient {
      */
     stamp(hash: Uint8Array | string, options?: OperationOptions): Promise<Buffer>;
     /**
-     * Upgrade an incomplete timestamp proof by querying calendars for Bitcoin confirmation
+     * Ask, once, the calendars a proof without Bitcoin names for what they have, and merge it.
      *
-     * @param incompleteProof The initial .ots proof returned by stamp()
+     * "Not yet" is not an error: when every calendar answers and none has anything new, the
+     * result is the same proof with `complete: false` and `changed: false`. Ask again later
+     * (Bitcoin typically takes an hour or more after stamping).
+     *
+     * @param incompleteProof The .ots proof returned by stamp() or by an earlier upgrade()
      * @param options Operation-specific options
-     * @returns Upgraded .ots proof with Bitcoin attestation (if available)
+     * @returns The proof to keep, whether it now holds a Bitcoin attestation (`complete`), whether
+     *   this round added anything (`changed`) and the calendars that failed (`failures`).
+     *   `complete` is not a verification: only verify() checks the attestation against the chain.
      *
      * @throws {ValidationError} If the proof format is invalid
-     * @throws {UpgradeError} If no calendar has confirmed the timestamp yet
-     * @throws {NetworkError} If network errors occur
+     * @throws {UpgradeError} `OTS_CLIENT_UPGRADE_FAILED` when nothing new came and at least one
+     *   calendar failed (see `failures`); `OTS_CLIENT_NO_CALENDAR_TO_ASK` when the proof names no
+     *   calendar this client may ask
+     * @throws {NetworkError} If the signal aborts the round
      *
      * @example
      * ```typescript
-     * // Proof already has pending attestations from stamp()
-     * const upgradedProof = await client.upgrade(incompleteProof)
-     *
-     * // If upgrade throws UpgradeError, Bitcoin hasn't confirmed yet
-     * // Retry later (typically ~60 minutes after stamp)
+     * const { proof, complete, changed } = await client.upgrade(incompleteProof)
+     * if (changed) await writeFile(path, proof)
+     * if (!complete) retryLater()
      * ```
      */
-    upgrade(incompleteProof: Uint8Array, options?: OperationOptions): Promise<Buffer>;
+    upgrade(incompleteProof: Uint8Array, options?: OperationOptions): Promise<UpgradeResult<Buffer>>;
     /**
      * Verify a complete timestamp proof against the Bitcoin blockchain
      *
@@ -283,7 +313,12 @@ type ClientErrorCode =
  | 'OTS_CLIENT_INVALID_ESPLORA_RESPONSE'
 /** Too few calendars accepted the digest. */
  | 'OTS_CLIENT_STAMP_FAILED'
-/** The proof could not be upgraded. */
+/**
+ * The proof has no Bitcoin attestation and names no calendar this client may ask: asking
+ * again with the same proof cannot help.
+ */
+ | 'OTS_CLIENT_NO_CALENDAR_TO_ASK'
+/** Nothing new came for the proof and at least one calendar failed. See `failures`. */
  | 'OTS_CLIENT_UPGRADE_FAILED';
 /** What every error of this SDK accepts besides its message. */
 interface ClientErrorOptions {
@@ -325,10 +360,21 @@ declare class StampError extends OpenTimestampsClientError {
         error: Error;
     }>, options?: ClientErrorOptions);
 }
-/** Error during upgrade operation */
+/**
+ * The round could not say anything about the proof: nothing new came and at least one calendar
+ * failed (`failures` names each), or the proof names no calendar that can be asked.
+ */
 declare class UpgradeError extends OpenTimestampsClientError {
     readonly name = "UpgradeError";
-    constructor(message: string, options?: ClientErrorOptions);
+    /** The calendars that failed, each with its error. Empty when none was asked. */
+    readonly failures: ReadonlyArray<{
+        calendar: string;
+        error: Error;
+    }>;
+    constructor(message: string, failures?: ReadonlyArray<{
+        calendar: string;
+        error: Error;
+    }>, options?: ClientErrorOptions);
 }
 interface NetworkErrorOptions extends ClientErrorOptions {
     status?: number;
@@ -422,4 +468,4 @@ declare function hashBuffer(data: Uint8Array): Buffer;
 declare function hashFile(path: string): Promise<Buffer>;
 
 export { CalendarResponseTooLargeError, CircuitBreakerError, CircuitState, CommitmentNotFoundError, DEFAULT_CALENDARS, DEFAULT_RESILIENCE, EsploraClient, EsploraResponseError, NetworkError, OpenTimestampsClient, OpenTimestampsClientError, PUBLIC_ESPLORA_URL, SizeLimitExceededError, StampError, UpgradeError, ValidationError, hashBuffer, hashFile, isVerified, verifyTimestampAttestation };
-export type { BackoffStrategy, CircuitBreakerOptions, ClientErrorCode, ClientErrorOptions, ClientOptions, EsploraClientOptions, JitterType, Logger, NetworkErrorOptions, OperationOptions, ResilienceInput, ResilienceOptions, RetryOptions, VerificationInvalid, VerificationNetworkError, VerificationPending, VerificationResult, VerificationSuccess };
+export type { BackoffStrategy, CircuitBreakerOptions, ClientErrorCode, ClientErrorOptions, ClientOptions, EsploraClientOptions, JitterType, Logger, NetworkErrorOptions, OperationOptions, ResilienceInput, ResilienceOptions, RetryOptions, UpgradeFailure, UpgradeResult, VerificationInvalid, VerificationNetworkError, VerificationPending, VerificationResult, VerificationSuccess };

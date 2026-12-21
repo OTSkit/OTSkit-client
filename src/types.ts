@@ -175,3 +175,29 @@ export const DEFAULT_RESILIENCE: DeepReadonly<ResilienceOptions> = Object.freeze
     halfOpenMaxAttempts: 1,
   }),
 })
+
+/** A calendar named by the proof that could not be asked, or whose answer could not be used. */
+export interface UpgradeFailure {
+  /** The calendar URL as the proof names it. */
+  calendar: string
+  /** Why: an error of this SDK, with its `code`. */
+  error: Error
+}
+
+/**
+ * What one round of `upgrade` left. `Bytes` is `Buffer` in the Node client and `Uint8Array` in
+ * the browser one.
+ */
+export interface UpgradeResult<Bytes extends Uint8Array = Uint8Array> {
+  /** The proof to keep: the merged one when `changed`, otherwise a copy of the one given. */
+  proof: Bytes
+  /**
+   * The proof holds a Bitcoin attestation. Nothing was checked against the chain: only `verify`
+   * says whether that attestation is true.
+   */
+  complete: boolean
+  /** This round added something to the proof. It can be `true` without `complete`. */
+  changed: boolean
+  /** Calendars that failed in a round that still got something from another one. */
+  failures: readonly UpgradeFailure[]
+}

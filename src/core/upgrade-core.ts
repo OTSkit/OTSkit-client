@@ -1,15 +1,16 @@
 /**
  * Shared upgrade logic, expressed over Uint8Array so it runs in both Node and the browser.
  * Queries, once, the calendars named by the pending attestations of a proof without Bitcoin
- * (validated against the allowlist), merges the returned Timestamps, and returns the updated
- * proof bytes. Throws UpgradeError if nothing changed and the proof was not already complete.
+ * (validated against the allowlist), merges the returned Timestamps, and returns the proof to
+ * keep with what the round found. A calendar that answers 404 has nothing yet: that is not a
+ * failure. Throws UpgradeError if nothing changed and a calendar failed, or if none can be asked.
  * No Buffer here, so the browser bundle stays free of node: built-ins.
  */
 import { DetachedTimestampFile, type Timestamp } from '@otskit/core'
 import { ResilientNetworkLayer } from '../network/resilience.js'
 import { CalendarClient, DEFAULT_CALENDAR_WHITELIST } from '../network/calendar.js'
 import { ValidationError, UpgradeError, CommitmentNotFoundError } from '../errors.js'
-import { Logger } from '../types.js'
+import { Logger, UpgradeFailure, UpgradeResult } from '../types.js'
 import { copyBytes } from './shared.js'
 
 /** Byte comparison for public data where timing does not matter. Accumulates instead of
@@ -40,7 +41,7 @@ export async function upgradeProofBytes(
   networkLayer: ResilientNetworkLayer,
   logger?: Logger,
   signal?: AbortSignal
-): Promise<Uint8Array> {
+): Promise<UpgradeResult> {
   const proof = copyBytes(incompleteProof, 'Proof')
   let detached: DetachedTimestampFile
   try {
@@ -56,37 +57,64 @@ export async function upgradeProofBytes(
   // pending ones worth asking.
   if (detached.timestamp.hasBitcoinAttestation()) {
     logger?.info('Proof already complete; nothing to upgrade')
-    return proof
+    return { proof, complete: true, changed: false, failures: [] }
   }
 
   const before = detached.serializeToBytes()
 
   // One round over what the proof names on entry: the list is taken before the first request,
   // so a pending attestation that arrives in a response waits for the next call.
+  const failures: UpgradeFailure[] = []
+  let asked = 0
   for (const { node, uri } of pendingAttestations(detached.timestamp)) {
     if (!DEFAULT_CALENDAR_WHITELIST.contains(uri)) {
       logger?.warn(`Ignoring attestation from non-whitelisted calendar ${uri}`)
       continue
     }
+    asked++
+    let upgraded: Timestamp
     try {
-      const upgraded = await new CalendarClient(uri, networkLayer, logger).getTimestamp(
+      upgraded = await new CalendarClient(uri, networkLayer, logger).getTimestamp(
         node.getDigest(),
         signal
       )
-      node.merge(upgraded)
     } catch (err) {
+      // The caller stopped the round: no calendar is asked after that, and nothing is returned.
+      if (signal?.aborted) throw err
       if (err instanceof CommitmentNotFoundError) {
         logger?.debug(`Calendar ${uri} has not confirmed yet`)
         continue
       }
-      /* v8 ignore next */
-      logger?.warn(`Failed to query ${uri}: ${err instanceof Error ? err.message : String(err)}`)
+      const error = err instanceof Error ? err : new Error(String(err))
+      logger?.warn(`Failed to query ${uri}: ${error.message}`)
+      failures.push({ calendar: uri, error })
+      continue
     }
+    node.merge(upgraded)
+  }
+
+  if (asked === 0) {
+    throw new UpgradeError(
+      'The proof has no Bitcoin attestation and names no calendar that can be asked',
+      [],
+      { code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK' }
+    )
   }
 
   const after = detached.serializeToBytes()
-  if (bytesEqual(before, after)) {
-    throw new UpgradeError('No calendar has confirmed the timestamp yet (Bitcoin not yet mined)')
+  const changed = !bytesEqual(before, after)
+  // A calendar that could not be heard may be the one that knows: without anything new, the
+  // round says nothing about the proof.
+  if (!changed && failures.length > 0) {
+    throw new UpgradeError(
+      `${failures.length} calendar(s) failed and none gave anything new`,
+      failures
+    )
   }
-  return after
+  return {
+    proof: changed ? after : proof,
+    complete: detached.timestamp.hasBitcoinAttestation(),
+    changed,
+    failures,
+  }
 }

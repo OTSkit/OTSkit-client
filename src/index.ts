@@ -18,6 +18,8 @@ export type {
   RetryOptions,
   CircuitBreakerOptions,
   Logger,
+  UpgradeFailure,
+  UpgradeResult,
   VerificationResult,
   VerificationSuccess,
   VerificationPending,

@@ -10,11 +10,11 @@ import { upgradeProofBytes } from './core/upgrade-core.js'
 import { assertSafeCalendarUrlStructural } from './security/ssrf-web.js'
 import { DEFAULT_RESILIENCE } from './types.js'
 import { checkLogger, optionsBag, resolveMinimumSubmissions } from './core/options.js'
-import type { Logger } from './types.js'
+import type { Logger, UpgradeResult } from './types.js'
 
 export { hashBytes, hashBlob } from './utils/hash-web.js'
 export { bytesToHex } from './utils/hex.js'
-export type { Logger } from './types.js'
+export type { Logger, UpgradeFailure, UpgradeResult } from './types.js'
 
 // Every error this entry can throw, so a page can tell them apart with instanceof or .code.
 export type { ClientErrorCode, ClientErrorOptions, NetworkErrorOptions } from './errors.js'
@@ -78,11 +78,14 @@ export class OpenTimestampsBrowserClient {
   }
 
   /**
-   * proof: a pending .ots as bytes. Queries the calendars it references (allowlisted) and returns
-   * the upgraded .ots. Throws UpgradeError if no calendar has confirmed the timestamp yet, which is
-   * the normal state until Bitcoin mines the commitment (typically an hour or more after stamping).
+   * proof: a pending .ots as bytes. Asks, once, the calendars it references (allowlisted) and
+   * resolves with the proof to keep, whether it now holds a Bitcoin attestation (`complete`),
+   * whether the round added anything (`changed`) and the calendars that failed (`failures`).
+   * "Not yet" is `complete: false, changed: false`, the normal state until Bitcoin mines the
+   * commitment (typically an hour or more after stamping). Throws UpgradeError when nothing new
+   * came and a calendar failed, or when the proof names no calendar that may be asked.
    */
-  upgrade(proof: Uint8Array): Promise<Uint8Array> {
+  upgrade(proof: Uint8Array): Promise<UpgradeResult> {
     return upgradeProofBytes(proof, this.#layer, this.#logger)
   }
 }

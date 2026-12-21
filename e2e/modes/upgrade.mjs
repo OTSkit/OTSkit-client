@@ -4,25 +4,20 @@
  */
 import { readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import {
-  OpenTimestampsClient,
-  DetachedTimestampFile,
-  UpgradeError,
-  ValidationError,
-} from '../../dist/index.js'
+import { OpenTimestampsClient, DetachedTimestampFile, ValidationError } from '../../dist/index.js'
 import { readState, writeState } from '../lib/state.mjs'
 import * as report from '../lib/report.mjs'
 
-const POLL_INTERVAL_MS = 30 * 60 * 1000  // 30 minutos
+const POLL_INTERVAL_MS = 30 * 60 * 1000 // 30 minutos
 
 function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms))
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 function hasBitcoinAttestation(proofBytes) {
   try {
     const dtf = DetachedTimestampFile.deserialize(new Uint8Array(proofBytes))
-    return dtf.timestamp.allAttestations().some(a => a.attestation.kind === 'bitcoin')
+    return dtf.timestamp.allAttestations().some((a) => a.attestation.kind === 'bitcoin')
   } catch {
     return false
   }
@@ -41,7 +36,8 @@ export async function run([algorithm, hash] = []) {
   }
 
   const state = readState(algorithm, hash)
-  if (!state) throw new Error(`No state found for ${algorithm}:${hash.slice(0,16)}... Run stamp first.`)
+  if (!state)
+    throw new Error(`No state found for ${algorithm}:${hash.slice(0, 16)}... Run stamp first.`)
   if (state.status === 'confirmed') {
     report.info('Proof already confirmed. Nothing to do.')
     return true
@@ -51,7 +47,7 @@ export async function run([algorithm, hash] = []) {
     return false
   }
 
-  report.section(`Upgrade polling para ${hash.slice(0,16)}...`)
+  report.section(`Upgrade polling para ${hash.slice(0, 16)}...`)
   report.info(`Deadline: ${state.deadlineAt}`)
   report.info(`Proof: ${state.proofPath}`)
 
@@ -85,7 +81,7 @@ export async function run([algorithm, hash] = []) {
     const beforeSha256 = createHash('sha256').update(currentProofBytes).digest('hex')
 
     try {
-      const upgraded = await client.upgrade(currentProofBytes)
+      const { proof: upgraded } = await client.upgrade(currentProofBytes)
       const afterSha256 = createHash('sha256').update(upgraded).digest('hex')
       // HIGH 1: Comprobar que el proof actualizado tiene attestation Bitcoin
       const confirmed = hasBitcoinAttestation(upgraded)
@@ -117,9 +113,7 @@ export async function run([algorithm, hash] = []) {
         report.info(`Intento ${state.attemptCount}: sin cambios`)
       }
     } catch (err) {
-      if (err instanceof UpgradeError) {
-        report.info(`Intento ${state.attemptCount}: ningún calendario ha confirmado aún`)
-      } else if (err instanceof ValidationError) {
+      if (err instanceof ValidationError) {
         state.status = 'failed'
         state.lastError = err.message
         writeState(algorithm, hash, state)

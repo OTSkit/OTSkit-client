@@ -8,6 +8,30 @@ interface Logger {
     warn(message: string, ...args: unknown[]): void;
     error(message: string, ...args: unknown[]): void;
 }
+/** A calendar named by the proof that could not be asked, or whose answer could not be used. */
+interface UpgradeFailure {
+    /** The calendar URL as the proof names it. */
+    calendar: string;
+    /** Why: an error of this SDK, with its `code`. */
+    error: Error;
+}
+/**
+ * What one round of `upgrade` left. `Bytes` is `Buffer` in the Node client and `Uint8Array` in
+ * the browser one.
+ */
+interface UpgradeResult<Bytes extends Uint8Array = Uint8Array> {
+    /** The proof to keep: the merged one when `changed`, otherwise a copy of the one given. */
+    proof: Bytes;
+    /**
+     * The proof holds a Bitcoin attestation. Nothing was checked against the chain: only `verify`
+     * says whether that attestation is true.
+     */
+    complete: boolean;
+    /** This round added something to the proof. It can be `true` without `complete`. */
+    changed: boolean;
+    /** Calendars that failed in a round that still got something from another one. */
+    failures: readonly UpgradeFailure[];
+}
 
 /** SHA-256 via the platform Web Crypto — identical in Node 20+ and browsers. */
 declare function hashBytes(data: Uint8Array): Promise<Uint8Array>;
@@ -54,7 +78,12 @@ type ClientErrorCode =
  | 'OTS_CLIENT_INVALID_ESPLORA_RESPONSE'
 /** Too few calendars accepted the digest. */
  | 'OTS_CLIENT_STAMP_FAILED'
-/** The proof could not be upgraded. */
+/**
+ * The proof has no Bitcoin attestation and names no calendar this client may ask: asking
+ * again with the same proof cannot help.
+ */
+ | 'OTS_CLIENT_NO_CALENDAR_TO_ASK'
+/** Nothing new came for the proof and at least one calendar failed. See `failures`. */
  | 'OTS_CLIENT_UPGRADE_FAILED';
 /** What every error of this SDK accepts besides its message. */
 interface ClientErrorOptions {
@@ -96,10 +125,21 @@ declare class StampError extends OpenTimestampsClientError {
         error: Error;
     }>, options?: ClientErrorOptions);
 }
-/** Error during upgrade operation */
+/**
+ * The round could not say anything about the proof: nothing new came and at least one calendar
+ * failed (`failures` names each), or the proof names no calendar that can be asked.
+ */
 declare class UpgradeError extends OpenTimestampsClientError {
     readonly name = "UpgradeError";
-    constructor(message: string, options?: ClientErrorOptions);
+    /** The calendars that failed, each with its error. Empty when none was asked. */
+    readonly failures: ReadonlyArray<{
+        calendar: string;
+        error: Error;
+    }>;
+    constructor(message: string, failures?: ReadonlyArray<{
+        calendar: string;
+        error: Error;
+    }>, options?: ClientErrorOptions);
 }
 interface NetworkErrorOptions extends ClientErrorOptions {
     status?: number;
@@ -158,12 +198,15 @@ declare class OpenTimestampsBrowserClient {
     /** hash: 32-byte Uint8Array or 64-char hex. Returns the pending .ots as Uint8Array. */
     stamp(hash: Uint8Array | string): Promise<Uint8Array>;
     /**
-     * proof: a pending .ots as bytes. Queries the calendars it references (allowlisted) and returns
-     * the upgraded .ots. Throws UpgradeError if no calendar has confirmed the timestamp yet, which is
-     * the normal state until Bitcoin mines the commitment (typically an hour or more after stamping).
+     * proof: a pending .ots as bytes. Asks, once, the calendars it references (allowlisted) and
+     * resolves with the proof to keep, whether it now holds a Bitcoin attestation (`complete`),
+     * whether the round added anything (`changed`) and the calendars that failed (`failures`).
+     * "Not yet" is `complete: false, changed: false`, the normal state until Bitcoin mines the
+     * commitment (typically an hour or more after stamping). Throws UpgradeError when nothing new
+     * came and a calendar failed, or when the proof names no calendar that may be asked.
      */
-    upgrade(proof: Uint8Array): Promise<Uint8Array>;
+    upgrade(proof: Uint8Array): Promise<UpgradeResult>;
 }
 
 export { BROWSER_CALENDARS, CalendarResponseTooLargeError, CircuitBreakerError, CommitmentNotFoundError, EsploraResponseError, NetworkError, OpenTimestampsBrowserClient, OpenTimestampsClientError, SizeLimitExceededError, StampError, UpgradeError, ValidationError, bytesToHex, hashBlob, hashBytes };
-export type { BrowserClientOptions, ClientErrorCode, ClientErrorOptions, Logger, NetworkErrorOptions };
+export type { BrowserClientOptions, ClientErrorCode, ClientErrorOptions, Logger, NetworkErrorOptions, UpgradeFailure, UpgradeResult };
