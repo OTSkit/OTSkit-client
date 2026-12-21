@@ -37,14 +37,12 @@ function pendingAttestations(node: Timestamp): Array<{ node: Timestamp; uri: str
 }
 
 /**
- * `allowed` decides which calendars a proof may send the client to. `checkDestination`, when
- * given, runs before a calendar is contacted and rejects one that must not be: its rejection
- * is that calendar's failure.
+ * `allowed` decides which calendars a proof may send the client to. Which addresses those may
+ * be at is decided by the transport of the network layer; a refusal is that calendar's failure.
  */
 export async function upgradeProofBytes(
   incompleteProof: Uint8Array,
   allowed: UrlWhitelist,
-  checkDestination: ((uri: string) => Promise<void>) | undefined,
   networkLayer: ResilientNetworkLayer,
   logger?: Logger,
   signal?: AbortSignal
@@ -83,7 +81,6 @@ export async function upgradeProofBytes(
     asked++
     let upgraded: Timestamp
     try {
-      await checkDestination?.(uri)
       upgraded = await new CalendarClient(uri, networkLayer, logger).getTimestamp(
         node.getDigest(),
         signal

@@ -281,8 +281,23 @@ const client = new OpenTimestampsClient({
 
   // Cancels every call of this client; a call's own signal is added to it, not swapped for it
   signal: controller.signal,
+
+  // Let calendars / the block explorer be at private addresses, and over plain http
+  // (default: false, see below)
+  allowPrivateCalendars: false,
+  allowPrivateEsplora: false,
 })
 ```
+
+### Which servers the client connects to
+
+`calendars`, `upgradeCalendars` and `esploraUrl` are base URLs: `https`, with no credentials, query or fragment (a path such as `/api` is kept). Anything else is rejected when the client is built.
+
+In Node, a connection is only opened to a public address. Private, loopback, link-local and otherwise reserved addresses ([IANA special-purpose registries](https://www.iana.org/assignments/iana-ipv4-special-registry/)) are refused, whether the URL carries the address or a name that resolves to it. The check is made on the address each connection is opened to, so a name that changes after being checked gains nothing (DNS rebinding), and redirects are never followed. A refused server fails with `NetworkError` `OTS_CLIENT_ADDRESS_REFUSED` and nothing is sent to it; in `stamp()` it is one failed calendar among the others.
+
+For a calendar or an explorer of your own on localhost or on the local network, set `allowPrivateCalendars` or `allowPrivateEsplora`. Each opens only its own kind of server and also allows `http://` for it. With `allowPrivateCalendars`, a public calendar whose name resolved to a private address would be contacted too.
+
+This does not know your network: an address that is public and also routed inside your organisation passes. If the URLs come from your users, keep an egress filter as well. In a browser a page cannot see or choose addresses; there the client only talks to the public calendars.
 
 ### `ResilienceOptions`
 
@@ -295,7 +310,7 @@ resilience: {
   requestTimeoutMs: 30_000, // default
 
   // Time limit of each attempt, from sending it to the last byte of the answer (ms).
-  // The DNS check of a calendar before `stamp` has this limit too.
+  // Resolving the server's name is part of the attempt.
   attemptTimeoutMs: 5_000,  // default
 
   retries: {
@@ -443,7 +458,7 @@ All errors extend `OpenTimestampsClientError extends Error`.
 | `StampError` | `stamp()` did not reach `minimumSuccessfulSubmissions`, or no calendar could be used. Has `.successfulSubmissions`, `.failedSubmissions` and, when something arrived, `.partialProof` |
 | `UpgradeError` | No calendar confirmed the timestamp yet |
 | `AbortError` | The caller's signal aborted the call (`OTS_CLIENT_ABORTED`). `.cause` is the signal's reason |
-| `NetworkError` | A server could not be reached or its answer could not be used. Has `.status?`, `.retryable?` (`true` for a failure that may pass) and `.retryAfterMs?` (what `Retry-After` asked) |
+| `NetworkError` | A server could not be reached, was at an address the client does not connect to (`OTS_CLIENT_ADDRESS_REFUSED`), or its answer could not be used. Has `.status?`, `.retryable?` (`true` for a failure that may pass) and `.retryAfterMs?` (what `Retry-After` asked) |
 | `TimeoutError extends NetworkError` | A server did not answer within `requestTimeoutMs` or `attemptTimeoutMs` (`OTS_CLIENT_TIMEOUT`) |
 | `CircuitBreakerError extends NetworkError` | Request rejected because the circuit is OPEN, or probing with another request. Only with the circuit breaker enabled |
 | `CommitmentNotFoundError extends NetworkError` | Calendar returned 404 for a commitment |

@@ -17,12 +17,13 @@ export type ClientErrorCode =
   | 'OTS_CLIENT_INVALID_ARGUMENT'
   /** The bytes given as a proof are not a readable .ots file. `cause` is the parser's error. */
   | 'OTS_CLIENT_INVALID_PROOF'
-  /** A calendar URL is malformed, not http(s), carries credentials or points to a private address. */
-  | 'OTS_CLIENT_CALENDAR_URL_REJECTED'
-  /** The hostname of a calendar URL could not be resolved. */
-  | 'OTS_CLIENT_DNS_LOOKUP_FAILED'
-  /** The request got no response: the connection failed. */
+  /** The request got no response: the name did not resolve or the connection failed. */
   | 'OTS_CLIENT_NETWORK_ERROR'
+  /**
+   * The server is at an address that is not public (private, loopback, link-local, reserved) and
+   * the client was not told to allow that. Nothing was sent.
+   */
+  | 'OTS_CLIENT_ADDRESS_REFUSED'
   /** The caller's signal aborted the call. `cause` is the reason the signal gave. */
   | 'OTS_CLIENT_ABORTED'
   /** A server did not answer within a time limit of this SDK (`resilience.*TimeoutMs`). */

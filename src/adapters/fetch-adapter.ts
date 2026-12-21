@@ -1,5 +1,6 @@
 /**
- * Fetch adapter for Node.js 20+.
+ * The fetch transport: what a browser uses. Node sends through ./node-http.ts, which decides
+ * the address of every connection.
  */
 
 import { NetworkError, SizeLimitExceededError, TimeoutError, interruption } from '../errors.js'
@@ -14,6 +15,9 @@ export interface FetchRequest {
   maxResponseBytes?: number
 }
 
+/** Sends one request and reads the answer, up to `maxBytes` of a success. */
+export type Transport = (request: FetchRequest, maxBytes: number) => Promise<FetchResponse>
+
 export interface FetchResponse {
   ok: boolean
   status: number
@@ -27,8 +31,8 @@ export interface FetchResponse {
  * Reads `Retry-After` (RFC 9110 §10.2.3): a number of seconds or an HTTP date. Anything else
  * is no indication at all.
  */
-function parseRetryAfter(value: string | null): number | undefined {
-  if (value === null) return undefined
+export function parseRetryAfter(value: string | null | undefined): number | undefined {
+  if (value == null) return undefined
   if (/^\d+$/.test(value)) return Number(value) * 1000
   // Every HTTP date the standard still lets a server send ends in GMT; Date.parse alone would
   // also take "-5" or "2026".
@@ -98,27 +102,30 @@ async function readResponseBody(response: Response, maxBytes: number): Promise<U
 }
 
 // The statuses the Fetch standard calls redirects; 304 is not one of them.
-const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
+export const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 
 /**
  * A redirect is refused, never followed: the destination was checked before the request and the
  * new one was not. It gets its own error so that it does not look like a server that is down.
  */
-function refuseRedirect(request: FetchRequest, response: Response): never {
+export function redirectRefused(
+  url: string,
+  status: number,
+  location: string | null | undefined
+): NetworkError {
   let target = 'elsewhere'
-  const location = response.headers.get('location')
-  if (location !== null) {
+  if (location != null) {
     try {
-      target = `to ${new URL(location, request.url).href}`
+      target = `to ${new URL(location, url).href}`
     } catch {
       // An unparseable Location is not worth quoting.
     }
   }
-  throw new NetworkError(`${request.url} redirects ${target}; redirects are not followed`, {
+  return new NetworkError(`${url} redirects ${target}; redirects are not followed`, {
     code: 'OTS_CLIENT_REDIRECT_REFUSED',
     retryable: false,
     // A browser hides the status of a redirect it was told not to follow.
-    ...(response.status === 0 ? {} : { status: response.status }),
+    ...(status === 0 ? {} : { status }),
   })
 }
 
@@ -141,7 +148,7 @@ export async function executeRequest(
 
     if (response.type === 'opaqueredirect' || REDIRECT_STATUSES.has(response.status)) {
       await response.body?.cancel()
-      refuseRedirect(request, response)
+      throw redirectRefused(request.url, response.status, response.headers.get('location'))
     }
 
     const { ok, status, statusText } = response

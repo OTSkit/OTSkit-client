@@ -4,7 +4,7 @@
  * signal actually reaching the transport. Exact timing of deadlines lives in
  * tests/unit/fetch-adapter.test.ts and tests/unit/resilience.test.ts (controlled clock).
  */
-import { describe, it, expect, onTestFinished, vi } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { DetachedTimestampFile } from '@otskit/core'
 import { OpenTimestampsClient } from '../../src/client.js'
@@ -24,10 +24,8 @@ const ALICE = 'https://alice.btc.calendar.opentimestamps.org'
 const BOB = 'https://bob.btc.calendar.opentimestamps.org'
 const HASH = 'ab'.repeat(32)
 
-// *.example.com does not resolve; allowPrivateCalendars skips the DNS check so the scenario is
-// decided by the handlers alone.
-const localClient = (options: Omit<ClientOptions, 'allowPrivateCalendars'>) =>
-  new OpenTimestampsClient({ ...options, allowPrivateCalendars: true })
+// *.example.com does not resolve, and need not: msw answers in place of the socket.
+const localClient = (options: ClientOptions) => new OpenTimestampsClient(options)
 
 const body = (bytes: Uint8Array) =>
   HttpResponse.arrayBuffer(
@@ -323,7 +321,7 @@ describe('verify() cancellation', () => {
 
 describe('what a cancelled call rejects with', () => {
   const url = 'https://one.example.com'
-  const one = (options: Omit<ClientOptions, 'allowPrivateCalendars'> = {}) =>
+  const one = (options: ClientOptions = {}) =>
     localClient({ calendars: [url], minimumSuccessfulSubmissions: 1, ...options })
 
   it.each([
@@ -426,16 +424,12 @@ describe('a failure that arrives together with the abort', () => {
   // Retries are off, so nothing below the client turns the 500 into the abort.
   const resilience = { retries: { enabled: false } }
   const failingAs = (controller: AbortController) => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => {
+    server.use(
+      http.all('*', () => {
         controller.abort()
-        return Promise.resolve(new Response(null, { status: 500 }))
+        return new HttpResponse(null, { status: 500 })
       })
     )
-    onTestFinished(() => {
-      vi.unstubAllGlobals()
-    })
   }
 
   it('upgrade() rejects with the abort, not with the calendar failure', async () => {

@@ -200,11 +200,46 @@ describe('client options', () => {
     ['text that is not a URL', 'not a url'],
     ['a URL that is not http(s)', 'ftp://a.example.com'],
     ['a URL object', new URL(A)],
+    ['a URL with credentials', 'https://user:pw@a.example.com'],
+    ['a URL with a user name alone', 'https://user@a.example.com'],
+    ['a URL with a password alone', 'https://:pw@a.example.com'],
+    ['a URL with a query', 'https://a.example.com/base?x=1'],
+    ['a URL with an empty query', 'https://a.example.com/?'],
+    ['a URL with a fragment', 'https://a.example.com/#x'],
+    ['a URL with an empty fragment', 'https://a.example.com/#'],
   ])('a calendar cannot be %s', (_label, value) => {
     expect(build({ calendars: [A, value] })).toThrow(
-      new ValidationError('calendars[1] must be an http(s) URL')
+      new ValidationError(
+        'calendars[1] must be an http(s) URL without credentials, query or fragment'
+      )
     )
   })
+
+  it('a rejected URL is not quoted: it may carry a password', () => {
+    let message = ''
+    try {
+      build({ calendars: ['https://user:hunter2@a.example.com', B] })()
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toMatch(/^calendars\[0\] must be /)
+    expect(message).not.toContain('hunter2')
+  })
+
+  it.each(['calendars', 'upgradeCalendars'])(
+    'plain http in %s is only taken when private calendars are allowed',
+    (option) => {
+      const list = ['http://a.example.com', B]
+      expect(build({ [option]: list })).toThrow(
+        new ValidationError(
+          `${option}[0] must be an https URL: plain http is only taken for a destination allowed to be private`
+        )
+      )
+      expect(build({ [option]: list, allowPrivateCalendars: true })).not.toThrow()
+      // The permission of the explorer is another one.
+      expect(build({ [option]: list, allowPrivateEsplora: true })).toThrow(ValidationError)
+    }
+  )
 
   it('a hole in the calendar list is rejected', () => {
     const sparse = new Array<string>(3)
@@ -214,7 +249,7 @@ describe('client options', () => {
   })
 
   it('a calendar may have a port and a base path', () => {
-    expect(build({ calendars: ['http://localhost:8080/ots', B] })).not.toThrow()
+    expect(build({ calendars: ['https://localhost:8080/ots', B] })).not.toThrow()
   })
 
   it('upgradeCalendars may be left out or empty: no calendar besides the public ones', () => {
@@ -239,34 +274,66 @@ describe('client options', () => {
     ['a URL with credentials', 'https://user:pw@a.example.com'],
     ['a URL with a query', 'https://a.example.com/?x=1'],
     ['a URL with a fragment', 'https://a.example.com/#x'],
-    ['a wildcard pattern', 'https://*.example.com'],
   ])('a calendar for upgrade cannot be %s', (_label, value) => {
     expect(build({ upgradeCalendars: [A, value] })).toThrow(
       new ValidationError(
-        'upgradeCalendars[1] must be an exact http(s) URL without credentials, query or fragment'
+        'upgradeCalendars[1] must be an http(s) URL without credentials, query or fragment'
       )
     )
   })
 
+  it('a calendar for upgrade cannot be a wildcard pattern', () => {
+    expect(build({ upgradeCalendars: ['https://*.example.com'] })).toThrow(
+      new ValidationError('upgradeCalendars[0] must be an exact URL, without a wildcard')
+    )
+  })
+
   it('a calendar for upgrade may have a port and a base path', () => {
-    expect(build({ upgradeCalendars: ['http://localhost:8080/ots'] })).not.toThrow()
+    expect(build({ upgradeCalendars: ['https://localhost:8080/ots'] })).not.toThrow()
   })
 
   it.each([
     ['"no"', 'no'],
     ['1', 1],
     ['null', null],
-  ])('allowPrivateCalendars cannot be %s', (_label, value) => {
+  ])('allowPrivateCalendars and allowPrivateEsplora cannot be %s', (_label, value) => {
     expect(build({ allowPrivateCalendars: value })).toThrow(
       new ValidationError('allowPrivateCalendars must be a boolean')
+    )
+    expect(build({ allowPrivateEsplora: value })).toThrow(
+      new ValidationError('allowPrivateEsplora must be a boolean')
     )
   })
 
   it.each([
     ['a number', 5],
     ['null', null],
+    ['text that is not a URL', 'not a url'],
+    ['a URL that is not http(s)', 'ftp://a.example.com'],
+    ['a URL with credentials', 'https://user:pw@a.example.com/api'],
+    ['a URL with a query', 'https://a.example.com/api?x=1'],
+    ['a URL with a fragment', 'https://a.example.com/api#x'],
   ])('esploraUrl cannot be %s', (_label, value) => {
-    expect(build({ esploraUrl: value })).toThrow(new ValidationError('esploraUrl must be a string'))
+    expect(build({ esploraUrl: value })).toThrow(
+      new ValidationError(
+        'esploraUrl must be an http(s) URL without credentials, query or fragment'
+      )
+    )
+  })
+
+  it('esploraUrl may have a port and a base path', () => {
+    expect(build({ esploraUrl: 'https://explorer.example.com:8443/api' })).not.toThrow()
+  })
+
+  it('plain http in esploraUrl is only taken when a private explorer is allowed', () => {
+    const esploraUrl = 'http://localhost:3002'
+    expect(build({ esploraUrl })).toThrow(
+      new ValidationError(
+        'esploraUrl must be an https URL: plain http is only taken for a destination allowed to be private'
+      )
+    )
+    expect(build({ esploraUrl, allowPrivateEsplora: true })).not.toThrow()
+    expect(build({ esploraUrl, allowPrivateCalendars: true })).toThrow(ValidationError)
   })
 
   it.each([

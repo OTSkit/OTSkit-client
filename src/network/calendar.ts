@@ -206,8 +206,10 @@ export class UrlWhitelist {
     // SSRF defense starts with protocol allowlisting; non-HTTP schemes can target local resources.
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
 
-    // Calendar attestations name base calendar URLs; query/fragment text must not influence hostname checks.
-    if (parsed.search !== '' || parsed.hash !== '') return false
+    // A calendar is named by its base URL alone. An empty "?" or "#" does not show in
+    // search/hash, so the text is checked.
+    if (parsed.username !== '' || parsed.password !== '') return false
+    if (url.includes('?') || url.includes('#')) return false
 
     const hostname = parsed.hostname.toLowerCase()
     for (const pattern of this.#patterns.values()) {

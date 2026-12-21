@@ -33,7 +33,11 @@ async function runConfirmed(f) {
 
   // 4. Verificar por el mismo camino que producción, contra el explorador local
   const local = await startLocalBitcoin(f)
-  const explorer = new EsploraClient({ url: local.url, resilience: { retries: { enabled: false } } })
+  const explorer = new EsploraClient({
+    url: local.url,
+    allowPrivate: true, // el explorador local escucha en 127.0.0.1
+    resilience: { retries: { enabled: false } },
+  })
   let verified = false
   let lastErr
   try {

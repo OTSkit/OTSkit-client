@@ -298,13 +298,33 @@ describe('EsploraClient — UTF-8 decoding', () => {
 
 describe('EsploraClient — base URL validation', () => {
   it('rejects a non-http(s) base URL', () => {
-    expect(() => esploraOver(newLayer(), { url: 'ftp://example.com' })).toThrow(
-      'Esplora URL must use http(s): ftp://example.com'
+    expect(() => new EsploraClient({ url: 'ftp://example.com' })).toThrow(
+      'url must be an http(s) URL without credentials, query or fragment'
     )
   })
   it('rejects a malformed base URL', () => {
-    expect(() => esploraOver(newLayer(), { url: 'not a url' })).toThrow(
-      'invalid Esplora URL: not a url'
+    expect(() => new EsploraClient({ url: 'not a url' })).toThrow(
+      'url must be an http(s) URL without credentials, query or fragment'
+    )
+  })
+  it.each([
+    'https://u:p@example.com/api',
+    'https://example.com/api?x=1',
+    'https://example.com/api#x',
+  ])('rejects %s: credentials, query and fragment have no place in a base URL', (url) => {
+    expect(() => new EsploraClient({ url })).toThrow(ValidationError)
+  })
+  it('takes plain http only for an explorer allowed to be private', () => {
+    expect(() => new EsploraClient({ url: 'http://localhost:3002' })).toThrow(
+      'url must be an https URL: plain http is only taken for a destination allowed to be private'
+    )
+    expect(
+      () => new EsploraClient({ url: 'http://localhost:3002', allowPrivate: true })
+    ).not.toThrow()
+  })
+  it('allowPrivate must be a boolean', () => {
+    expect(() => new EsploraClient({ allowPrivate: 'yes' as unknown as boolean })).toThrow(
+      'allowPrivate must be a boolean'
     )
   })
 })

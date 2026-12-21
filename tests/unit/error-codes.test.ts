@@ -16,8 +16,6 @@ import {
   EsploraResponseError,
   SizeLimitExceededError,
 } from '../../src/errors.js'
-import { assertSafeCalendarUrl } from '../../src/security/ssrf.js'
-import { assertSafeCalendarUrlStructural } from '../../src/security/ssrf-web.js'
 import { hexToBytes } from '../../src/utils/hex.js'
 import { UrlWhitelist } from '../../src/network/calendar.js'
 
@@ -96,28 +94,6 @@ const caught = async (fn: () => unknown): Promise<unknown> => {
 }
 
 describe('codes by failure', () => {
-  it.each([
-    ['not a URL', 'not a url'],
-    ['another scheme', 'ftp://calendar.example'],
-    ['credentials', 'https://user:pass@calendar.example'],
-    ['a private IPv4', 'https://10.0.0.1'],
-    ['a private IPv6', 'https://[::1]'],
-  ])('a calendar URL with %s is rejected as a URL, not as a generic argument', async (_w, url) => {
-    const error = await caught(() => assertSafeCalendarUrl(url, { allowPrivate: false }))
-    expect(error).toBeInstanceOf(ValidationError)
-    expect(error).toHaveProperty('code', 'OTS_CLIENT_CALENDAR_URL_REJECTED')
-  })
-
-  it.each([
-    ['not a URL', 'not a url'],
-    ['plain http', 'http://calendar.example'],
-    ['credentials', 'https://user:pass@calendar.example'],
-  ])('in the browser, a calendar URL with %s is rejected the same way', async (_w, url) => {
-    const error = await caught(() => assertSafeCalendarUrlStructural(url))
-    expect(error).toBeInstanceOf(ValidationError)
-    expect(error).toHaveProperty('code', 'OTS_CLIENT_CALENDAR_URL_REJECTED')
-  })
-
   it.each([
     ['hex of odd length', () => hexToBytes('abc')],
     ['hex with other characters', () => hexToBytes('zz')],

@@ -17,8 +17,8 @@ const DEFAULTS = [
   'https://btc.calendar.catallaxy.com',
 ]
 
-// allowPrivateCalendars skips the DNS lookup so the handlers alone decide the scenario.
-const offline = { allowPrivateCalendars: true, resilience: { retries: { enabled: false } } }
+// msw answers in place of the socket, so the handlers alone decide the scenario.
+const offline = { resilience: { retries: { enabled: false } } }
 
 describe('OpenTimestampsClient — calendars', () => {
   it('stamps against the four public aggregators when no calendars are given', async () => {
@@ -87,7 +87,6 @@ describe('OpenTimestampsClient — circuit breaker controls', () => {
       )
     )
     const client = new OpenTimestampsClient({
-      allowPrivateCalendars: true,
       calendars: [CAL, OTHER],
       logger,
       resilience: {

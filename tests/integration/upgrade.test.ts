@@ -464,8 +464,7 @@ describe('upgrade() - Integration', () => {
 
   describe('a calendar of your own', () => {
     const MINE = 'https://ots.mine.example'
-    // allowPrivateCalendars skips the DNS lookup of the made-up host.
-    const quiet = { allowPrivateCalendars: true, resilience: { retries: { enabled: false } } }
+    const quiet = { resilience: { retries: { enabled: false } } }
     const namedBy = (fill: number, ...uris: string[]) => {
       const dtf = proofOver(fill)
       const leaf = dtf.timestamp.add(new OpSHA256())
@@ -550,7 +549,7 @@ describe('upgrade() - Integration', () => {
     })
 
     describe('at a private address', () => {
-      const LOCAL = 'http://127.0.0.1:8080'
+      const LOCAL = 'https://127.0.0.1:8080'
       const noRetries = { resilience: { retries: { enabled: false } } }
 
       it('is not contacted unless the client allows private calendars: the round fails', async () => {
@@ -562,7 +561,14 @@ describe('upgrade() - Integration', () => {
         expect(error).toBeInstanceOf(UpgradeError)
         expect(error).toMatchObject({ code: 'OTS_CLIENT_UPGRADE_FAILED' })
         expect((error as UpgradeError).failures).toMatchObject([
-          { calendar: LOCAL, error: { code: 'OTS_CLIENT_CALENDAR_URL_REJECTED' } },
+          {
+            calendar: LOCAL,
+            error: {
+              name: 'NetworkError',
+              code: 'OTS_CLIENT_ADDRESS_REFUSED',
+              message: '127.0.0.1 is not a public address',
+            },
+          },
         ])
         expect(requests).toEqual([])
       })

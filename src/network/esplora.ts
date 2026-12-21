@@ -4,6 +4,9 @@
 import { createHash } from 'node:crypto'
 import { verifyAgainstRawHeader, VerificationError } from '@otskit/core'
 import type { Attestation } from '@otskit/core'
+import { nodeTransport } from '../adapters/node-http.js'
+import { isPublicAddress } from '../security/addresses.js'
+import { baseUrl, boolean } from '../core/options.js'
 import { ResilientNetworkLayer, USER_AGENT } from './resilience.js'
 import type { FetchResponse } from '../adapters/fetch-adapter.js'
 import { hexToBytes } from '../utils/hex.js'
@@ -35,8 +38,18 @@ const RAW_HEADER_SIZE = 80
 const HEX64_RE = /^[0-9a-f]{64}$/i
 
 export interface EsploraClientOptions {
-  /** Base URL of the explorer (defaults to Blockstream). Useful for pointing to a Litecoin Esplora. */
+  /**
+   * Base URL of the explorer (defaults to Blockstream): https, with no credentials, query or
+   * fragment. Useful for pointing to a Litecoin Esplora.
+   */
   url?: string
+  /**
+   * Lets the explorer be at a private address (a node on localhost or on the local network),
+   * and over plain http. Without it a connection is only opened to a public address.
+   *
+   * @default false
+   */
+  allowPrivate?: boolean
   /** Timeouts, retries and circuit breaker of this explorer's requests. Defaults as in the client. */
   resilience?: ResilienceInput
   logger?: Logger
@@ -82,19 +95,22 @@ export class EsploraClient {
         'EsploraClient takes one options object: new EsploraClient({ url, resilience, logger })'
       )
     }
-    const raw = options.url ?? PUBLIC_ESPLORA_URL
-    let parsed: URL
-    try {
-      parsed = new URL(raw)
-    } catch {
-      throw new ValidationError(`invalid Esplora URL: ${raw}`)
-    }
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      throw new ValidationError(`Esplora URL must use http(s): ${raw}`)
-    }
+    const allowPrivate = boolean(options.allowPrivate, 'allowPrivate', false)
+    const given = (options as WithLayer)[LAYER]
+    // The client that hands over its layer has already checked the URL under its own options.
+    const raw = baseUrl(
+      options.url ?? PUBLIC_ESPLORA_URL,
+      'url',
+      allowPrivate || given !== undefined
+    )
     this.#networkLayer =
-      (options as WithLayer)[LAYER] ??
-      new ResilientNetworkLayer(options.resilience, options.logger, USER_AGENT)
+      given ??
+      new ResilientNetworkLayer(
+        options.resilience,
+        options.logger,
+        USER_AGENT,
+        nodeTransport(allowPrivate ? undefined : isPublicAddress)
+      )
     this.#url = raw.replace(/\/+$/, '')
     this.#logger = options.logger
   }

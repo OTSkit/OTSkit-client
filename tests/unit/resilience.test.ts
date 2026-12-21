@@ -380,20 +380,28 @@ describe('ResilientNetworkLayer — deadlines', () => {
   })
 })
 
-describe('ResilientNetworkLayer — guard', () => {
-  it('does not start the check when the signal is already aborted', async () => {
-    const check = vi.fn(() => Promise.resolve())
-    const { error } = await settle(new ResilientNetworkLayer().guard(check, AbortSignal.abort()))
-    expect(error).toMatchObject({ code: 'OTS_CLIENT_ABORTED' })
-    expect(check).not.toHaveBeenCalled()
-  })
-
-  it('passes on what the check decides and leaves no timer behind', async () => {
-    const refusal = new Error('private address')
-    const net = new ResilientNetworkLayer()
-    expect(await settle(net.guard(() => Promise.reject(refusal)))).toMatchObject({ error: refusal })
-    await expect(net.guard(() => Promise.resolve())).resolves.toBeUndefined()
-    expect(vi.getTimerCount()).toBe(0)
+describe('ResilientNetworkLayer — transport', () => {
+  it('sends every attempt through the transport it was given, and fetch is left alone', async () => {
+    const fetch = stubFetch(() => Promise.resolve(new Response('unused')))
+    const sent: string[] = []
+    const transport = vi.fn((request: { url: string }) => {
+      sent.push(request.url)
+      return Promise.resolve(
+        sent.length === 1
+          ? { ok: false, status: 503, statusText: 'Busy', data: new Uint8Array(0) }
+          : { ok: true, status: 200, statusText: 'OK', data: new Uint8Array([1]) }
+      )
+    })
+    const outcome = new ResilientNetworkLayer(
+      constantRetries(2),
+      undefined,
+      undefined,
+      transport
+    ).request(CAL, REQUEST)
+    await vi.runAllTimersAsync()
+    expect((await outcome).data).toEqual(new Uint8Array([1]))
+    expect(sent).toEqual([REQUEST.url, REQUEST.url])
+    expect(fetch).not.toHaveBeenCalled()
   })
 })
 
@@ -590,6 +598,27 @@ describe('ResilientNetworkLayer — circuit breaker', () => {
       undefined,
       undefined,
     ])
+  })
+
+  it('through() sends by another transport and keeps the same circuits', async () => {
+    const fetch = stubFetch(() => status(503))
+    const layer = new ResilientNetworkLayer(opensAfterOne)
+    const down = vi.fn(() =>
+      Promise.resolve({ ok: false, status: 503, statusText: 'Busy', data: new Uint8Array(0) })
+    )
+    const other = layer.through(down)
+
+    await settle(other.request(CAL, REQUEST))
+    expect(down).toHaveBeenCalledTimes(1)
+    expect(fetch).not.toHaveBeenCalled()
+    // One set of circuits: what one learns the other knows, and one reset clears it.
+    expect(layer.getCircuitState(CAL)).toBe(CircuitState.OPEN)
+    layer.resetAllCircuits()
+    expect(other.getCircuitState(CAL)).toBeUndefined()
+
+    await settle(layer.request(CAL, REQUEST))
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(down).toHaveBeenCalledTimes(1)
   })
 
   it('with the breaker disabled every request reaches fetch', async () => {

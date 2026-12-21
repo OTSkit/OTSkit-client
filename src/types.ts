@@ -91,14 +91,17 @@ export interface ResilienceInput {
 
 /** Client configuration options */
 export interface ClientOptions {
-  /** Where `stamp` submits digests. Defaults to the public aggregators (DEFAULT_CALENDARS). */
+  /**
+   * Where `stamp` submits digests: https base URLs with no credentials, query or fragment.
+   * Defaults to the public aggregators (DEFAULT_CALENDARS).
+   */
   calendars?: readonly string[]
 
   /**
    * Calendars `upgrade` may ask besides the public ones, as exact base URLs (no wildcard). A
    * proof names the calendar that can complete it; one outside the public list is only asked if
    * it is listed here. `calendars` does not imply it: a calendar of your own goes in both.
-   * A listed calendar passes the private-address check of `stamp` (see `allowPrivateCalendars`).
+   * A listed calendar is under the same address rule as the rest (see `allowPrivateCalendars`).
    *
    * @default [] (only the public calendars)
    */
@@ -129,20 +132,34 @@ export interface ClientOptions {
    * mempool.space to report the same block. Set this to use a self-hosted or alternative
    * explorer: then only that one is asked, and what it reports is taken as the chain. That
    * holds for any value, the default URL included: leave it unset to keep the second explorer.
+   * An https base URL with no credentials, query or fragment; see `allowPrivateEsplora` for an
+   * explorer on localhost or on the local network.
    */
   esploraUrl?: string
 
   /**
-   * Allows calendar URLs (`calendars` and `upgradeCalendars`) that resolve to private/reserved IPs.
+   * Lets calendars be at private addresses, and over plain http: the ones in `calendars` and
+   * `upgradeCalendars`, and also any public calendar whose name resolves to one.
    *
-   * **Do not enable in production.** Useful for local testing or corporate networks.
-   *
-   * Even when `false`, protection is best-effort against DNS rebinding (TOCTOU).
-   * For high-security environments, complement with network-level egress filtering.
+   * Without it, a connection to a calendar is only opened to a public address: not to a
+   * private, loopback, link-local or otherwise reserved one, whether the URL carries the address
+   * or a name that resolves to it. The check is made on the address each connection is opened
+   * to, so a name that changes after being checked gains nothing. A refusal is a `NetworkError`
+   * `OTS_CLIENT_ADDRESS_REFUSED`. It does not know your network: addresses that are public and
+   * routed inside your organisation pass, so keep taking calendar URLs from users out of reach
+   * or filter egress as well.
    *
    * @default false
    */
   allowPrivateCalendars?: boolean
+
+  /**
+   * The same for the block explorer: lets `esploraUrl` be on localhost or on the local
+   * network, and over plain http. It does not relax the rule for calendars.
+   *
+   * @default false
+   */
+  allowPrivateEsplora?: boolean
 }
 
 /** Operation-specific options */

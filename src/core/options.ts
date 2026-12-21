@@ -195,30 +195,49 @@ export function checkSignal(value: unknown, path = 'signal'): AbortSignal | unde
 }
 
 /**
+ * A base URL the client sends requests under: http(s), with no credentials, query or fragment
+ * (a path such as /api is kept). Plain http is only taken when private addresses are allowed
+ * for that destination. The rejected value is never quoted: it may carry a password.
+ */
+export function baseUrl(value: unknown, path: string, allowHttp: boolean): string {
+  let parsed: URL | undefined
+  if (typeof value === 'string' && !value.includes('?') && !value.includes('#')) {
+    try {
+      parsed = new URL(value)
+    } catch {
+      // Not a URL: reported below.
+    }
+  }
+  if (
+    parsed === undefined ||
+    (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+    parsed.username !== '' ||
+    parsed.password !== ''
+  ) {
+    reject(path, 'an http(s) URL without credentials, query or fragment')
+  }
+  if (parsed.protocol === 'http:' && !allowHttp) {
+    reject(path, 'an https URL: plain http is only taken for a destination allowed to be private')
+  }
+  return value as string
+}
+
+/**
  * `undefined` selects `defaults`. An empty list is rejected: it never means "the public ones".
  * The result is a copy, and the copy is what gets validated: a client keeps the URLs accepted
  * here even if the caller changes their array afterwards.
  */
-export function resolveCalendars(value: unknown, defaults: readonly string[]): readonly string[] {
+export function resolveCalendars(
+  value: unknown,
+  defaults: readonly string[],
+  allowHttp: boolean
+): readonly string[] {
   if (value === undefined) return defaults
   if (!Array.isArray(value) || value.length === 0) {
     reject('calendars', 'a non-empty array of URLs')
   }
   // Array.from turns a hole of a sparse array into undefined, which is rejected below.
-  const list: unknown[] = Array.from(value as unknown[])
-  for (let i = 0; i < list.length; i++) {
-    const url = list[i]
-    let protocol: string | undefined
-    if (typeof url === 'string') {
-      try {
-        protocol = new URL(url).protocol
-      } catch {
-        // Not a URL: reported below.
-      }
-    }
-    if (protocol !== 'http:' && protocol !== 'https:') reject(`calendars[${i}]`, 'an http(s) URL')
-  }
-  return list as string[]
+  return Array.from(value as unknown[]).map((url, i) => baseUrl(url, `calendars[${i}]`, allowHttp))
 }
 
 /**
@@ -226,35 +245,15 @@ export function resolveCalendars(value: unknown, defaults: readonly string[]): r
  * mean none. Each entry is one exact base URL: a pattern would let a proof pick the host.
  * The result is a copy, like `resolveCalendars`.
  */
-export function resolveUpgradeCalendars(value: unknown): readonly string[] {
+export function resolveUpgradeCalendars(value: unknown, allowHttp: boolean): readonly string[] {
   if (value === undefined) return []
   if (!Array.isArray(value)) reject('upgradeCalendars', 'an array of URLs')
-  const list: unknown[] = Array.from(value as unknown[])
-  for (let i = 0; i < list.length; i++) {
-    const url = list[i]
-    let parsed: URL | undefined
-    if (typeof url === 'string' && !url.includes('*')) {
-      try {
-        parsed = new URL(url)
-      } catch {
-        // Not a URL: reported below.
-      }
+  return Array.from(value as unknown[]).map((url, i) => {
+    if (typeof url === 'string' && url.includes('*')) {
+      reject(`upgradeCalendars[${i}]`, 'an exact URL, without a wildcard')
     }
-    const exact =
-      parsed !== undefined &&
-      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-      parsed.username === '' &&
-      parsed.password === '' &&
-      parsed.search === '' &&
-      parsed.hash === ''
-    if (!exact) {
-      reject(
-        `upgradeCalendars[${i}]`,
-        'an exact http(s) URL without credentials, query or fragment'
-      )
-    }
-  }
-  return list as string[]
+    return baseUrl(url, `upgradeCalendars[${i}]`, allowHttp)
+  })
 }
 
 /** The stamp threshold: an integer from 1 to the number of calendars. */

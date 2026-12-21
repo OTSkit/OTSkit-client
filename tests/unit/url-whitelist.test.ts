@@ -41,6 +41,19 @@ describe('UrlWhitelist', () => {
     expect(wl.contains('https://alice.btc.calendar.opentimestamps.org@evil.com/')).toBe(false)
   })
 
+  it.each([
+    ['credentials', 'https://user:pw@alice.btc.calendar.opentimestamps.org'],
+    ['a user name alone', 'https://user@alice.btc.calendar.opentimestamps.org'],
+    ['an empty query', 'https://alice.btc.calendar.opentimestamps.org?'],
+    ['an empty fragment', 'https://alice.btc.calendar.opentimestamps.org#'],
+    ['an empty query after the path', 'https://alice.btc.calendar.opentimestamps.org/?'],
+  ])('a listed calendar written with %s is not that calendar', (_what, url) => {
+    expect(DEFAULT_CALENDAR_WHITELIST.contains(url)).toBe(false)
+    expect(new UrlWhitelist(['https://alice.btc.calendar.opentimestamps.org']).contains(url)).toBe(
+      false
+    )
+  })
+
   it('rejects hosts outside the allowlist', () => {
     const wl = new UrlWhitelist(['https://*.calendar.opentimestamps.org'])
     expect(wl.contains('https://evil.example.com')).toBe(false)

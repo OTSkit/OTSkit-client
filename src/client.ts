@@ -9,16 +9,17 @@ import {
   VerificationResult,
   DEFAULT_CALENDARS,
 } from './types.js'
-import { ValidationError } from './errors.js'
 import { ResilientNetworkLayer, USER_AGENT } from './network/resilience.js'
 import { orchestrateStamp, orchestrateUpgrade, orchestrateVerify } from './core/orchestration.js'
-import { assertSafeCalendarUrl } from './security/ssrf.js'
+import { nodeTransport } from './adapters/node-http.js'
+import { isPublicAddress } from './security/addresses.js'
 import {
   DEFAULT_CALENDAR_PATTERNS,
   DEFAULT_CALENDAR_WHITELIST,
   UrlWhitelist,
 } from './network/calendar.js'
 import {
+  baseUrl,
   boolean,
   checkLogger,
   checkSignal,
@@ -56,11 +57,13 @@ export class OpenTimestampsClient {
   readonly #calendars: readonly string[]
   /** What a proof may send `upgrade` to: the public calendars and the ones this client lists. */
   readonly #upgradeAllowed: UrlWhitelist
+  /** Sends to calendars; opens connections to private addresses only with `allowPrivateCalendars`. */
   readonly #networkLayer: ResilientNetworkLayer
+  /** The same layer for block explorers: its connections go by `allowPrivateEsplora`. */
+  readonly #explorers: ResilientNetworkLayer
   readonly #logger: ClientOptions['logger']
   readonly #globalSignal: AbortSignal | undefined
   readonly #minimumSuccessfulSubmissions: number
-  readonly #allowPrivateCalendars: boolean
   readonly #esploraUrl: string | undefined
 
   /**
@@ -73,8 +76,10 @@ export class OpenTimestampsClient {
     // invalid option fails here, naming the field, and not later inside stamp() or a timer.
     const given = optionsBag(options, 'options')
     const logger = checkLogger(given.logger)
-    this.#calendars = resolveCalendars(given.calendars, DEFAULT_CALENDARS)
-    const own = resolveUpgradeCalendars(given.upgradeCalendars)
+    const privateCalendars = boolean(given.allowPrivateCalendars, 'allowPrivateCalendars', false)
+    const privateEsplora = boolean(given.allowPrivateEsplora, 'allowPrivateEsplora', false)
+    this.#calendars = resolveCalendars(given.calendars, DEFAULT_CALENDARS, privateCalendars)
+    const own = resolveUpgradeCalendars(given.upgradeCalendars, privateCalendars)
     this.#upgradeAllowed =
       own.length === 0
         ? DEFAULT_CALENDAR_WHITELIST
@@ -83,17 +88,22 @@ export class OpenTimestampsClient {
       given.minimumSuccessfulSubmissions,
       this.#calendars.length
     )
-    this.#allowPrivateCalendars = boolean(
-      given.allowPrivateCalendars,
-      'allowPrivateCalendars',
-      false
-    )
-    if (given.esploraUrl !== undefined && typeof given.esploraUrl !== 'string') {
-      throw new ValidationError('esploraUrl must be a string')
-    }
-    this.#esploraUrl = given.esploraUrl
+    this.#esploraUrl =
+      given.esploraUrl === undefined
+        ? undefined
+        : baseUrl(given.esploraUrl, 'esploraUrl', privateEsplora)
     const signal = checkSignal(given.signal)
-    this.#networkLayer = new ResilientNetworkLayer(options.resilience, logger, USER_AGENT)
+    // Every connection of a layer is opened under its rule, whoever named the server: the
+    // options, a proof or this package.
+    const under = (allowPrivate: boolean) =>
+      nodeTransport(allowPrivate ? undefined : isPublicAddress)
+    this.#networkLayer = new ResilientNetworkLayer(
+      options.resilience,
+      logger,
+      USER_AGENT,
+      under(privateCalendars)
+    )
+    this.#explorers = this.#networkLayer.through(under(privateEsplora))
     this.#logger = logger
     this.#globalSignal = signal
     if (given.calendars === undefined) this.#logger?.info('No calendars provided, using defaults')
@@ -134,14 +144,11 @@ export class OpenTimestampsClient {
    */
   async stamp(hash: Uint8Array | string, options?: OperationOptions): Promise<Buffer> {
     const signal = this.#signalFor(options)
-    const allowPrivate = this.#allowPrivateCalendars
 
     const bytes = await orchestrateStamp(
       hash,
       this.#calendars,
       this.#networkLayer,
-      // The DNS lookup has the time limit of an attempt and is not waited for after an abort.
-      (url) => this.#networkLayer.guard(() => assertSafeCalendarUrl(url, { allowPrivate }), signal),
       this.#logger,
       signal,
       this.#minimumSuccessfulSubmissions
@@ -181,17 +188,9 @@ export class OpenTimestampsClient {
   ): Promise<UpgradeResult<Buffer>> {
     const signal = this.#signalFor(options)
 
-    const allowPrivate = this.#allowPrivateCalendars
     return orchestrateUpgrade(
       incompleteProof,
       this.#upgradeAllowed,
-      // A calendar this client listed gets the check `stamp` gives its own. The public ones are
-      // asked as before.
-      async (uri) => {
-        if (!DEFAULT_CALENDAR_WHITELIST.contains(uri)) {
-          await this.#networkLayer.guard(() => assertSafeCalendarUrl(uri, { allowPrivate }), signal)
-        }
-      },
       this.#networkLayer,
       this.#logger,
       signal
@@ -231,7 +230,7 @@ export class OpenTimestampsClient {
   ): Promise<VerificationResult> {
     return orchestrateVerify(
       proof,
-      this.#networkLayer,
+      this.#explorers,
       originalDataHash,
       this.#logger,
       this.#signalFor(options),

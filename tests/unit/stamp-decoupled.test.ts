@@ -1,6 +1,6 @@
 /**
- * orchestrateStamp with its two collaborators replaced: the calendar-URL validator and the
- * network layer. Every scenario states which calendars were validated and which were contacted.
+ * orchestrateStamp with the network layer replaced. Every scenario states which calendars were
+ * contacted. Which addresses may be contacted is the transport's business (node-http.test.ts).
  */
 import { describe, it, expect, vi } from 'vitest'
 import { orchestrateStamp } from '../../src/core/stamp.js'
@@ -14,10 +14,6 @@ const A = 'https://a.example'
 const B = 'https://b.example'
 const C = 'https://c.example'
 const HASH = 'a'.repeat(64)
-
-const allValid = () => vi.fn((_url: string) => Promise.resolve())
-const rejecting = (bad: Record<string, Error>) =>
-  vi.fn((url: string) => (bad[url] ? Promise.reject(bad[url]) : Promise.resolve()))
 
 /** A network layer double: answers each calendar with a pending timestamp, or with `failures`. */
 function layer(
@@ -49,7 +45,6 @@ function layer(
 const stamp = (
   calendars: string[],
   net: ReturnType<typeof layer>,
-  validate: (url: string) => Promise<void>,
   minimum: number,
   extra: {
     hash?: Uint8Array | string
@@ -57,15 +52,7 @@ const stamp = (
     signal?: AbortSignal
   } = {}
 ) =>
-  orchestrateStamp(
-    extra.hash ?? HASH,
-    calendars,
-    net.double,
-    validate,
-    extra.logger,
-    extra.signal,
-    minimum
-  )
+  orchestrateStamp(extra.hash ?? HASH, calendars, net.double, extra.logger, extra.signal, minimum)
 
 describe('orchestrateStamp — validation before anything else', () => {
   it.each([
@@ -78,61 +65,72 @@ describe('orchestrateStamp — validation before anything else', () => {
       'minimumSuccessfulSubmissions (2) cannot exceed the number of calendars (1)',
     ],
     ['no calendars', [], 1, 'at least one calendar is required to stamp'],
-  ])(
-    'rejects %s without validating or contacting any calendar',
-    async (_what, calendars, minimum, message) => {
-      const net = layer()
-      const validate = allValid()
-      const error = await stamp(calendars, net, validate, minimum).catch((e: unknown) => e)
-      expect(error).toBeInstanceOf(ValidationError)
-      expect((error as Error).message).toBe(message)
-      expect(validate).not.toHaveBeenCalled()
-      expect(net.contacted()).toEqual([])
-    }
-  )
-
-  it('rejects an invalid hash without validating or contacting any calendar', async () => {
+  ])('rejects %s without contacting any calendar', async (_what, calendars, minimum, message) => {
     const net = layer()
-    const validate = allValid()
-    await expect(stamp([A], net, validate, 1, { hash: 'nothex' })).rejects.toThrow(
-      'Hash must be a 64-character hex string (SHA-256)'
-    )
-    expect(validate).not.toHaveBeenCalled()
+    const error = await stamp(calendars, net, minimum).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(ValidationError)
+    expect((error as Error).message).toBe(message)
     expect(net.contacted()).toEqual([])
   })
 
-  it('fixes the digest before waiting for the calendar validator', async () => {
+  it('rejects an invalid hash without contacting any calendar', async () => {
+    const net = layer()
+    await expect(stamp([A], net, 1, { hash: 'nothex' })).rejects.toThrow(
+      'Hash must be a 64-character hex string (SHA-256)'
+    )
+    expect(net.contacted()).toEqual([])
+  })
+
+  it('fixes the digest before the first request: changing the buffer later changes nothing', async () => {
     const hash = new Uint8Array(32).fill(7)
-    // The caller changes its buffer while the calendars are being validated.
-    const validate = vi.fn(() => {
+    const net = layer()
+    net.request.mockImplementationOnce(() => {
       hash.fill(9)
-      return Promise.resolve()
+      return Promise.reject(new NetworkError('down'))
     })
-    const proof = await stamp([A, B], layer(), validate, 2, { hash })
+    const proof = await stamp([A, B], net, 1, { hash })
     expect(describeProof(proof).fileDigest).toBe('07'.repeat(32))
   })
 })
 
-describe('orchestrateStamp — the injected URL validator gates the network', () => {
-  it('validates each calendar once and then contacts each of them', async () => {
-    const net = layer()
-    const validate = allValid()
-    const proof = await stamp([A, B], net, validate, 2)
-    expect(validate.mock.calls).toEqual([[A], [B]])
-    expect(net.contacted()).toEqual([A, B])
-    expect(describeProof(proof).attestations).toEqual([`pending ${A}`, `pending ${B}`])
+describe('orchestrateStamp — a calendar the network layer refuses', () => {
+  const refusal = (calendar: string) =>
+    new NetworkError(`${calendar} is not a public address`, {
+      code: 'OTS_CLIENT_ADDRESS_REFUSED',
+      retryable: false,
+    })
+
+  it('does not sink the others: the proof is made with the ones that answer', async () => {
+    const net = layer({ [B]: refusal(B) })
+    const logger = recordingLogger()
+    const proof = await stamp([A, B, C], net, 2, { logger })
+    expect(describeProof(proof).attestations).toEqual([`pending ${A}`, `pending ${C}`])
+    expect(logger.lines).toContain(`warn: Failed to submit to ${B}: ${B} is not a public address`)
   })
 
-  it('when no calendar passes validation, the error lists every one of them and nobody is contacted', async () => {
-    const net = layer()
-    const first = new Error('blocked calendar A')
-    const second = new Error('blocked calendar B')
-    const validate = rejecting({ [A]: first, [B]: second })
-    const error = await stamp([A, B], net, validate, 1).catch((e: unknown) => e)
+  it('below the threshold, the answers that did arrive are handed over with the refusal', async () => {
+    const refused = refusal(B)
+    const error = await stamp([A, B], layer({ [B]: refused }), 2).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(StampError)
+    expect(error).toMatchObject({
+      message: 'Insufficient successful submissions (1/2 required)',
+      successfulSubmissions: [{ calendar: A }],
+      failedSubmissions: [{ calendar: B, error: refused }],
+    })
+    expect(describeProof((error as StampError).partialProof!).attestations).toEqual([
+      `pending ${A}`,
+    ])
+  })
+
+  it('when every calendar is refused, the error lists each of them and there is no proof', async () => {
+    const [first, second] = [refusal(A), refusal(B)]
+    const error = await stamp([A, B], layer({ [A]: first, [B]: second }), 1).catch(
+      (e: unknown) => e
+    )
     expect(error).toBeInstanceOf(StampError)
     expect(error).toMatchObject({
       code: 'OTS_CLIENT_STAMP_FAILED',
-      message: 'Insufficient usable calendars (0/1 required)',
+      message: 'Insufficient successful submissions (0/1 required)',
       successfulSubmissions: [],
       failedSubmissions: [
         { calendar: A, error: first },
@@ -140,34 +138,6 @@ describe('orchestrateStamp — the injected URL validator gates the network', ()
       ],
     })
     expect(error).not.toHaveProperty('partialProof')
-    expect(validate).toHaveBeenCalledTimes(2)
-    expect(net.contacted()).toEqual([])
-  })
-
-  it('stamps with the calendars that pass validation and never contacts the one that fails', async () => {
-    const net = layer()
-    const logger = recordingLogger()
-    const validate = rejecting({ [B]: new ValidationError('could not be resolved') })
-    const proof = await stamp([A, B, C], net, validate, 2, { logger })
-    expect(validate).toHaveBeenCalledTimes(3)
-    expect(net.contacted()).toEqual([A, C])
-    expect(describeProof(proof).attestations).toEqual([`pending ${A}`, `pending ${C}`])
-    expect(logger.lines).toContain(`warn: Skipping calendar ${B}: could not be resolved`)
-  })
-
-  it('fails before any request when the calendars left cannot meet the threshold', async () => {
-    const net = layer()
-    const unresolved = new ValidationError('could not be resolved')
-    const error = await stamp([A, B], net, rejecting({ [B]: unresolved }), 2).catch(
-      (e: unknown) => e
-    )
-    expect(error).toBeInstanceOf(StampError)
-    expect(error).toMatchObject({
-      message: 'Insufficient usable calendars (1/2 required)',
-      successfulSubmissions: [],
-      failedSubmissions: [{ calendar: B, error: unresolved }],
-    })
-    expect(net.contacted()).toEqual([])
   })
 })
 
@@ -175,7 +145,7 @@ describe('orchestrateStamp — submissions', () => {
   it('sends every calendar the same message and hands the caller signal to the network layer', async () => {
     const net = layer()
     const signal = new AbortController().signal
-    await stamp([A, B], net, allValid(), 2, { signal })
+    await stamp([A, B], net, 2, { signal })
     const [first, second] = net.request.mock.calls
     expect(first![1]).toMatchObject({ url: `${A}/digest`, method: 'POST' })
     expect(second![1]).toMatchObject({ url: `${B}/digest`, method: 'POST' })
@@ -184,30 +154,12 @@ describe('orchestrateStamp — submissions', () => {
     expect([first![2], second![2]]).toEqual([signal, signal])
   })
 
-  it('below the threshold, the error lists successes, network failures and calendars skipped by validation', async () => {
-    const down = new NetworkError('HTTP 503', { status: 503 })
-    const unresolved = new ValidationError('could not be resolved')
-    const net = layer({ [B]: down })
-    const error = await stamp([A, B, C], net, rejecting({ [C]: unresolved }), 2).catch(
-      (e: unknown) => e
-    )
-    expect(error).toBeInstanceOf(StampError)
-    expect(error).toMatchObject({
-      message: 'Insufficient successful submissions (1/2 required)',
-      successfulSubmissions: [{ calendar: A }],
-      failedSubmissions: [
-        { calendar: C, error: unresolved },
-        { calendar: B, error: down },
-      ],
-    })
-  })
-
   it('a calendar whose answer is not a timestamp counts as a failed submission', async () => {
     const net = layer()
     net.request.mockImplementationOnce(async (_calendar, _req, _signal, read) =>
       read!({ ok: true, status: 200, statusText: 'OK', data: new Uint8Array(100) })
     )
-    const error = await stamp([A, B], net, allValid(), 2).catch((e: unknown) => e)
+    const error = await stamp([A, B], net, 2).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(StampError)
     expect((error as StampError).failedSubmissions.map((f) => f.calendar)).toEqual([A])
     expect((error as StampError).successfulSubmissions).toEqual([{ calendar: B }])
@@ -216,7 +168,7 @@ describe('orchestrateStamp — submissions', () => {
   it('logs the start, each success and each failure', async () => {
     const logger = recordingLogger()
     const net = layer({ [B]: new NetworkError('HTTP 503') })
-    await stamp([A, B], net, allValid(), 1, { logger })
+    await stamp([A, B], net, 1, { logger })
     expect(logger.lines.filter((l) => !l.startsWith('debug'))).toEqual([
       `info: Starting stamp for ${HASH}`,
       `info: Submitted to ${A}`,
@@ -227,7 +179,7 @@ describe('orchestrateStamp — submissions', () => {
 
 describe('orchestrateStamp — what the threshold counts', () => {
   it('the same destination twice is one calendar', async () => {
-    const error = await stamp([A, A], layer(), allValid(), 2).catch((e: unknown) => e)
+    const error = await stamp([A, A], layer(), 2).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(StampError)
     expect(error).toMatchObject({
       message: 'Insufficient distinct calendars (1/2 required): 2 answers name 1 calendar',
@@ -240,7 +192,7 @@ describe('orchestrateStamp — what the threshold counts', () => {
 describe('orchestrateStamp — what the threshold counts (2)', () => {
   it('an aggregator next to the calendar behind it is one calendar', async () => {
     const net = layer({}, { [B]: (c) => pendingResponseFor(c, A) })
-    const error = await stamp([A, B], net, allValid(), 2).catch((e: unknown) => e)
+    const error = await stamp([A, B], net, 2).catch((e: unknown) => e)
     expect(error).toMatchObject({
       message: 'Insufficient distinct calendars (1/2 required): 2 answers name 1 calendar',
       successfulSubmissions: [{ calendar: A }, { calendar: B }],
@@ -252,7 +204,7 @@ describe('orchestrateStamp — what the threshold counts (2)', () => {
     const both = (c: Uint8Array) =>
       Uint8Array.of(0xff, ...pendingResponseFor(c, A), ...pendingResponseFor(c, C))
     const net = layer({ [B]: new NetworkError('HTTP 503') }, { [A]: both })
-    const error = await stamp([A, B], net, allValid(), 2).catch((e: unknown) => e)
+    const error = await stamp([A, B], net, 2).catch((e: unknown) => e)
     expect(error).toMatchObject({
       message: 'Insufficient successful submissions (1/2 required)',
       successfulSubmissions: [{ calendar: A }],
@@ -272,7 +224,7 @@ describe('orchestrateStamp — what the threshold counts (2)', () => {
     ['a Litecoin attestation', LITECOIN],
   ])('an answer that only carries %s is a failed submission', async (_what, bytes) => {
     const net = layer({}, { [A]: () => bytes })
-    const error = (await stamp([A, B], net, allValid(), 2).catch((e: unknown) => e)) as StampError
+    const error = (await stamp([A, B], net, 2).catch((e: unknown) => e)) as StampError
     expect(error).toBeInstanceOf(StampError)
     expect(error.successfulSubmissions).toEqual([{ calendar: B }])
     expect(error.failedSubmissions).toHaveLength(1)
@@ -290,7 +242,7 @@ describe('orchestrateStamp — what the threshold counts (2)', () => {
 
   it('an answer that is already attested by Bitcoin counts as one calendar', async () => {
     const net = layer({}, { [A]: (c) => bitcoinResponseFor(c, 5) })
-    const proof = await stamp([A, B], net, allValid(), 2)
+    const proof = await stamp([A, B], net, 2)
     expect(describeProof(proof).attestations).toEqual(['bitcoin 5', `pending ${B}`])
   })
 })
@@ -304,7 +256,7 @@ describe('orchestrateStamp — one calendar cannot sink the others', () => {
   it('an answer that does not fit in the proof is a failed submission and the rest is kept', async () => {
     const logger = recordingLogger()
     const net = layer({}, { [A]: tooDeep })
-    const proof = await stamp([A, B], net, allValid(), 1, { logger })
+    const proof = await stamp([A, B], net, 1, { logger })
     expect(describeProof(proof).attestations).toEqual([`pending ${B}`])
     expect(logger.lines.filter((l) => l.startsWith('warn'))).toHaveLength(1)
     expect(logger.lines).toContain(`info: Submitted to ${B}`)
@@ -312,7 +264,7 @@ describe('orchestrateStamp — one calendar cannot sink the others', () => {
 
   it('below the threshold, that answer is in the failures with the reason as cause', async () => {
     const net = layer({}, { [B]: tooDeep })
-    const error = (await stamp([A, B], net, allValid(), 2).catch((e: unknown) => e)) as StampError
+    const error = (await stamp([A, B], net, 2).catch((e: unknown) => e)) as StampError
     expect(error).toBeInstanceOf(StampError)
     expect(error.successfulSubmissions).toEqual([{ calendar: A }])
     expect(error.failedSubmissions[0]).toMatchObject({
@@ -327,7 +279,7 @@ describe('orchestrateStamp — one calendar cannot sink the others', () => {
 describe('orchestrateStamp — what is handed over below the threshold', () => {
   it('the answers that arrived are a whole proof of the digest given', async () => {
     const net = layer({ [B]: new NetworkError('HTTP 503') })
-    const error = (await stamp([A, B], net, allValid(), 2).catch((e: unknown) => e)) as StampError
+    const error = (await stamp([A, B], net, 2).catch((e: unknown) => e)) as StampError
     expect(describeProof(error.partialProof!)).toEqual({
       fileDigest: HASH,
       attestations: [`pending ${A}`],
@@ -337,14 +289,14 @@ describe('orchestrateStamp — what is handed over below the threshold', () => {
   it('with no answer at all there is no proof', async () => {
     const down = new NetworkError('HTTP 503')
     const net = layer({ [A]: down, [B]: down })
-    const error = await stamp([A, B], net, allValid(), 1).catch((e: unknown) => e)
+    const error = await stamp([A, B], net, 1).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(StampError)
     expect(error).not.toHaveProperty('partialProof')
   })
 
   it('the two lists of the error cannot be changed', async () => {
     const net = layer({ [B]: new NetworkError('HTTP 503') })
-    const error = (await stamp([A, B], net, allValid(), 2).catch((e: unknown) => e)) as StampError
+    const error = (await stamp([A, B], net, 2).catch((e: unknown) => e)) as StampError
     const lists = [error.successfulSubmissions, error.failedSubmissions] as unknown[][]
     for (const list of lists) {
       expect(() => list.push({})).toThrow(TypeError)
@@ -354,19 +306,13 @@ describe('orchestrateStamp — what is handed over below the threshold', () => {
 })
 
 describe('orchestrateStamp — the list is read once', () => {
-  it('contacts the calendars that were validated when the caller swaps one during validation', async () => {
+  it('contacts the calendars the list held when the call was made', async () => {
     const calendars = [A, B]
     const net = layer()
-    // The validator stands for the DNS wait: the caller's code runs while it is pending.
-    const validate = vi.fn((_url: string) => {
-      calendars[0] = 'http://169.254.169.254'
-      calendars.push(C)
-      return Promise.resolve()
-    })
-
-    await stamp(calendars, net, validate, 2)
-
-    expect(validate.mock.calls.map((call) => call[0])).toEqual([A, B])
+    const pending = stamp(calendars, net, 2)
+    calendars[0] = 'http://169.254.169.254'
+    calendars.push(C)
+    await pending
     expect(net.contacted()).toEqual([A, B])
   })
 })
@@ -374,26 +320,11 @@ describe('orchestrateStamp — the list is read once', () => {
 describe('orchestrateStamp — cancellation', () => {
   const ABORTED = { name: 'AbortError', code: 'OTS_CLIENT_ABORTED' }
 
-  it('a signal aborted beforehand validates no calendar and contacts none', async () => {
+  it('a signal aborted beforehand contacts no calendar', async () => {
     const net = layer()
-    const validate = allValid()
-    await expect(
-      stamp([A, B], net, validate, 1, { signal: AbortSignal.abort() })
-    ).rejects.toMatchObject(ABORTED)
-    expect(validate).not.toHaveBeenCalled()
-    expect(net.contacted()).toEqual([])
-  })
-
-  it('an abort while the calendars are being validated contacts none of them', async () => {
-    const net = layer()
-    const controller = new AbortController()
-    const validate = vi.fn((_url: string) => {
-      controller.abort()
-      return Promise.resolve()
-    })
-    await expect(
-      stamp([A, B], net, validate, 1, { signal: controller.signal })
-    ).rejects.toMatchObject(ABORTED)
+    await expect(stamp([A, B], net, 1, { signal: AbortSignal.abort() })).rejects.toMatchObject(
+      ABORTED
+    )
     expect(net.contacted()).toEqual([])
   })
 })

@@ -1,14 +1,14 @@
 /**
  * Browser entry for @otskit/client. Exposes the stamp path (hash a file, submit to calendars, get
  * a pending .ots) and the upgrade path (query calendars to complete a pending .ots). verify stays
- * Node-only and is never imported here, so node:crypto / node:dns / Esplora cannot reach the
- * browser bundle.
+ * Node-only and is never imported here, so node:crypto / node:http / Esplora cannot reach the
+ * browser bundle. A browser gives a page no say over the address a name resolves to: here the
+ * protection is that the destinations are fixed https names and the public calendar list.
  */
 import { ResilientNetworkLayer } from './network/resilience.js'
 import { orchestrateStamp } from './core/stamp.js'
 import { upgradeProofBytes } from './core/upgrade-core.js'
 import { DEFAULT_CALENDAR_WHITELIST } from './network/calendar.js'
-import { assertSafeCalendarUrlStructural } from './security/ssrf-web.js'
 import { DEFAULT_RESILIENCE } from './types.js'
 import { checkLogger, checkSignal, optionsBag, resolveMinimumSubmissions } from './core/options.js'
 import type { Logger, OperationOptions, UpgradeResult } from './types.js'
@@ -85,7 +85,6 @@ export class OpenTimestampsBrowserClient {
       hash,
       this.#calendars,
       this.#layer,
-      assertSafeCalendarUrlStructural,
       this.#logger,
       signalOf(options),
       this.#minSubs
@@ -105,7 +104,6 @@ export class OpenTimestampsBrowserClient {
     return upgradeProofBytes(
       proof,
       DEFAULT_CALENDAR_WHITELIST,
-      undefined,
       this.#layer,
       this.#logger,
       signalOf(options)

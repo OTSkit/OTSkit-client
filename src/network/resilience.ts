@@ -11,8 +11,9 @@ import {
   createTimeoutController,
   FetchRequest,
   FetchResponse,
+  Transport,
 } from '../adapters/fetch-adapter.js'
-import { NetworkError, interruption } from '../errors.js'
+import { NetworkError } from '../errors.js'
 
 /**
  * How the SDK names itself to calendars and explorers from Node, as the reference clients do
@@ -35,12 +36,14 @@ export class ResilientNetworkLayer {
   /**
    * `options` are validated and completed with the defaults. `userAgent` is sent with every
    * request; a browser gives none, because there the header would need a CORS preflight that
-   * the calendars do not answer.
+   * the calendars do not answer. `transport` sends each attempt: fetch in a browser; in Node
+   * the one that decides which addresses a connection may be opened to (`nodeTransport`).
    */
   constructor(
     options?: ResilienceInput,
     private readonly logger?: Logger,
-    private readonly userAgent?: string
+    private readonly userAgent?: string,
+    private readonly transport: Transport = executeRequest
   ) {
     this.options = resolveResilience(options)
     this.circuitBreaker = new CircuitBreaker(this.options.circuitBreaker, logger)
@@ -100,7 +103,7 @@ export class ResilientNetworkLayer {
         totalController.signal
       )
       try {
-        const response = await executeRequest(
+        const response = await this.transport(
           { ...sent, signal: attemptController.signal },
           maxBytes
         )
@@ -142,26 +145,15 @@ export class ResilientNetworkLayer {
   }
 
   /**
-   * Runs a check that precedes a request (the DNS lookup of a calendar) under the time limit of
-   * one attempt and the caller's signal. The check cannot be stopped; it is no longer waited for.
+   * This layer sending through another transport: same limits, same logger and the same
+   * circuits, so a reset or a state asked of one holds for both.
    */
-  async guard(check: () => Promise<void>, parentSignal?: AbortSignal): Promise<void> {
-    const controller = createTimeoutController(
-      this.options.attemptTimeoutMs,
-      'attemptTimeoutMs',
-      parentSignal
+  through(transport: Transport): ResilientNetworkLayer {
+    return Object.assign(
+      Object.create(ResilientNetworkLayer.prototype) as ResilientNetworkLayer,
+      this,
+      { transport }
     )
-    const { signal } = controller
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const stop = (): void => reject(interruption(signal))
-        if (signal.aborted) return stop()
-        signal.addEventListener('abort', stop, { once: true })
-        void check().then(resolve, reject)
-      })
-    } finally {
-      controller.abort(new Error('Check complete'))
-    }
   }
 
   /** Get circuit breaker state for a calendar */

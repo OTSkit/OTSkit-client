@@ -1,8 +1,10 @@
 /**
- * Registra todas las peticiones salientes sustituyendo globalThis.fetch (el cliente no admite
- * inyectar transporte), para verificar que el hash original nunca aparece en el body, URL,
- * cabeceras o parámetros.
+ * Registra todas las peticiones salientes envolviendo `request` de node:http y node:https, que
+ * es por donde el cliente las envía en Node, para verificar que el hash original nunca aparece
+ * en el body, URL, cabeceras o parámetros.
  */
+import http from 'node:http'
+import https from 'node:https'
 
 /** Comprueba que needle no aparece en haystack como bytes crudos, hex ni base64. */
 function appearsIn(needle, haystack) {
@@ -28,22 +30,33 @@ function appearsIn(needle, haystack) {
 
 export class FetchRecorder {
   #requests = []
-  #original = globalThis.fetch
+  #originals = [http, https].map(module => [module, module.request])
 
   constructor() {
-    globalThis.fetch = (url, init = {}) => {
-      this.#requests.push({
-        url: String(url),
-        method: init.method ?? 'GET',
-        headers: init.headers ?? {},
-        body: init.body,
-      })
-      return this.#original.call(globalThis, url, init)
+    for (const [module, original] of this.#originals) {
+      module.request = (options, ...rest) => {
+        const outgoing = original.call(module, options, ...rest)
+        const record = {
+          url: `${options.protocol}//${options.hostname}${options.port ? `:${options.port}` : ''}${options.path}`,
+          method: options.method ?? 'GET',
+          headers: options.headers ?? {},
+          body: undefined,
+        }
+        this.#requests.push(record)
+        const end = outgoing.end
+        outgoing.end = (body, ...more) => {
+          record.body = body
+          return end.call(outgoing, body, ...more)
+        }
+        return outgoing
+      }
     }
   }
 
-  /** Devuelve globalThis.fetch a su valor anterior. */
-  restore() { globalThis.fetch = this.#original }
+  /** Devuelve `request` de ambos módulos a su valor anterior. */
+  restore() {
+    for (const [module, original] of this.#originals) module.request = original
+  }
 
   /**
    * Verifica que originalHashBytes no aparece en ninguna petición registrada.
@@ -56,7 +69,7 @@ export class FetchRecorder {
       if (appearsIn(originalHashBytes, req.url)) locations.push('URL')
       if (appearsIn(originalHashBytes, req.body)) locations.push('body')
       for (const [k, v] of Object.entries(req.headers)) {
-        if (appearsIn(originalHashBytes, v)) locations.push(`header:${k}`)
+        if (appearsIn(originalHashBytes, String(v))) locations.push(`header:${k}`)
       }
       if (locations.length > 0) {
         throw new Error(

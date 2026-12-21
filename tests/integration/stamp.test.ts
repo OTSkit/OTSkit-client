@@ -15,12 +15,12 @@ const FINNEY = 'https://finney.calendar.eternitywall.com'
 const CATALLAXY = 'https://btc.calendar.catallaxy.com'
 const ALL = [ALICE, BOB, FINNEY, CATALLAXY]
 
-// allowPrivateCalendars skips the DNS lookup of the calendar hosts, so the handlers alone decide
-// each scenario; the DNS guard has its own tests. Retries are off so a 503 costs one request.
+// msw answers in place of the socket, so the handlers alone decide each scenario; where the
+// client may connect has its own tests (destinations.test.ts). Retries are off so a 503 costs
+// one request.
 const clientWith = (calendars: string[], extra: ClientOptions = {}) =>
   new OpenTimestampsClient({
     calendars,
-    allowPrivateCalendars: true,
     resilience: { retries: { enabled: false } },
     ...extra,
   })
