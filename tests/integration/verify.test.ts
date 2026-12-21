@@ -18,6 +18,7 @@ import { MAX_BITCOIN_ATTESTATIONS } from '../../src/core/orchestration.js'
 import { recordRequests, recordingLogger } from '../mocks/inspect.js'
 
 const ESPLORA = 'https://blockstream.info/api'
+const WITNESS = 'https://mempool.space/api'
 const complete = () => Buffer.from(FAKE_COMPLETE_OTS)
 
 // Retries off: a failing explorer costs one request and no real backoff wait.
@@ -40,13 +41,19 @@ function rawHeaderFor(merkleRoot: Uint8Array, time: number): { hex: string; hash
   }
 }
 
-/** Serves a block at `height` whose header commits to `merkleRoot`, on the given explorer. */
+/**
+ * Serves a block at `height` whose header commits to `merkleRoot`. On the public explorer the
+ * second one reports the same block; an explorer of the caller's stands alone.
+ */
 function serveBlock(height: number, merkleRoot: Uint8Array, time: number, base = ESPLORA) {
   const { hex, hash } = rawHeaderFor(merkleRoot, time)
   server.use(
     http.get(`${base}/block-height/${height}`, () => HttpResponse.text(hash)),
     http.get(`${base}/block/${hash}/header`, () => HttpResponse.text(hex))
   )
+  if (base === ESPLORA) {
+    server.use(http.get(`${WITNESS}/block-height/${height}`, () => HttpResponse.text(hash)))
+  }
   return hash
 }
 const noBlockAt = (height: number) =>
@@ -67,16 +74,18 @@ function twoAttestations(first: number, second: number) {
 }
 
 describe('verify() — outcome', () => {
-  it('verifies a complete proof against the block header, asking for height then header', async () => {
+  it('verifies a complete proof against the block both explorers report, and names that block', async () => {
     const requests = recordRequests()
     const result = await client().verify(complete())
     expect(result).toEqual({
       status: 'verified',
       blockHeight: BITCOIN_HEIGHT,
+      blockHash: COMPLETE_BLOCK_HASH,
       blockTime: BLOCK_TIME,
     })
     expect(requests).toEqual([
       `GET ${ESPLORA}/block-height/${BITCOIN_HEIGHT}`,
+      `GET ${WITNESS}/block-height/${BITCOIN_HEIGHT}`,
       `GET ${ESPLORA}/block/${COMPLETE_BLOCK_HASH}/header`,
     ])
   })
@@ -197,7 +206,7 @@ describe('verify() — explorer failures are not a verdict on the proof', () => 
     expect((result as { reason: string }).reason).toContain('raw block header hash mismatch')
   })
 
-  it('asks the explorer given in esploraUrl instead of the public one', async () => {
+  it('asks only the explorer given in esploraUrl, with no second explorer', async () => {
     const own = 'https://esplora.example.com/api'
     const leaf = DetachedTimestampFile.deserialize(FAKE_COMPLETE_OTS)
       .timestamp.allAttestations()
@@ -208,6 +217,7 @@ describe('verify() — explorer failures are not a verdict on the proof', () => 
     expect(result).toEqual({
       status: 'verified',
       blockHeight: BITCOIN_HEIGHT,
+      blockHash: hash,
       blockTime: 1_650_000_000,
     })
     expect(requests).toEqual([
@@ -217,14 +227,50 @@ describe('verify() — explorer failures are not a verdict on the proof', () => 
   })
 })
 
+describe('verify() — a second explorer must name the same block', () => {
+  it('does not verify a block that only the first explorer reports (status today: see V2)', async () => {
+    server.use(
+      http.get(`${WITNESS}/block-height/${BITCOIN_HEIGHT}`, () =>
+        HttpResponse.text('00'.repeat(32))
+      )
+    )
+    const result = await client().verify(complete())
+    expect(result).toEqual({
+      status: 'network_error',
+      reason:
+        'Could not reach Bitcoin blockchain: ' +
+        `the explorers disagree about the block at height ${BITCOIN_HEIGHT}`,
+    })
+  })
+
+  it('does not verify when the second explorer cannot be reached, and says which one failed', async () => {
+    server.use(http.get(`${WITNESS}/block-height/:height`, () => HttpResponse.error()))
+    const requests = recordRequests()
+    const result = await client().verify(complete())
+    expect(result.status).toBe('network_error')
+    expect((result as { reason: string }).reason).toMatch(
+      /^Could not reach Bitcoin blockchain: the second explorer \(mempool\.space\) did not confirm block 123456: Network request failed: /
+    )
+    expect(requests).toEqual([
+      `GET ${ESPLORA}/block-height/${BITCOIN_HEIGHT}`,
+      `GET ${WITNESS}/block-height/${BITCOIN_HEIGHT}`,
+    ])
+  })
+})
+
 describe('verify() — several Bitcoin attestations', () => {
   it('goes on to the second attestation when the first cannot be checked', async () => {
     const { proof, rootB } = twoAttestations(111111, 222222)
     server.use(noBlockAt(111111))
-    serveBlock(222222, rootB, 1_700_000_000)
+    const blockHash = serveBlock(222222, rootB, 1_700_000_000)
     const requests = recordRequests()
     const result = await client().verify(proof)
-    expect(result).toEqual({ status: 'verified', blockHeight: 222222, blockTime: 1_700_000_000 })
+    expect(result).toEqual({
+      status: 'verified',
+      blockHeight: 222222,
+      blockHash,
+      blockTime: 1_700_000_000,
+    })
     expect(requests.slice(0, 2)).toEqual([
       `GET ${ESPLORA}/block-height/111111`,
       `GET ${ESPLORA}/block-height/222222`,
@@ -233,11 +279,16 @@ describe('verify() — several Bitcoin attestations', () => {
 
   it('stops at the first attestation that verifies, in file order', async () => {
     const { proof, rootA, rootB } = twoAttestations(111111, 222222)
-    serveBlock(111111, rootA, 1_600_000_000)
+    const blockHash = serveBlock(111111, rootA, 1_600_000_000)
     serveBlock(222222, rootB, 1_700_000_000)
     const requests = recordRequests()
     const result = await client().verify(proof)
-    expect(result).toEqual({ status: 'verified', blockHeight: 111111, blockTime: 1_600_000_000 })
+    expect(result).toEqual({
+      status: 'verified',
+      blockHeight: 111111,
+      blockHash,
+      blockTime: 1_600_000_000,
+    })
     expect(requests.filter((r) => r.includes('222222'))).toEqual([])
   })
 

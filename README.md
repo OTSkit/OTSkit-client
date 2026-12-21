@@ -81,7 +81,7 @@ writeFileSync('contract.pdf.ots', upgradedProof)
 // 4. Verify the completed proof
 const result = await client.verify(upgradedProof, hash)
 if (result.status === 'verified') {
-  console.log(`Timestamp confirmed in Bitcoin block ${result.blockHeight}`)
+  console.log(`The explorers report the proof in Bitcoin block ${result.blockHeight} (${result.blockHash})`)
   console.log(`Block time: ${new Date(result.blockTime * 1000).toISOString()}`)
 } else {
   console.error(`Not confirmed (${result.status}): ${result.reason}`)
@@ -143,7 +143,9 @@ try {
 
 ### Verifying a proof
 
-`verify()` queries the Blockstream Esplora API to check the Bitcoin merkle root. Passing `originalDataHash` adds an extra integrity check that the proof was created for that specific hash.
+`verify()` asks a block explorer which block sits at the height the proof names, and checks the proof against the merkle root in that block's header. Passing `originalDataHash` adds an extra integrity check that the proof was created for that specific hash.
+
+**What `verified` means.** The proof commits to the block that the explorer reports. By default two independent public explorers are asked, blockstream.info and mempool.space, and both must report the same block hash; if they disagree, or the second one cannot be reached, the result is not `verified`. With `esploraUrl`, only that explorer is asked. The SDK does not check proof of work, confirmations or membership in the best chain: that part is the explorers' word. For an independent check, compare `result.blockHash` with a Bitcoin node you run (`bitcoin-cli getblockhash <height>`), or point `esploraUrl` at an explorer backed by your own node. `blockTime` is the time the miner wrote in the header, usually accurate to within a few hours.
 
 ```typescript
 const result = await client.verify(proof, originalHash)
@@ -151,6 +153,7 @@ const result = await client.verify(proof, originalHash)
 switch (result.status) {
   case 'verified':
     console.log(result.blockHeight)  // Bitcoin block number
+    console.log(result.blockHash)    // Hash of that block, to check against your own node
     console.log(result.blockTime)    // Unix timestamp of the block
     break
   case 'pending':
@@ -165,7 +168,7 @@ switch (result.status) {
 }
 ```
 
-`verify()` always returns `VerificationResult` — it never throws for invalid proofs, only for unexpected network failures. The four states are distinct on purpose: only `verified` means Bitcoin backs the proof, and `network_error` says nothing either way. For a plain check, the exported `isVerified(result)` type guard narrows to the success variant.
+`verify()` always returns `VerificationResult` — it never throws for invalid proofs, only for unexpected network failures. The four states are distinct on purpose: only `verified` means the explorers report a Bitcoin block that commits to the proof (see above for what is and is not checked), and `network_error` says nothing either way. For a plain check, the exported `isVerified(result)` type guard narrows to the success variant.
 
 ### Error handling
 

@@ -79,8 +79,9 @@ interface ClientOptions {
     minimumSuccessfulSubmissions?: number;
     /**
      * Base URL for the Esplora block explorer used by verify().
-     * Defaults to Blockstream (https://blockstream.info/api).
-     * Override to use a self-hosted or alternative explorer.
+     * By default verify() asks Blockstream (https://blockstream.info/api) and requires
+     * mempool.space to report the same block. Set this to use a self-hosted or alternative
+     * explorer: then only that one is asked, and what it reports is taken as the chain.
      */
     esploraUrl?: string;
     /**
@@ -99,12 +100,22 @@ interface ClientOptions {
 interface OperationOptions {
     signal?: AbortSignal;
 }
-/** Successful verification: the proof is cryptographically valid and confirmed on Bitcoin. */
+/**
+ * The proof commits to the merkle root of the block that the explorer reports at `blockHeight`.
+ *
+ * Which block sits at that height is the explorer's word. With the default explorer
+ * (blockstream.info) a second one (mempool.space) must report the same block hash; with
+ * `esploraUrl`, only that explorer is asked. Proof of work, confirmations and membership in
+ * the best chain are not checked: for that, compare `blockHash` with a Bitcoin node you run,
+ * or point `esploraUrl` at an explorer backed by one.
+ */
 interface VerificationSuccess {
     readonly status: 'verified';
     readonly blockHeight: number;
+    /** The time the miner wrote in the block header (epoch seconds), not a measured time. */
     readonly blockTime: number;
-    readonly blockHash?: string;
+    /** Hash of that block, in the usual display order (64 lowercase hex characters). */
+    readonly blockHash: string;
 }
 /** The timestamp parses but has no Bitcoin confirmation yet. This is the normal state. */
 interface VerificationPending {
@@ -247,7 +258,8 @@ declare class OpenTimestampsClient {
      */
     upgrade(incompleteProof: Uint8Array, options?: OperationOptions): Promise<UpgradeResult<Buffer>>;
     /**
-     * Verify a complete timestamp proof against the Bitcoin blockchain
+     * Verify a complete timestamp proof against the Bitcoin block a block explorer reports.
+     * See `VerificationSuccess` for what `verified` does and does not guarantee.
      *
      * @param proof The complete .ots proof with Bitcoin attestation
      * @param originalDataHash Optional: the original data hash to verify against
@@ -459,9 +471,9 @@ declare class EsploraClient {
     /** Returns the block hash (64-char hex, lowercase) at the given height. */
     blockHash(height: number, signal?: AbortSignal): Promise<string>;
     /**
-     * Fetches the raw 80-byte block header for `hash` and self-authenticates it:
-     * sha256d(rawHeader) reversed must equal `hash`. This removes trust in the explorer's
-     * JSON layer — the raw header is cryptographically bound to the block hash we requested.
+     * Fetches the raw 80-byte block header for `hash` and checks that it is that header:
+     * sha256d(rawHeader) reversed must equal `hash`. This binds the header to the hash that was
+     * asked for; that the hash is a block of the Bitcoin chain is still the explorer's word.
      */
     rawBlockHeader(hash: string, signal?: AbortSignal): Promise<Uint8Array>;
 }
@@ -473,6 +485,9 @@ declare class EsploraClient {
  * a Litecoin Esplora for Litecoin). Returns the block time (epoch seconds) on success;
  * throws `VerificationError` if the digest does not match or the attestation is not
  * on-chain verifiable (`pending`/`unknown`). Fail-closed.
+ *
+ * Which block sits at that height is the explorer's word: neither proof of work nor
+ * membership in the best chain is checked. Point `explorer` at a source you trust.
  */
 declare function verifyTimestampAttestation(digest: Uint8Array, attestation: Attestation, explorer: EsploraClient, signal?: AbortSignal): Promise<number>;
 

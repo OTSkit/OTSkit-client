@@ -133,11 +133,14 @@ export const handlers = [
   ),
   // Esplora — block-height (text), raw header as a hex string (matches the real API,
   // which serves this endpoint as text/plain hex, not binary), self-authenticating.
-  http.get('https://blockstream.info/api/block-height/:height', ({ params }) => {
-    if (String(params.height) === String(BITCOIN_HEIGHT))
-      return HttpResponse.text(COMPLETE_BLOCK_HASH)
-    return new HttpResponse(null, { status: 404 })
-  }),
+  // The second explorer (mempool.space) is only asked for the hash, and reports the same block.
+  ...['https://blockstream.info/api', 'https://mempool.space/api'].map((explorer) =>
+    http.get(`${explorer}/block-height/:height`, ({ params }) => {
+      if (String(params.height) === String(BITCOIN_HEIGHT))
+        return HttpResponse.text(COMPLETE_BLOCK_HASH)
+      return new HttpResponse(null, { status: 404 })
+    })
+  ),
   http.get('https://blockstream.info/api/block/:hash/header', ({ params }) => {
     if (String(params.hash) === COMPLETE_BLOCK_HASH) {
       return HttpResponse.text(bytesToHex(COMPLETE_RAW_HEADER))

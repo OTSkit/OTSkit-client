@@ -53,10 +53,13 @@ describe('orchestrateVerify — two commitments at the same block height', () =>
     const header = headerFor(Uint8Array.from(matched.getDigest()))
     const blockHash = Buffer.from(sha256d(header)).reverse().toString('hex')
     server.use(
-      http.get('https://blockstream.info/api/block-height/:height', ({ params }) =>
-        String(params.height) === String(HEIGHT)
-          ? HttpResponse.text(blockHash)
-          : new HttpResponse(null, { status: 404 })
+      // Both public explorers report the same block at that height.
+      ...['https://blockstream.info/api', 'https://mempool.space/api'].map((explorer) =>
+        http.get(`${explorer}/block-height/:height`, ({ params }) =>
+          String(params.height) === String(HEIGHT)
+            ? HttpResponse.text(blockHash)
+            : new HttpResponse(null, { status: 404 })
+        )
       ),
       http.get('https://blockstream.info/api/block/:hash/header', ({ params }) =>
         String(params.hash) === blockHash

@@ -88,8 +88,9 @@ export interface ClientOptions {
 
   /**
    * Base URL for the Esplora block explorer used by verify().
-   * Defaults to Blockstream (https://blockstream.info/api).
-   * Override to use a self-hosted or alternative explorer.
+   * By default verify() asks Blockstream (https://blockstream.info/api) and requires
+   * mempool.space to report the same block. Set this to use a self-hosted or alternative
+   * explorer: then only that one is asked, and what it reports is taken as the chain.
    */
   esploraUrl?: string
 
@@ -111,12 +112,22 @@ export interface OperationOptions {
   signal?: AbortSignal
 }
 
-/** Successful verification: the proof is cryptographically valid and confirmed on Bitcoin. */
+/**
+ * The proof commits to the merkle root of the block that the explorer reports at `blockHeight`.
+ *
+ * Which block sits at that height is the explorer's word. With the default explorer
+ * (blockstream.info) a second one (mempool.space) must report the same block hash; with
+ * `esploraUrl`, only that explorer is asked. Proof of work, confirmations and membership in
+ * the best chain are not checked: for that, compare `blockHash` with a Bitcoin node you run,
+ * or point `esploraUrl` at an explorer backed by one.
+ */
 export interface VerificationSuccess {
   readonly status: 'verified'
   readonly blockHeight: number
+  /** The time the miner wrote in the block header (epoch seconds), not a measured time. */
   readonly blockTime: number
-  readonly blockHash?: string
+  /** Hash of that block, in the usual display order (64 lowercase hex characters). */
+  readonly blockHash: string
 }
 
 /** The timestamp parses but has no Bitcoin confirmation yet. This is the normal state. */

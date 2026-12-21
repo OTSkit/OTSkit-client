@@ -6,7 +6,7 @@
 import { DetachedTimestampFile, OpSHA1, OpRIPEMD160 } from '@otskit/core'
 import { timingSafeEqual } from 'node:crypto'
 import { ResilientNetworkLayer } from '../network/resilience.js'
-import { esploraOver, verifyTimestampAttestation } from '../network/esplora.js'
+import { WITNESS_ESPLORA_URL, checkAttestation, esploraOver } from '../network/esplora.js'
 import { ValidationError, NetworkError, EsploraResponseError } from '../errors.js'
 import { Logger, VerificationResult } from '../types.js'
 import { copyBytes, validateHash } from './shared.js'
@@ -105,6 +105,15 @@ export async function orchestrateVerify(
     ...(esploraUrl !== undefined ? { url: esploraUrl } : {}),
     ...(logger !== undefined ? { logger } : {}),
   })
+  // The default explorer is cross-checked with a second one. An explorer the caller named is
+  // the caller's chosen source and stands alone.
+  const witness =
+    esploraUrl === undefined
+      ? esploraOver(networkLayer, {
+          url: WITNESS_ESPLORA_URL,
+          ...(logger !== undefined ? { logger } : {}),
+        })
+      : undefined
   let lastNetworkError: string | undefined
   let lastCryptoError: string | undefined
 
@@ -115,9 +124,9 @@ export async function orchestrateVerify(
     /* v8 ignore next */
     if (attestation.kind !== 'bitcoin') continue
     try {
-      const blockTime = await verifyTimestampAttestation(msg, attestation, explorer, signal)
+      const block = await checkAttestation(msg, attestation, explorer, witness, signal)
       logger?.info(`Verified against Bitcoin block ${attestation.height}`)
-      return { status: 'verified', blockHeight: attestation.height, blockTime }
+      return { status: 'verified', blockHeight: attestation.height, ...block }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       if (err instanceof NetworkError || err instanceof EsploraResponseError) {

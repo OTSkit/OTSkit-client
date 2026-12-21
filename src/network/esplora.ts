@@ -7,10 +7,17 @@ import type { Attestation } from '@otskit/core'
 import { ResilientNetworkLayer } from './resilience.js'
 import { hexToBytes } from '../utils/hex.js'
 import type { Logger, ResilienceInput } from '../types.js'
-import { EsploraResponseError, ValidationError } from '../errors.js'
+import { EsploraResponseError, NetworkError, ValidationError } from '../errors.js'
 
 /** Default public Esplora explorer (Bitcoin mainnet). */
 export const PUBLIC_ESPLORA_URL = 'https://blockstream.info/api'
+
+/**
+ * A second public explorer, run by another operator. With the default explorer, `verify` only
+ * accepts a block that this one reports too. Not exported: a caller who sets `esploraUrl` has
+ * chosen the source and is asked nothing else.
+ */
+export const WITNESS_ESPLORA_URL = 'https://mempool.space/api'
 
 /** Maximum size of an Esplora response (DoS defense). A JSON block header is a few hundred bytes. */
 export const MAX_ESPLORA_RESPONSE_SIZE = 100_000
@@ -108,9 +115,9 @@ export class EsploraClient {
   }
 
   /**
-   * Fetches the raw 80-byte block header for `hash` and self-authenticates it:
-   * sha256d(rawHeader) reversed must equal `hash`. This removes trust in the explorer's
-   * JSON layer — the raw header is cryptographically bound to the block hash we requested.
+   * Fetches the raw 80-byte block header for `hash` and checks that it is that header:
+   * sha256d(rawHeader) reversed must equal `hash`. This binds the header to the hash that was
+   * asked for; that the hash is a block of the Bitcoin chain is still the explorer's word.
    */
   async rawBlockHeader(hash: string, signal?: AbortSignal): Promise<Uint8Array> {
     if (typeof hash !== 'string' || !HEX64_RE.test(hash)) {
@@ -180,6 +187,9 @@ export class EsploraClient {
  * a Litecoin Esplora for Litecoin). Returns the block time (epoch seconds) on success;
  * throws `VerificationError` if the digest does not match or the attestation is not
  * on-chain verifiable (`pending`/`unknown`). Fail-closed.
+ *
+ * Which block sits at that height is the explorer's word: neither proof of work nor
+ * membership in the best chain is checked. Point `explorer` at a source you trust.
  */
 export async function verifyTimestampAttestation(
   digest: Uint8Array,
@@ -187,14 +197,41 @@ export async function verifyTimestampAttestation(
   explorer: EsploraClient,
   signal?: AbortSignal
 ): Promise<number> {
+  return (await checkAttestation(digest, attestation, explorer, undefined, signal)).blockTime
+}
+
+/**
+ * The block an attestation is verified against. With a `witness`, it must report the same
+ * block hash for the height, so one explorer alone cannot make up a block. Not exported.
+ */
+export async function checkAttestation(
+  digest: Uint8Array,
+  attestation: Attestation,
+  explorer: EsploraClient,
+  witness: EsploraClient | undefined,
+  signal?: AbortSignal
+): Promise<{ blockHash: string; blockTime: number }> {
   if (attestation.kind !== 'bitcoin' && attestation.kind !== 'litecoin') {
     throw new VerificationError(
       `cannot verify a '${attestation.kind}' attestation against the chain`
     )
   }
-  const hash = await explorer.blockHash(attestation.height, signal)
-  // Raw 80-byte header is self-authenticating: sha256d(header) == block hash.
-  // This removes reliance on the explorer's JSON parsing of merkle_root.
-  const rawHeader = await explorer.rawBlockHeader(hash, signal)
-  return verifyAgainstRawHeader(digest, rawHeader)
+  const { height } = attestation
+  const blockHash = await explorer.blockHash(height, signal)
+  if (witness !== undefined) {
+    const confirmed = await witness.blockHash(height, signal).catch((cause: unknown) => {
+      // Says whose failure it was: the first explorer did answer.
+      const { hostname } = new URL(WITNESS_ESPLORA_URL)
+      throw new NetworkError(
+        `the second explorer (${hostname}) did not confirm block ${height}: ${(cause as Error).message}`,
+        { cause }
+      )
+    })
+    if (confirmed !== blockHash) {
+      throw new EsploraResponseError(`the explorers disagree about the block at height ${height}`)
+    }
+  }
+  // The header is bound to the hash: sha256d(header) == block hash.
+  const rawHeader = await explorer.rawBlockHeader(blockHash, signal)
+  return { blockHash, blockTime: verifyAgainstRawHeader(digest, rawHeader) }
 }

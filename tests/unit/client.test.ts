@@ -193,7 +193,9 @@ describe('package entry', () => {
   })
 
   it('isVerified is true only for a verified result', () => {
-    expect(entry.isVerified({ status: 'verified', blockHeight: 1, blockTime: 2 })).toBe(true)
+    expect(
+      entry.isVerified({ status: 'verified', blockHeight: 1, blockHash: 'ab', blockTime: 2 })
+    ).toBe(true)
     expect(entry.isVerified({ status: 'pending', reason: 'r' })).toBe(false)
     expect(entry.isVerified({ status: 'invalid', reason: 'r' })).toBe(false)
     expect(entry.isVerified({ status: 'network_error', reason: 'r' })).toBe(false)

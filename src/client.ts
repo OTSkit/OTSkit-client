@@ -191,7 +191,8 @@ export class OpenTimestampsClient {
   }
 
   /**
-   * Verify a complete timestamp proof against the Bitcoin blockchain
+   * Verify a complete timestamp proof against the Bitcoin block a block explorer reports.
+   * See `VerificationSuccess` for what `verified` does and does not guarantee.
    *
    * @param proof The complete .ots proof with Bitcoin attestation
    * @param originalDataHash Optional: the original data hash to verify against
