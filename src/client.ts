@@ -195,8 +195,15 @@ export class OpenTimestampsClient {
    * See `VerificationSuccess` for what `verified` does and does not guarantee.
    *
    * @param proof The complete .ots proof with Bitcoin attestation
-   * @param originalDataHash Optional: the original data hash to verify against
-   * @returns Verification result with block details
+   * @param originalDataHash Optional: the original data hash to verify against. Without it the
+   *   proof is checked against the chain, but not against any document.
+   * @param options Operation-specific options
+   * @returns What could be said about the proof. Bytes that are not an .ots file are `invalid`;
+   *   a proof with no Bitcoin attestation yet is `pending`: calendars are not asked, so call
+   *   upgrade() first and verify the proof it returns.
+   *
+   * @throws {ValidationError} `OTS_CLIENT_INVALID_ARGUMENT` for a wrong argument or option
+   * @throws {NetworkError} If the signal aborts the check
    *
    * @example
    * ```typescript
@@ -211,14 +218,15 @@ export class OpenTimestampsClient {
    */
   async verify(
     proof: Uint8Array,
-    originalDataHash?: Uint8Array | string
+    originalDataHash?: Uint8Array | string,
+    options?: OperationOptions
   ): Promise<VerificationResult> {
     return orchestrateVerify(
       proof,
       this.#networkLayer,
       originalDataHash,
       this.#logger,
-      this.#globalSignal,
+      this.#signalFor(options),
       this.#esploraUrl
     )
   }

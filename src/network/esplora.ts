@@ -235,12 +235,14 @@ export async function checkAttestation(
   const blockHash = await explorer.blockHash(height, signal)
   if (witness !== undefined) {
     const confirmed = await witness.blockHash(height, signal).catch((cause: unknown) => {
+      // Only an explorer failure is reported as one: anything else is a failure of this code.
+      if (!(cause instanceof OpenTimestampsClientError)) throw cause
       // Says whose failure it was: the first explorer did answer.
       const { hostname } = new URL(WITNESS_ESPLORA_URL)
       throw new NetworkError(
-        `the second explorer (${hostname}) did not confirm block ${height}: ${(cause as Error).message}`,
+        `the second explorer (${hostname}) did not confirm block ${height}: ${cause.message}`,
         { cause },
-        cause instanceof OpenTimestampsClientError ? cause.code : undefined
+        cause.code
       )
     })
     if (confirmed !== blockHash) {

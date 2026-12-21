@@ -4,7 +4,6 @@ import { describe, it, expect } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from '../mocks/server.js'
 import { OpenTimestampsClient } from '../../src/client.js'
-import { ValidationError } from '../../src/errors.js'
 import type { ClientOptions } from '../../src/types.js'
 import {
   DetachedTimestampFile,
@@ -189,16 +188,16 @@ describe('verify() — outcome', () => {
     ['sha1', '02'],
     ['ripemd160', '03'],
   ])(
-    'is invalid, without asking the explorer, when the file was hashed with %s',
+    'is indeterminate, not invalid, when the file was hashed with %s: its attestation is not checked',
     async (name, tag) => {
       const requests = recordRequests()
       const result = await client().verify(weakProof(tag))
       expect(result).toEqual({
-        status: 'invalid',
+        status: 'indeterminate',
         code: 'OTS_CLIENT_WEAK_HASH',
         reason:
-          `This proof uses ${name} (a weak hash algorithm). ` +
-          'Re-stamp the original file with SHA-256 to get a verifiable proof.',
+          `The file was hashed with ${name}, which this client does not accept: ` +
+          'the Bitcoin attestation was not checked',
       })
       expect(requests).toEqual([])
     }
@@ -462,13 +461,15 @@ describe('verify() — several Bitcoin attestations', () => {
 })
 
 describe('verify() — arguments and logging', () => {
-  it('throws ValidationError, with the parser error as cause, for bytes that are not a proof', async () => {
-    const error = await client()
-      .verify(Buffer.from([0xff, 0xff, 0xff]))
-      .catch((e: unknown) => e)
-    expect(error).toBeInstanceOf(ValidationError)
-    expect(error).toHaveProperty('code', 'OTS_CLIENT_INVALID_PROOF')
-    expect((error as ValidationError).cause).toBeInstanceOf(Error)
+  it.each([
+    ['bytes that are not a proof', Buffer.from([0xff, 0xff, 0xff])],
+    ['an empty file', Buffer.alloc(0)],
+  ])('is invalid, without asking the explorer, for %s', async (_name, bytes) => {
+    const requests = recordRequests()
+    const result = await client().verify(bytes)
+    expect(result).toMatchObject({ status: 'invalid', code: 'OTS_CLIENT_INVALID_PROOF' })
+    expect((result as { reason: string }).reason).toMatch(/^Not a readable \.ots proof: \S/)
+    expect(requests).toEqual([])
   })
 
   it('throws ValidationError for an original hash that is not a hash', async () => {

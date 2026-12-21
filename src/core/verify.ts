@@ -7,7 +7,7 @@ import { DetachedTimestampFile, OpSHA1, OpRIPEMD160, VerificationError } from '@
 import { timingSafeEqual } from 'node:crypto'
 import { ResilientNetworkLayer } from '../network/resilience.js'
 import { WITNESS_ESPLORA_URL, checkAttestation, esploraOver } from '../network/esplora.js'
-import { ValidationError, NetworkError } from '../errors.js'
+import { NetworkError } from '../errors.js'
 import { Logger, VerificationResult } from '../types.js'
 import { copyBytes, validateHash } from './shared.js'
 import { bytesToHex } from '../utils/hex.js'
@@ -33,24 +33,27 @@ export async function orchestrateVerify(
   const proofBytes = copyBytes(proof, 'Proof')
   const expected = originalDataHash === undefined ? undefined : validateHash(originalDataHash)
 
-  // Corrupt .ots → throw ValidationError (consistent with orchestrateUpgrade API)
+  // Bytes that are not a proof answer the question verify() is asked: a verdict, not an exception.
   let detached: DetachedTimestampFile
   try {
     detached = DetachedTimestampFile.deserialize(proofBytes)
   } catch (cause) {
-    throw new ValidationError('Invalid .ots proof format', {
-      cause,
+    return {
+      status: 'invalid',
       code: 'OTS_CLIENT_INVALID_PROOF',
-    })
+      reason: `Not a readable .ots proof: ${cause instanceof Error ? cause.message : String(cause)}`,
+    }
   }
 
   if (detached.fileHashOp instanceof OpSHA1 || detached.fileHashOp instanceof OpRIPEMD160) {
+    // Not a verdict on the proof: nothing was compared with a block. A collision lets one such
+    // proof stand for two files, so this client does not call it verified either.
     return {
-      status: 'invalid',
+      status: 'indeterminate',
       code: 'OTS_CLIENT_WEAK_HASH',
       reason:
-        `This proof uses ${detached.fileHashOp.tagName} (a weak hash algorithm). ` +
-        `Re-stamp the original file with SHA-256 to get a verifiable proof.`,
+        `The file was hashed with ${detached.fileHashOp.tagName}, which this client does not ` +
+        `accept: the Bitcoin attestation was not checked`,
     }
   }
 
@@ -136,6 +139,8 @@ export async function orchestrateVerify(
     try {
       block = await checkAttestation(msg, attestation, explorer, witness, signal)
     } catch (err) {
+      // The caller gave up: no result, the same rejection `upgrade` gives.
+      if (signal?.aborted) throw err
       if (err instanceof VerificationError) {
         mismatch = err.message
         logger?.warn(`Attestation does not match block ${height}: ${err.message}`)

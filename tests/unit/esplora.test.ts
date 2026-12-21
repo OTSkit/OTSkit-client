@@ -4,6 +4,7 @@ import { server } from '../mocks/server.js'
 import { recordRequests, recordingLogger } from '../mocks/inspect.js'
 import {
   EsploraClient,
+  checkAttestation,
   esploraOver,
   PUBLIC_ESPLORA_URL,
   MAX_ESPLORA_RESPONSE_SIZE,
@@ -259,6 +260,19 @@ describe('verifyTimestampAttestation', () => {
         newClient()
       )
     ).rejects.toThrow(/cannot verify/)
+  })
+})
+
+describe('checkAttestation — the second explorer', () => {
+  it('lets through, unchanged, a failure that is not an explorer failure', async () => {
+    server.use(
+      http.get(`${PUBLIC_ESPLORA_URL}/block-height/${HEIGHT}`, () => HttpResponse.text(BLOCKHASH))
+    )
+    const bug = new TypeError('not about the explorer')
+    const witness = { blockHash: () => Promise.reject(bug) } as unknown as EsploraClient
+    await expect(checkAttestation(DIGEST, makeBitcoin(HEIGHT), newClient(), witness)).rejects.toBe(
+      bug
+    )
   })
 })
 

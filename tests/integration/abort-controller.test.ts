@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { DetachedTimestampFile } from '@otskit/core'
 import { OpenTimestampsClient } from '../../src/client.js'
-import { StampError } from '../../src/errors.js'
+import { NetworkError, StampError } from '../../src/errors.js'
 import type { ClientOptions } from '../../src/types.js'
 import { server } from '../mocks/server.js'
 import {
@@ -248,19 +248,65 @@ describe('upgrade() cancellation', () => {
 })
 
 describe('verify() cancellation', () => {
-  // verify() takes no per-call options: the constructor signal is the only way to cancel it.
-  it('an aborted constructor signal leaves a verifiable proof indeterminate', async () => {
+  const proof = () => Buffer.from(FAKE_COMPLETE_OTS)
+
+  it('a signal given to the call, aborted beforehand, rejects instead of giving a result', async () => {
     const controller = new AbortController()
     controller.abort()
-    const result = await new OpenTimestampsClient({ signal: controller.signal }).verify(
-      Buffer.from(FAKE_COMPLETE_OTS),
-      'aa'.repeat(32)
+    const error: unknown = await new OpenTimestampsClient()
+      .verify(proof(), 'aa'.repeat(32), { signal: controller.signal })
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(NetworkError)
+    expect(error).toHaveProperty('message', 'Request aborted')
+  })
+
+  it('a signal given to the constructor, aborted beforehand, rejects too', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    await expect(
+      new OpenTimestampsClient({ signal: controller.signal }).verify(proof(), 'aa'.repeat(32))
+    ).rejects.toThrow('Request aborted')
+  })
+
+  it('an abort while the explorer is answering rejects, and no other block is asked for', async () => {
+    const seen: string[] = []
+    let arrived!: () => void
+    const entered = new Promise<void>((r) => (arrived = r))
+    server.use(
+      http.get('https://blockstream.info/api/block-height/:height', async ({ params }) => {
+        seen.push(String(params.height))
+        arrived()
+        await new Promise(() => {})
+        return HttpResponse.text('')
+      })
     )
-    expect(result).toEqual({
-      status: 'indeterminate',
-      code: 'OTS_CLIENT_NETWORK_ERROR',
-      reason: 'Could not check Bitcoin block 123456: Request aborted',
+    const controller = new AbortController()
+    const pending = new OpenTimestampsClient().verify(proof(), undefined, {
+      signal: controller.signal,
     })
+    await entered
+    controller.abort()
+    await expect(pending).rejects.toThrow('Request aborted')
+    expect(seen).toEqual([String(BITCOIN_HEIGHT)])
+  })
+
+  // today: see R1 — the signal of the call replaces the constructor one, as in stamp and upgrade.
+  it('the signal of the call stands in for the constructor one', async () => {
+    const global = new AbortController()
+    global.abort()
+    const result = await new OpenTimestampsClient({ signal: global.signal }).verify(
+      proof(),
+      undefined,
+      { signal: new AbortController().signal }
+    )
+    expect(result).toMatchObject({ status: 'verified', blockHeight: BITCOIN_HEIGHT })
+  })
+
+  it('rejects a signal that is not one, before reading the proof', async () => {
+    const error: unknown = await new OpenTimestampsClient()
+      .verify(Buffer.from([1, 2, 3]), undefined, { signal: {} as AbortSignal })
+      .catch((e: unknown) => e)
+    expect(error).toHaveProperty('code', 'OTS_CLIENT_INVALID_ARGUMENT')
   })
 
   it('the same proof verifies when the signal never fires', async () => {

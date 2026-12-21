@@ -168,7 +168,7 @@ switch (result.status) {
 }
 ```
 
-`verify()` always returns `VerificationResult` — it never throws for invalid proofs, only for unexpected network failures. The four states are distinct on purpose: only `verified` means the explorers report a Bitcoin block that commits to the proof (see above for what is and is not checked), and `indeterminate` says nothing either way: `invalid` is only returned when every Bitcoin attestation was compared with its block and none matches. Each of the three carries a stable `code` and a `reason` for people; with several Bitcoin attestations, the lowest block that verifies is the one reported. For a plain check, the exported `isVerified(result)` type guard narrows to the success variant.
+`verify()` answers with a `VerificationResult` for anything it can say about the proof, bytes that are not an `.ots` file included (`invalid`, `OTS_CLIENT_INVALID_PROOF`). It throws only for a wrong call (`ValidationError`, `OTS_CLIENT_INVALID_ARGUMENT`), when the signal aborts it, or on a failure of the SDK itself. It does not contact calendars: for a `pending` proof, call `upgrade()` and verify what it returns. A proof whose file was hashed with SHA-1 or RIPEMD-160 is `indeterminate` (`OTS_CLIENT_WEAK_HASH`): its attestation is not checked. The four states are distinct on purpose: only `verified` means the explorers report a Bitcoin block that commits to the proof (see above for what is and is not checked), and `indeterminate` says nothing either way: `invalid` is only returned when every Bitcoin attestation was compared with its block and none matches. Each of the three carries a stable `code` and a `reason` for people; with several Bitcoin attestations, the lowest block that verifies is the one reported. For a plain check, the exported `isVerified(result)` type guard narrows to the success variant.
 
 ### Error handling
 
@@ -371,9 +371,9 @@ Queries the calendars referenced in the proof for Bitcoin confirmations. Returns
 Throws `ValidationError` if the proof is malformed.  
 Throws `UpgradeError` if no calendar has confirmed the timestamp yet.
 
-#### `verify(proof, originalDataHash?): Promise<VerificationResult>`
+#### `verify(proof, originalDataHash?, options?): Promise<VerificationResult>`
 
-Verifies a completed proof against the Bitcoin blockchain via Esplora. Never throws for invalid or incomplete proofs — failures are returned as `{ valid: false, error: '...' }`.
+Verifies a completed proof against the Bitcoin block the explorers report. Invalid, unreadable and incomplete proofs are returned as a result, not thrown. `options.signal` cancels the call: the promise rejects.
 
 | Parameter | Type | Description |
 |---|---|---|

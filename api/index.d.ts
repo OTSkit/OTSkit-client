@@ -234,7 +234,8 @@ interface ClientOptions {
      * Base URL for the Esplora block explorer used by verify().
      * By default verify() asks Blockstream (https://blockstream.info/api) and requires
      * mempool.space to report the same block. Set this to use a self-hosted or alternative
-     * explorer: then only that one is asked, and what it reports is taken as the chain.
+     * explorer: then only that one is asked, and what it reports is taken as the chain. That
+     * holds for any value, the default URL included: leave it unset to keep the second explorer.
      */
     esploraUrl?: string;
     /**
@@ -289,11 +290,11 @@ interface VerificationPending {
  * The check was completed and contradicts the proof; asking again will not change it.
  * Every Bitcoin attestation was compared with its block and none matches
  * (`ATTESTATION_MISMATCH`), the file is not the one that was stamped (`FILE_HASH_MISMATCH`),
- * or it was hashed with an algorithm that proves nothing today (`WEAK_HASH`).
+ * or the bytes are not an .ots proof this client can read (`INVALID_PROOF`).
  */
 interface VerificationInvalid {
     readonly status: 'invalid';
-    readonly code: 'OTS_CLIENT_FILE_HASH_MISMATCH' | 'OTS_CLIENT_WEAK_HASH' | 'OTS_CLIENT_ATTESTATION_MISMATCH';
+    readonly code: 'OTS_CLIENT_INVALID_PROOF' | 'OTS_CLIENT_FILE_HASH_MISMATCH' | 'OTS_CLIENT_ATTESTATION_MISMATCH';
     readonly reason: string;
 }
 /**
@@ -301,6 +302,8 @@ interface VerificationInvalid {
  *
  * - `OTS_CLIENT_NO_BITCOIN_ATTESTATION`: the proof has only attestations this client cannot
  *   check (Litecoin, unknown kinds) and no calendar left to ask. Waiting will not help.
+ * - `OTS_CLIENT_WEAK_HASH`: the file was hashed with SHA-1 or RIPEMD-160. The attestation is
+ *   not checked, and asking again will not change that.
  * - `OTS_CLIENT_TOO_MANY_ATTESTATIONS`: the lowest attestations do not match their blocks and
  *   the proof has more than this client checks in one call.
  * - Any other code is that of the error that kept the lowest unchecked attestation from being
@@ -310,7 +313,7 @@ interface VerificationInvalid {
  */
 interface VerificationIndeterminate {
     readonly status: 'indeterminate';
-    readonly code: 'OTS_CLIENT_NO_BITCOIN_ATTESTATION' | 'OTS_CLIENT_TOO_MANY_ATTESTATIONS' | ClientErrorCode;
+    readonly code: 'OTS_CLIENT_NO_BITCOIN_ATTESTATION' | 'OTS_CLIENT_TOO_MANY_ATTESTATIONS' | 'OTS_CLIENT_WEAK_HASH' | ClientErrorCode;
     readonly reason: string;
 }
 /** Result of verify(). Switch on result.status for exhaustive narrowing. */
@@ -440,8 +443,15 @@ declare class OpenTimestampsClient {
      * See `VerificationSuccess` for what `verified` does and does not guarantee.
      *
      * @param proof The complete .ots proof with Bitcoin attestation
-     * @param originalDataHash Optional: the original data hash to verify against
-     * @returns Verification result with block details
+     * @param originalDataHash Optional: the original data hash to verify against. Without it the
+     *   proof is checked against the chain, but not against any document.
+     * @param options Operation-specific options
+     * @returns What could be said about the proof. Bytes that are not an .ots file are `invalid`;
+     *   a proof with no Bitcoin attestation yet is `pending`: calendars are not asked, so call
+     *   upgrade() first and verify the proof it returns.
+     *
+     * @throws {ValidationError} `OTS_CLIENT_INVALID_ARGUMENT` for a wrong argument or option
+     * @throws {NetworkError} If the signal aborts the check
      *
      * @example
      * ```typescript
@@ -454,7 +464,7 @@ declare class OpenTimestampsClient {
      * }
      * ```
      */
-    verify(proof: Uint8Array, originalDataHash?: Uint8Array | string): Promise<VerificationResult>;
+    verify(proof: Uint8Array, originalDataHash?: Uint8Array | string, options?: OperationOptions): Promise<VerificationResult>;
     /**
      * Get the current state of the circuit breaker for a calendar
      * Useful for monitoring and debugging

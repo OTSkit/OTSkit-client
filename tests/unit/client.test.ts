@@ -199,9 +199,9 @@ describe('package entry', () => {
     expect(
       entry.isVerified({ status: 'pending', code: 'OTS_CLIENT_NOT_CONFIRMED_YET', reason: 'r' })
     ).toBe(false)
-    expect(entry.isVerified({ status: 'invalid', code: 'OTS_CLIENT_WEAK_HASH', reason: 'r' })).toBe(
-      false
-    )
+    expect(
+      entry.isVerified({ status: 'invalid', code: 'OTS_CLIENT_INVALID_PROOF', reason: 'r' })
+    ).toBe(false)
     expect(
       entry.isVerified({ status: 'indeterminate', code: 'OTS_CLIENT_NETWORK_ERROR', reason: 'r' })
     ).toBe(false)

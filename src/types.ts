@@ -92,7 +92,8 @@ export interface ClientOptions {
    * Base URL for the Esplora block explorer used by verify().
    * By default verify() asks Blockstream (https://blockstream.info/api) and requires
    * mempool.space to report the same block. Set this to use a self-hosted or alternative
-   * explorer: then only that one is asked, and what it reports is taken as the chain.
+   * explorer: then only that one is asked, and what it reports is taken as the chain. That
+   * holds for any value, the default URL included: leave it unset to keep the second explorer.
    */
   esploraUrl?: string
 
@@ -152,13 +153,13 @@ export interface VerificationPending {
  * The check was completed and contradicts the proof; asking again will not change it.
  * Every Bitcoin attestation was compared with its block and none matches
  * (`ATTESTATION_MISMATCH`), the file is not the one that was stamped (`FILE_HASH_MISMATCH`),
- * or it was hashed with an algorithm that proves nothing today (`WEAK_HASH`).
+ * or the bytes are not an .ots proof this client can read (`INVALID_PROOF`).
  */
 export interface VerificationInvalid {
   readonly status: 'invalid'
   readonly code:
+    | 'OTS_CLIENT_INVALID_PROOF'
     | 'OTS_CLIENT_FILE_HASH_MISMATCH'
-    | 'OTS_CLIENT_WEAK_HASH'
     | 'OTS_CLIENT_ATTESTATION_MISMATCH'
   readonly reason: string
 }
@@ -168,6 +169,8 @@ export interface VerificationInvalid {
  *
  * - `OTS_CLIENT_NO_BITCOIN_ATTESTATION`: the proof has only attestations this client cannot
  *   check (Litecoin, unknown kinds) and no calendar left to ask. Waiting will not help.
+ * - `OTS_CLIENT_WEAK_HASH`: the file was hashed with SHA-1 or RIPEMD-160. The attestation is
+ *   not checked, and asking again will not change that.
  * - `OTS_CLIENT_TOO_MANY_ATTESTATIONS`: the lowest attestations do not match their blocks and
  *   the proof has more than this client checks in one call.
  * - Any other code is that of the error that kept the lowest unchecked attestation from being
@@ -180,6 +183,7 @@ export interface VerificationIndeterminate {
   readonly code:
     | 'OTS_CLIENT_NO_BITCOIN_ATTESTATION'
     | 'OTS_CLIENT_TOO_MANY_ATTESTATIONS'
+    | 'OTS_CLIENT_WEAK_HASH'
     | ClientErrorCode
   readonly reason: string
 }
