@@ -63,7 +63,11 @@ try {
 - A proof that already holds a Bitcoin attestation is returned as a copy, with no request.
 - Every pending calendar of the proof is asked, at the same time, also the ones below a node
   that already has an attestation. A proof over 1 MiB is refused
-  (`ValidationError`, `OTS_CLIENT_PROOF_TOO_LARGE`).
+  (`ValidationError`, `OTS_CLIENT_PROOF_TOO_LARGE`), and so is one that would take more work
+  to read than a read may (`OTS_CLIENT_PROOF_TOO_COSTLY`).
+- The proof returned can always be read again: a calendar answer that would make it too deep,
+  larger than 1 MiB or too costly to read is in `failures`
+  (`OTS_CLIENT_INVALID_CALENDAR_RESPONSE`), and the answers of the other calendars are kept.
 - The constructor of `UpgradeError` is `(message, failures?, options?)`.
 
 ## 3. `verify()` results

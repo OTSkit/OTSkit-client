@@ -24,6 +24,12 @@ type ClientErrorCode =
  * `verify` gives it as the code of an `indeterminate` result.
  */
  | 'OTS_CLIENT_PROOF_TOO_LARGE'
+/**
+ * Reading the proof would take more work than a read may (`OTS_READ_BUDGET_EXCEEDED` of
+ * `@otskit/core`, in `cause`). The reading stopped, so nothing is known about the proof:
+ * `upgrade` throws it, `verify` gives it as the code of an `indeterminate` result.
+ */
+ | 'OTS_CLIENT_PROOF_TOO_COSTLY'
 /** The request got no response: the name did not resolve or the connection failed. */
  | 'OTS_CLIENT_NETWORK_ERROR'
 /**
@@ -438,6 +444,8 @@ interface VerificationInvalid {
  * - `OTS_CLIENT_TOO_MANY_ATTESTATIONS`: the lowest attestations do not match their blocks and
  *   the proof has more than this client checks in one call.
  * - `OTS_CLIENT_PROOF_TOO_LARGE`: the proof is over 1 MiB and was not read.
+ * - `OTS_CLIENT_PROOF_TOO_COSTLY`: reading the proof would take more work than a read may, and
+ *   the reading was given up. Asking again will not change that.
  * - Any other code is that of the error that kept the lowest unchecked attestation from being
  *   compared with its block: the explorer could not be reached, has no block at that height
  *   (`OTS_CLIENT_BLOCK_NOT_FOUND`), disagrees with the second one
@@ -581,7 +589,7 @@ declare class OpenTimestampsClient {
      *   this round added anything (`changed`) and the calendars that failed (`failures`).
      *   `complete` is not a verification: only verify() checks the attestation against the chain.
      *
-     * @throws {ValidationError} If the proof format is invalid, or `OTS_CLIENT_PROOF_TOO_LARGE`
+     * @throws {ValidationError} If the proof format is invalid, `OTS_CLIENT_PROOF_TOO_COSTLY`, or `OTS_CLIENT_PROOF_TOO_LARGE`
      * @throws {UpgradeError} `OTS_CLIENT_UPGRADE_FAILED` when nothing new came and at least one
      *   calendar that was asked failed (see `failures`); `OTS_CLIENT_NO_CALENDAR_TO_ASK` when the
      *   proof names no calendar this client may ask

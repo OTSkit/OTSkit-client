@@ -9,7 +9,7 @@ import { ResilientNetworkLayer } from '../network/resilience.js'
 import { WITNESS_ESPLORA_URL, checkAttestation, esploraOver } from '../network/esplora.js'
 import { NetworkError, interruption } from '../errors.js'
 import { Logger, VerificationResult } from '../types.js'
-import { copyBytes, oversize, validateHash } from './shared.js'
+import { copyBytes, oversize, tooCostly, validateHash } from './shared.js'
 import { bytesToHex } from '../utils/hex.js'
 
 /** Maximum number of Bitcoin attestations to verify per proof. */
@@ -46,6 +46,10 @@ export async function orchestrateVerify(
   try {
     detached = DetachedTimestampFile.deserialize(proofBytes)
   } catch (cause) {
+    // The reading was given up, not finished: nothing was found wrong with the proof.
+    if (tooCostly(cause)) {
+      return { status: 'indeterminate', code: 'OTS_CLIENT_PROOF_TOO_COSTLY', reason: cause.message }
+    }
     return {
       status: 'invalid',
       code: 'OTS_CLIENT_INVALID_PROOF',

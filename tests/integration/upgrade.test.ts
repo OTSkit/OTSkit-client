@@ -7,7 +7,9 @@ import { UpgradeError, ValidationError } from '../../src/errors.js'
 import {
   DetachedTimestampFile,
   OpAppend,
+  OpReverse,
   OpSHA256,
+  Timestamp,
   makeBitcoin,
   makeLitecoin,
   makePending,
@@ -18,6 +20,8 @@ import {
   FAKE_COMPLETE_OTS,
   INCOMPLETE_COMMITMENT,
   bitcoinResponseFor,
+  heavyResponseFor,
+  COSTLY_OTS,
   pendingResponseFor,
   BITCOIN_HEIGHT,
 } from '../mocks/handlers.js'
@@ -319,6 +323,19 @@ describe('upgrade() - Integration', () => {
     expect(error).toBeInstanceOf(ValidationError)
     expect(error).toHaveProperty('code', 'OTS_CLIENT_INVALID_PROOF')
     expect((error as ValidationError).cause).toBeInstanceOf(Error)
+  })
+
+  it('rejects a proof that costs more to read than core lets a read cost, saying so', async () => {
+    const requests = recordRequests()
+    const error = await client()
+      .upgrade(COSTLY_OTS)
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(ValidationError)
+    expect(error).toMatchObject({
+      code: 'OTS_CLIENT_PROOF_TOO_COSTLY',
+      cause: { code: 'OTS_READ_BUDGET_EXCEEDED' },
+    })
+    expect(requests).toEqual([])
   })
 
   it('rejects a proof of more than 1 MiB before reading it; one of exactly 1 MiB is read', async () => {
@@ -759,5 +776,159 @@ describe('upgrade() - Integration', () => {
         expect(result).toMatchObject({ complete: false, changed: false, failures: [] })
       })
     })
+  })
+})
+
+describe('upgrade() - an answer that does not fit in the proof', () => {
+  const serves = (url: string, commitment: Uint8Array, body: Uint8Array) =>
+    http.get(`${url}/timestamp/${hexOf(commitment)}`, () => bodyOf(body))
+
+  it('too deep once it hangs from its node: that calendar failed, and what another gave is kept', async () => {
+    const detached = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0xaa))
+    detached.timestamp.addAttestation(makePending(BOB))
+    let low = detached.timestamp
+    for (let i = 0; i < 250; i++) low = low.add(new OpSHA256())
+    low.addAttestation(makePending(ALICE))
+    // Ten operations: readable on its own, 260 deep under the node that asks for it.
+    const answer = new Timestamp(low.getDigest())
+    let tip = answer
+    for (let i = 0; i < 10; i++) tip = tip.add(new OpSHA256())
+    tip.addAttestation(makeBitcoin(7))
+    server.use(
+      serves(ALICE, low.getDigest(), answer.serializeToBytes()),
+      confirmsFor(BOB, detached.timestamp.getDigest())
+    )
+
+    const result = await client().upgrade(detached.serializeToBytes())
+
+    expect(result).toMatchObject({ complete: true, changed: true })
+    expect(describeProof(result.proof).attestations).toEqual([
+      `bitcoin ${BITCOIN_HEIGHT}`,
+      `pending ${ALICE}`,
+      `pending ${BOB}`,
+    ])
+    expect(result.failures).toMatchObject([
+      {
+        calendar: ALICE,
+        error: {
+          name: 'NetworkError',
+          code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE',
+          cause: { code: 'OTS_TREE_TOO_DEEP' },
+        },
+      },
+    ])
+  })
+
+  /** A proof with one pending attestation at the root and filler up to `filler` bytes of tail. */
+  const padded = (tail: number) => {
+    const detached = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0xaa))
+    detached.timestamp.addAttestation(makePending(ALICE))
+    const filler = (i: number, bytes: number) =>
+      detached.timestamp
+        .add(new OpAppend(new Uint8Array(4000).fill(i)))
+        .addAttestation(makeUnknown(new Uint8Array(8).fill(7), new Uint8Array(bytes).fill(i)))
+    for (let i = 0; i < 148; i++) filler(i, 3000)
+    filler(200, tail)
+    return detached
+  }
+  const withAnswer = (detached: DetachedTimestampFile) => {
+    const copy = DetachedTimestampFile.deserialize(detached.serializeToBytes())
+    copy.timestamp.merge(
+      Timestamp.deserialize(
+        bitcoinResponseFor(copy.timestamp.getDigest(), BITCOIN_HEIGHT),
+        copy.timestamp.getDigest()
+      )
+    )
+    return copy.serializeToBytes().length
+  }
+  /** The proof that, with the answer of the calendar merged, takes exactly `total` bytes. */
+  const upgradingTo = (total: number) => padded(1000 + total - withAnswer(padded(1000)))
+  const MIB = 1024 * 1024
+
+  it('a proof that the answer takes to exactly 1 MiB is returned with it', async () => {
+    const detached = upgradingTo(MIB)
+    server.use(confirmsFor(ALICE, detached.timestamp.getDigest()))
+    const result = await client().upgrade(detached.serializeToBytes())
+    expect(result).toMatchObject({ complete: true, changed: true, failures: [] })
+    expect(result.proof).toHaveLength(MIB)
+  })
+
+  it('one byte more and the answer is refused: the round gave nothing new', async () => {
+    const detached = upgradingTo(MIB + 1)
+    server.use(confirmsFor(ALICE, detached.timestamp.getDigest()))
+    const error = (await client()
+      .upgrade(detached.serializeToBytes())
+      .catch((e: unknown) => e)) as UpgradeError
+    expect(error).toBeInstanceOf(UpgradeError)
+    expect(error.failures).toMatchObject([
+      {
+        calendar: ALICE,
+        error: {
+          code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE',
+          cause: { code: 'OTS_CLIENT_PROOF_TOO_LARGE' },
+        },
+      },
+    ])
+  })
+
+  it('two answers that can each be read but not together: the first stays, the second failed', async () => {
+    const detached = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0xaa))
+    detached.timestamp.addAttestation(makePending(ALICE))
+    detached.timestamp.addAttestation(makePending(BOB))
+    const commitment = detached.timestamp.getDigest()
+    server.use(
+      serves(ALICE, commitment, heavyResponseFor(commitment, 1)),
+      serves(BOB, commitment, heavyResponseFor(commitment, 2))
+    )
+
+    const result = await client().upgrade(detached.serializeToBytes())
+
+    expect(result).toMatchObject({ complete: true, changed: true })
+    // describeProof reads the proof back: the one returned can be.
+    expect(new Set(describeProof(result.proof).attestations)).toEqual(
+      new Set(['bitcoin 1', `pending ${ALICE}`, `pending ${BOB}`])
+    )
+    expect(result.failures).toMatchObject([
+      {
+        calendar: BOB,
+        error: {
+          code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE',
+          cause: { code: 'OTS_READ_BUDGET_EXCEEDED' },
+        },
+      },
+    ])
+  })
+
+  it('an answer asked for by two nodes that fits only one of them is left out of both', async () => {
+    const detached = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0xaa))
+    detached.timestamp.addAttestation(makePending(ALICE))
+    // Reversed an even number of times, the node holds the commitment of the root again.
+    let low = detached.timestamp
+    for (let i = 0; i < 250; i++) low = low.add(new OpReverse())
+    low.addAttestation(makePending(ALICE))
+    low.addAttestation(makePending(BOB))
+    const commitment = detached.timestamp.getDigest()
+    const answer = new Timestamp(commitment)
+    let tip = answer
+    for (let i = 0; i < 10; i++) tip = tip.add(new OpSHA256())
+    tip.addAttestation(makeBitcoin(7))
+    server.use(
+      serves(ALICE, commitment, answer.serializeToBytes()),
+      serves(BOB, commitment, bitcoinResponseFor(commitment, 9))
+    )
+    const requests = recordRequests()
+
+    const result = await client().upgrade(detached.serializeToBytes())
+
+    expect(requests).toEqual([queryOf(ALICE, hexOf(commitment)), queryOf(BOB, hexOf(commitment))])
+    expect(describeProof(result.proof).attestations).toEqual([
+      'bitcoin 9',
+      `pending ${ALICE}`,
+      `pending ${ALICE}`,
+      `pending ${BOB}`,
+    ])
+    expect(result.failures).toMatchObject([
+      { calendar: ALICE, error: { cause: { code: 'OTS_TREE_TOO_DEEP' } } },
+    ])
   })
 })

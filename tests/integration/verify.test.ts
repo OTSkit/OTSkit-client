@@ -17,6 +17,7 @@ import {
 } from '@otskit/core'
 import {
   FAKE_COMPLETE_OTS,
+  COSTLY_OTS,
   FAKE_INCOMPLETE_OTS,
   COMPLETE_BLOCK_HASH,
   BITCOIN_HEIGHT,
@@ -490,6 +491,14 @@ describe('verify() — arguments and logging', () => {
     const result = await client().verify(bytes)
     expect(result).toMatchObject({ status: 'invalid', code: 'OTS_CLIENT_INVALID_PROOF' })
     expect((result as { reason: string }).reason).toMatch(/^Not a readable \.ots proof: \S/)
+    expect(requests).toEqual([])
+  })
+
+  it('gives no verdict on a proof that costs more to read than core lets a read cost', async () => {
+    const requests = recordRequests()
+    const result = await client().verify(COSTLY_OTS)
+    expect(result).toMatchObject({ status: 'indeterminate', code: 'OTS_CLIENT_PROOF_TOO_COSTLY' })
+    expect((result as { reason: string }).reason).toMatch(/would take more than/)
     expect(requests).toEqual([])
   })
 

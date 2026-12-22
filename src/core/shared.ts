@@ -1,3 +1,4 @@
+import { DetachedTimestampFile } from '@otskit/core'
 import { ValidationError } from '../errors.js'
 import { hexToBytes, isBytes } from '../utils/hex.js'
 
@@ -22,6 +23,24 @@ export function oversize(proof: unknown): string | undefined {
   return isBytes(proof) && proof.length > MAX_PROOF_BYTES
     ? `Proof of ${proof.length} bytes is over the limit of ${MAX_PROOF_BYTES}`
     : undefined
+}
+
+/**
+ * Reads `bytes` as a proof this client would take back: within the size limit and readable from
+ * the root. What `stamp` and `upgrade` hand out passes through here first: an answer can fit its
+ * node and still make the whole too deep, too large or too costly to read. Throws what says why.
+ */
+export function readProof(bytes: Uint8Array): DetachedTimestampFile {
+  const tooLarge = oversize(bytes)
+  if (tooLarge !== undefined) {
+    throw new ValidationError(tooLarge, { code: 'OTS_CLIENT_PROOF_TOO_LARGE' })
+  }
+  return DetachedTimestampFile.deserialize(bytes)
+}
+
+/** Whether core stopped reading a proof for what the reading would cost, not for what it holds. */
+export function tooCostly(cause: unknown): cause is Error {
+  return (cause as { code?: unknown } | null)?.code === 'OTS_READ_BUDGET_EXCEEDED'
 }
 
 /** Validates a SHA-256 hash and returns it as a 32-byte Uint8Array. */

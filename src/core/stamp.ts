@@ -15,7 +15,7 @@ import { ResilientNetworkLayer } from '../network/resilience.js'
 import { CalendarClient } from '../network/calendar.js'
 import { ValidationError, StampError, NetworkError, interruption } from '../errors.js'
 import { Logger } from '../types.js'
-import { validateHash, secureNonce } from './shared.js'
+import { validateHash, secureNonce, readProof } from './shared.js'
 
 export async function orchestrateStamp(
   hash: Uint8Array | string,
@@ -57,12 +57,13 @@ export async function orchestrateStamp(
     for (const answer of answers) merkleTip.merge(answer)
     return { detached, merkleTip }
   }
-  const { detached, merkleTip } = proofWith([])
+  // The answers taken so far, and the proof they make: written, and read back.
+  const taken: Timestamp[] = []
+  let proof: Uint8Array | undefined
 
+  const commitment = proofWith([]).merkleTip.getDigest()
   const results = await Promise.allSettled(
-    calendars.map((url) =>
-      new CalendarClient(url, networkLayer, logger).submit(merkleTip.getDigest(), signal)
-    )
+    calendars.map((url) => new CalendarClient(url, networkLayer, logger).submit(commitment, signal))
   )
 
   // The caller gave up: no proof, even if enough calendars had answered by then. They did
@@ -92,10 +93,13 @@ export async function orchestrateStamp(
       )
     } else {
       try {
-        // Tried on a proof of its own first, written and read back: a merge that fails halfway
-        // would leave the answers of the other calendars in a tree that cannot be written, and
-        // a proof that cannot be read again is no proof.
-        DetachedTimestampFile.deserialize(proofWith([r.value]).detached.serializeToBytes())
+        // Tried first on a proof of its own with the answers already taken, written and read
+        // back: an answer can fit alone and still make the whole too deep, too large or too
+        // costly to read, and a proof that cannot be read again is no proof.
+        // ponytail: rebuilds the proof per answer, quadratic in calendars; they are a handful.
+        const bytes = proofWith([...taken, r.value]).detached.serializeToBytes()
+        readProof(bytes)
+        proof = bytes
       } catch (cause) {
         refused = new NetworkError(
           `calendar ${calendar} answered with a timestamp that does not fit in a proof`,
@@ -108,7 +112,7 @@ export async function orchestrateStamp(
       logger?.warn(`Failed to submit to ${calendar}: ${refused.message}`)
       return
     }
-    merkleTip.merge(r.value)
+    taken.push(r.value)
     successful.push({ calendar })
     // An answer already attested by Bitcoin and naming no calendar stands for its destination.
     for (const uri of pending.length > 0 ? pending : [calendar]) named.add(uri)
@@ -128,9 +132,9 @@ export async function orchestrateStamp(
       successful,
       failed,
       // What did arrive is a proof of this moment: stamping again later gives a later one.
-      successful.length > 0 ? { partialProof: detached.serializeToBytes() } : undefined
+      proof ? { partialProof: proof } : undefined
     )
   }
 
-  return detached.serializeToBytes()
+  return proof!
 }

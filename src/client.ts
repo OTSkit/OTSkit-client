@@ -182,7 +182,7 @@ export class OpenTimestampsClient {
    *   this round added anything (`changed`) and the calendars that failed (`failures`).
    *   `complete` is not a verification: only verify() checks the attestation against the chain.
    *
-   * @throws {ValidationError} If the proof format is invalid, or `OTS_CLIENT_PROOF_TOO_LARGE`
+   * @throws {ValidationError} If the proof format is invalid, `OTS_CLIENT_PROOF_TOO_COSTLY`, or `OTS_CLIENT_PROOF_TOO_LARGE`
    * @throws {UpgradeError} `OTS_CLIENT_UPGRADE_FAILED` when nothing new came and at least one
    *   calendar that was asked failed (see `failures`); `OTS_CLIENT_NO_CALENDAR_TO_ASK` when the
    *   proof names no calendar this client may ask

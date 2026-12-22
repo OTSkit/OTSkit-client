@@ -21,6 +21,12 @@ type ClientErrorCode =
  * `verify` gives it as the code of an `indeterminate` result.
  */
  | 'OTS_CLIENT_PROOF_TOO_LARGE'
+/**
+ * Reading the proof would take more work than a read may (`OTS_READ_BUDGET_EXCEEDED` of
+ * `@otskit/core`, in `cause`). The reading stopped, so nothing is known about the proof:
+ * `upgrade` throws it, `verify` gives it as the code of an `indeterminate` result.
+ */
+ | 'OTS_CLIENT_PROOF_TOO_COSTLY'
 /** The request got no response: the name did not resolve or the connection failed. */
  | 'OTS_CLIENT_NETWORK_ERROR'
 /**

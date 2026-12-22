@@ -4,7 +4,15 @@
  */
 import { createHash } from 'node:crypto'
 import { http, HttpResponse } from 'msw'
-import { Timestamp, DetachedTimestampFile, OpSHA256, makePending, makeBitcoin } from '@otskit/core'
+import {
+  Timestamp,
+  DetachedTimestampFile,
+  OpAppend,
+  OpReverse,
+  OpSHA256,
+  makePending,
+  makeBitcoin,
+} from '@otskit/core'
 import { bytesToHex, hexToBytes } from '../../src/utils/hex.js'
 
 const CALENDAR_URLS = [
@@ -39,6 +47,32 @@ export function bitcoinResponseFor(commitment: Uint8Array, height: number): Uint
   leaf.addAttestation(makeBitcoin(height))
   return ts.serializeToBytes()
 }
+
+/**
+ * A calendar response under 10 kB that core reads on its own at about three quarters of what
+ * it lets one read cost: 22 chains of 248 reversals of a 4 kB message, each ending in Bitcoin
+ * at height `seed`. Two of them with different seeds do not fit in one proof.
+ */
+export function heavyResponseFor(commitment: Uint8Array, seed: number): Uint8Array {
+  const answer = new Timestamp(commitment)
+  const wide = answer.add(new OpAppend(new Uint8Array(4000).fill(seed)))
+  for (let chain = 0; chain < 22; chain++) {
+    let tip = wide.add(new OpAppend(Uint8Array.of(chain)))
+    for (let i = 0; i < 248; i++) tip = tip.add(new OpReverse())
+    tip.addAttestation(makeBitcoin(seed))
+  }
+  return answer.serializeToBytes()
+}
+
+/** A proof under 20 kB that takes more to read than core lets one read cost. */
+export const COSTLY_OTS: Uint8Array = (() => {
+  const detached = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0xaa))
+  const root = detached.timestamp
+  for (const seed of [1, 2]) {
+    root.merge(Timestamp.deserialize(heavyResponseFor(root.getDigest(), seed), root.getDigest()))
+  }
+  return detached.serializeToBytes()
+})()
 
 const arrayBufferOf = (bytes: Uint8Array): ArrayBuffer =>
   bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer

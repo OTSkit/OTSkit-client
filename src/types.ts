@@ -243,6 +243,8 @@ export interface VerificationInvalid {
  * - `OTS_CLIENT_TOO_MANY_ATTESTATIONS`: the lowest attestations do not match their blocks and
  *   the proof has more than this client checks in one call.
  * - `OTS_CLIENT_PROOF_TOO_LARGE`: the proof is over 1 MiB and was not read.
+ * - `OTS_CLIENT_PROOF_TOO_COSTLY`: reading the proof would take more work than a read may, and
+ *   the reading was given up. Asking again will not change that.
  * - Any other code is that of the error that kept the lowest unchecked attestation from being
  *   compared with its block: the explorer could not be reached, has no block at that height
  *   (`OTS_CLIENT_BLOCK_NOT_FOUND`), disagrees with the second one

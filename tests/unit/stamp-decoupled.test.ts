@@ -7,7 +7,7 @@ import { orchestrateStamp } from '../../src/core/stamp.js'
 import { ValidationError, StampError, NetworkError } from '../../src/errors.js'
 import type { ResilientNetworkLayer } from '../../src/network/resilience.js'
 import type { FetchResponse } from '../../src/adapters/fetch-adapter.js'
-import { pendingResponseFor, bitcoinResponseFor } from '../mocks/handlers.js'
+import { pendingResponseFor, bitcoinResponseFor, heavyResponseFor } from '../mocks/handlers.js'
 import { describeProof, recordingLogger } from '../mocks/inspect.js'
 
 const A = 'https://a.example'
@@ -275,6 +275,32 @@ describe('orchestrateStamp — one calendar cannot sink the others', () => {
     })
     expect(error.failedSubmissions[0]!.error.cause).toBeInstanceOf(Error)
     expect(describeProof(error.partialProof!).attestations).toEqual([`pending ${A}`])
+  })
+
+  const heavy = (seed: number) => (commitment: Uint8Array) => heavyResponseFor(commitment, seed)
+
+  it('two answers that can each be read but not together: the proof holds the first only', async () => {
+    const net = layer({}, { [A]: heavy(1), [B]: heavy(2) })
+    const proof = await stamp([A, B], net, 1)
+    // describeProof reads the proof back: the one returned can be.
+    expect(new Set(describeProof(proof).attestations)).toEqual(new Set(['bitcoin 1']))
+  })
+
+  it('below the threshold for it, the second is a failure and the partial proof can be read', async () => {
+    const net = layer({}, { [A]: heavy(1), [B]: heavy(2) })
+    const error = (await stamp([A, B], net, 2).catch((e: unknown) => e)) as StampError
+    expect(error).toBeInstanceOf(StampError)
+    expect(error.successfulSubmissions).toEqual([{ calendar: A }])
+    expect(error.failedSubmissions).toMatchObject([
+      {
+        calendar: B,
+        error: {
+          code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE',
+          cause: { code: 'OTS_READ_BUDGET_EXCEEDED' },
+        },
+      },
+    ])
+    expect(new Set(describeProof(error.partialProof!).attestations)).toEqual(new Set(['bitcoin 1']))
   })
 })
 
