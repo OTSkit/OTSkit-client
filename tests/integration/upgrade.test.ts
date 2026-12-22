@@ -449,6 +449,50 @@ describe('upgrade() - Integration', () => {
       expect(result).toMatchObject({ complete: true, changed: false })
       expect(requests).toEqual([])
     })
+
+    it('askPending asks the pending calendars of a proof that already holds Bitcoin and merges what they have', async () => {
+      const dtf = proofOver(0x45)
+      const leaf = dtf.timestamp.add(new OpSHA256())
+      leaf.addAttestation(makePending(ALICE))
+      dtf.timestamp.add(new OpAppend(new Uint8Array([1]))).addAttestation(makeBitcoin(100))
+      server.use(confirmsFor(ALICE, leaf.getDigest()))
+      const requests = recordRequests()
+      const result = await client().upgrade(bytesOf(dtf), { askPending: true })
+      expect(requests).toEqual([queryOf(ALICE, hexOf(leaf.getDigest()))])
+      expect(result).toMatchObject({ complete: true, changed: true, failures: [] })
+      expect(describeProof(result.proof).attestations).toEqual([
+        'bitcoin 100',
+        `bitcoin ${BITCOIN_HEIGHT}`,
+        `pending ${ALICE}`,
+      ])
+    })
+
+    it('askPending with a calendar that has nothing new returns the same proof, still complete', async () => {
+      const dtf = proofOver(0x46)
+      dtf.timestamp.add(new OpSHA256()).addAttestation(makePending(ALICE))
+      dtf.timestamp.add(new OpAppend(new Uint8Array([1]))).addAttestation(makeBitcoin(100))
+      server.use(answers(ALICE, 404))
+      const result = await client().upgrade(bytesOf(dtf), { askPending: true })
+      expect(result).toEqual({ proof: bytesOf(dtf), complete: true, changed: false, failures: [] })
+    })
+
+    it('askPending on a proof with Bitcoin and no pending calendar: NO_CALENDAR_TO_ASK', async () => {
+      const requests = recordRequests()
+      const error = await client()
+        .upgrade(Buffer.from(FAKE_COMPLETE_OTS), { askPending: true })
+        .catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(UpgradeError)
+      expect(error).toMatchObject({ code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK' })
+      expect(requests).toEqual([])
+    })
+
+    it('askPending must be a boolean', async () => {
+      const error = await client()
+        .upgrade(incomplete(), { askPending: 'yes' as unknown as boolean })
+        .catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(ValidationError)
+      expect(error).toMatchObject({ message: 'options.askPending must be a boolean' })
+    })
   })
 
   describe('which pending attestations are asked', () => {

@@ -13,8 +13,16 @@ export async function orchestrateUpgrade(
   allowed: UrlWhitelist,
   networkLayer: ResilientNetworkLayer,
   logger?: Logger,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  askPending?: boolean
 ): Promise<UpgradeResult<Buffer>> {
-  const result = await upgradeProofBytes(incompleteProof, allowed, networkLayer, logger, signal)
+  const result = await upgradeProofBytes(
+    incompleteProof,
+    allowed,
+    networkLayer,
+    logger,
+    signal,
+    askPending
+  )
   return { ...result, proof: Buffer.from(result.proof) }
 }

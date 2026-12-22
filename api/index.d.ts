@@ -372,6 +372,19 @@ interface OperationOptions {
      */
     signal?: AbortSignal;
 }
+/** What `upgrade` takes besides the signal. */
+interface UpgradeOptions extends OperationOptions {
+    /**
+     * Ask the calendars the proof names even when it already holds a Bitcoin attestation.
+     * `upgrade` takes a Bitcoin attestation at its word and stops there; this is the way out when
+     * `verify` answered `invalid` with `OTS_CLIENT_ATTESTATION_MISMATCH` for a proof that still
+     * names a calendar, which may hold the attestation that does verify. The round is the usual
+     * one, errors included; `complete` still means only that the proof holds a Bitcoin attestation.
+     *
+     * @default false
+     */
+    askPending?: boolean;
+}
 /**
  * The proof commits to the merkle root of the block that the explorer reports at `blockHeight`.
  *
@@ -561,7 +574,9 @@ declare class OpenTimestampsClient {
      * (Bitcoin typically takes an hour or more after stamping).
      *
      * @param incompleteProof The .ots proof returned by stamp() or by an earlier upgrade()
-     * @param options Operation-specific options
+     * @param options `signal`, and `askPending` to ask the calendars of a proof that already
+     *   holds a Bitcoin attestation (one `verify` found `invalid` with
+     *   `OTS_CLIENT_ATTESTATION_MISMATCH`); without it such a proof is returned with no request
      * @returns The proof to keep, whether it now holds a Bitcoin attestation (`complete`), whether
      *   this round added anything (`changed`) and the calendars that failed (`failures`).
      *   `complete` is not a verification: only verify() checks the attestation against the chain.
@@ -584,7 +599,7 @@ declare class OpenTimestampsClient {
      * if (!complete) console.log('Not yet: ask again later')
      * ```
      */
-    upgrade(incompleteProof: Uint8Array, options?: OperationOptions): Promise<UpgradeResult<Buffer>>;
+    upgrade(incompleteProof: Uint8Array, options?: UpgradeOptions): Promise<UpgradeResult<Buffer>>;
     /**
      * Verify a complete timestamp proof against the Bitcoin block the block explorers report:
      * which block sits at a height is their word. See `VerificationSuccess` for what `verified`
@@ -728,4 +743,4 @@ declare function hashBuffer(data: Uint8Array): Buffer;
 declare function hashFile(path: string): Promise<Buffer>;
 
 export { AbortError, CircuitBreakerError, CircuitState, CommitmentNotFoundError, DEFAULT_CALENDARS, DEFAULT_RESILIENCE, EsploraClient, EsploraResponseError, NetworkError, OpenTimestampsClient, OpenTimestampsClientError, PUBLIC_ESPLORA_URL, SizeLimitExceededError, StampError, TimeoutError, UpgradeError, ValidationError, hashBuffer, hashFile, isVerified, verifyTimestampAttestation };
-export type { BackoffStrategy, CircuitBreakerOptions, ClientErrorCode, ClientErrorOptions, ClientOptions, EsploraClientOptions, JitterType, Logger, NetworkErrorOptions, OperationOptions, ResilienceInput, ResilienceOptions, RetryOptions, StampErrorOptions, UpgradeFailure, UpgradeResult, VerificationIndeterminate, VerificationInvalid, VerificationPending, VerificationResult, VerificationSuccess };
+export type { BackoffStrategy, CircuitBreakerOptions, ClientErrorCode, ClientErrorOptions, ClientOptions, EsploraClientOptions, JitterType, Logger, NetworkErrorOptions, OperationOptions, ResilienceInput, ResilienceOptions, RetryOptions, StampErrorOptions, UpgradeFailure, UpgradeOptions, UpgradeResult, VerificationIndeterminate, VerificationInvalid, VerificationPending, VerificationResult, VerificationSuccess };

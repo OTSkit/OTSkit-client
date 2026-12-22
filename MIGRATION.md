@@ -228,7 +228,7 @@ for (const { msg, attestation } of file.timestamp.allAttestations()) {
 ## 8. Browser entry
 
 - `upgrade` resolves with the object of section 2; `proof` is a `Uint8Array`.
-- `stamp` and `upgrade` take `{ signal }`.
+- `stamp` and `upgrade` take `{ signal }`; `upgrade` also takes `askPending`.
 - The entry now exports the error classes a page can receive, `ClientErrorCode` and the
   result types.
 - The public calendars answer "not yet" without CORS permission, so a page cannot read it.

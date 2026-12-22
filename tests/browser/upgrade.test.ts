@@ -88,6 +88,13 @@ describe('OpenTimestampsBrowserClient.upgrade()', () => {
     expect(requests).toEqual([])
   })
 
+  it('askPending runs the round on a complete proof: with no calendar named, NO_CALENDAR_TO_ASK', async () => {
+    const error = await new OpenTimestampsBrowserClient()
+      .upgrade(new Uint8Array(FAKE_COMPLETE_OTS), { askPending: true })
+      .catch((e: unknown) => e)
+    expect(error).toMatchObject({ code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK' })
+  })
+
   it('does not ask a calendar outside the public ones, whatever the proof names', async () => {
     const dtf = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0x70))
     const leaf = dtf.timestamp.add(new OpSHA256())

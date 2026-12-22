@@ -19,6 +19,7 @@ export type {
   CircuitBreakerOptions,
   Logger,
   UpgradeFailure,
+  UpgradeOptions,
   UpgradeResult,
   VerificationResult,
   VerificationSuccess,

@@ -217,6 +217,19 @@ interface OperationOptions {
      */
     signal?: AbortSignal;
 }
+/** What `upgrade` takes besides the signal. */
+interface UpgradeOptions extends OperationOptions {
+    /**
+     * Ask the calendars the proof names even when it already holds a Bitcoin attestation.
+     * `upgrade` takes a Bitcoin attestation at its word and stops there; this is the way out when
+     * `verify` answered `invalid` with `OTS_CLIENT_ATTESTATION_MISMATCH` for a proof that still
+     * names a calendar, which may hold the attestation that does verify. The round is the usual
+     * one, errors included; `complete` still means only that the proof holds a Bitcoin attestation.
+     *
+     * @default false
+     */
+    askPending?: boolean;
+}
 /**
  * A calendar named by the proof that was not asked, could not be asked, or whose answer could not
  * be used. Three codes say a calendar was not heard, without the call failing for it:
@@ -312,9 +325,11 @@ declare class OpenTimestampsBrowserClient {
      * nothing new came and a calendar failed any other way, or when the proof names no calendar
      * that may be asked.
      * `options.signal` cancels the round: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`).
+     * A proof that already holds a Bitcoin attestation is returned with no request, unless
+     * `options.askPending` is true: then its pending calendars are asked all the same.
      */
-    upgrade(proof: Uint8Array, options?: OperationOptions): Promise<UpgradeResult>;
+    upgrade(proof: Uint8Array, options?: UpgradeOptions): Promise<UpgradeResult>;
 }
 
 export { AbortError, BROWSER_CALENDARS, NetworkError, OpenTimestampsBrowserClient, OpenTimestampsClientError, SizeLimitExceededError, StampError, TimeoutError, UpgradeError, ValidationError, bytesToHex, hashBlob, hashBytes };
-export type { BrowserClientOptions, ClientErrorCode, ClientErrorOptions, Logger, NetworkErrorOptions, OperationOptions, StampErrorOptions, UpgradeFailure, UpgradeResult };
+export type { BrowserClientOptions, ClientErrorCode, ClientErrorOptions, Logger, NetworkErrorOptions, OperationOptions, StampErrorOptions, UpgradeFailure, UpgradeOptions, UpgradeResult };

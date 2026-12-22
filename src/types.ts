@@ -172,6 +172,20 @@ export interface OperationOptions {
   signal?: AbortSignal
 }
 
+/** What `upgrade` takes besides the signal. */
+export interface UpgradeOptions extends OperationOptions {
+  /**
+   * Ask the calendars the proof names even when it already holds a Bitcoin attestation.
+   * `upgrade` takes a Bitcoin attestation at its word and stops there; this is the way out when
+   * `verify` answered `invalid` with `OTS_CLIENT_ATTESTATION_MISMATCH` for a proof that still
+   * names a calendar, which may hold the attestation that does verify. The round is the usual
+   * one, errors included; `complete` still means only that the proof holds a Bitcoin attestation.
+   *
+   * @default false
+   */
+  askPending?: boolean
+}
+
 /**
  * The proof commits to the merkle root of the block that the explorer reports at `blockHeight`.
  *

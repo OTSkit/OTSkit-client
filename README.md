@@ -164,6 +164,7 @@ try {
 ```
 
 - `complete` says the proof holds a Bitcoin attestation. Nothing was checked against the chain: only `verify()` does that. A proof that is already complete is returned as it is, with no request.
+- `askPending: true` asks the calendars of a proof that already holds a Bitcoin attestation. It is for a proof that `verify()` found `invalid` with `OTS_CLIENT_ATTESTATION_MISMATCH` and that still names a calendar: the calendar may hold the attestation that does verify. `await client.upgrade(proof, { askPending: true })` runs the usual round, with the same errors (`OTS_CLIENT_NO_CALENDAR_TO_ASK` when the proof names none), and `complete` still says only that there is a Bitcoin attestation: verify what it returns.
 - `changed` says this round added something. Save the proof then; it can be `true` without `complete`.
 - `failures` lists calendars that failed or were not asked, in a round that did not reject. It can hold entries when nothing went wrong: a calendar outside the client's list (`OTS_CLIENT_CALENDAR_NOT_ALLOWED`) or one past the limit of a call (`OTS_CLIENT_TOO_MANY_CALENDARS`).
 
@@ -205,7 +206,7 @@ switch (result.status) {
 
 `verify()` answers with a `VerificationResult` for anything it can say about the proof, bytes that are not an `.ots` file included (`invalid`, `OTS_CLIENT_INVALID_PROOF`). It throws only for a wrong call (`ValidationError`, `OTS_CLIENT_INVALID_ARGUMENT`), when the signal aborts it, or on a failure of the SDK itself. It does not contact calendars: for a `pending` proof, call `upgrade()` and verify what it returns.
 
-The four states are distinct on purpose. Only `verified` means the explorers report a Bitcoin block that commits to the proof. `invalid` means asking again will not change it: the bytes are not a proof, the file is not the one that was stamped, or every Bitcoin attestation was compared with its block and none matches. `indeterminate` says nothing either way: an explorer could not be reached, the explorers disagree, or the proof is one this client does not check, such as one whose file was hashed with SHA-1 or RIPEMD-160 (`OTS_CLIENT_WEAK_HASH`). The three carry a stable `code` and a `reason` for people; [the table below](#result-of-verify) lists the codes. With several Bitcoin attestations, the lowest block that verifies is the one reported. For a plain check, the exported `isVerified(result)` type guard narrows to the success variant.
+The four states are distinct on purpose. Only `verified` means the explorers report a Bitcoin block that commits to the proof. `invalid` means verifying again will not change it: the bytes are not a proof, the file is not the one that was stamped, or every Bitcoin attestation was compared with its block and none matches. In that last case a proof that still names a calendar may yet be completed with another attestation: `upgrade(proof, { askPending: true })` asks for it. `indeterminate` says nothing either way: an explorer could not be reached, the explorers disagree, or the proof is one this client does not check, such as one whose file was hashed with SHA-1 or RIPEMD-160 (`OTS_CLIENT_WEAK_HASH`). The three carry a stable `code` and a `reason` for people; [the table below](#result-of-verify) lists the codes. With several Bitcoin attestations, the lowest block that verifies is the one reported. For a plain check, the exported `isVerified(result)` type guard narrows to the success variant.
 
 ### Error handling
 
@@ -325,7 +326,7 @@ What is different from the Node client:
 - **Fixed servers.** `stamp` goes to three public aggregators (`BROWSER_CALENDARS`, the ones that accept requests from a page) and needs two by default; `upgrade` asks the public calendars. A page cannot choose others: a URL from outside could make a visitor's browser send requests into their own network.
 - **Bytes are `Uint8Array`**, not `Buffer`.
 - **"Not yet" cannot be read.** The public calendars answer it without CORS permission. Such a calendar is in `failures` with `OTS_CLIENT_ANSWER_UNREADABLE` and the round resolves with `complete: false`; the same code is what a page sees of a calendar that answered with an error.
-- **Options**: `minimumSuccessfulSubmissions` and `logger` only. `stamp` and `upgrade` take `{ signal }`.
+- **Options**: `minimumSuccessfulSubmissions` and `logger` only. `stamp` and `upgrade` take `{ signal }`; `upgrade` also takes `askPending`.
 
 `hashBlob(blob)` hashes a file of any size (above 64 MiB piece by piece, without loading it whole), `hashBytes(bytes)` hashes bytes in memory and works on a page without Web Crypto, and `bytesToHex(bytes)` writes lowercase hex. The entry exports the error classes a page can receive (`ValidationError`, `StampError`, `UpgradeError`, `AbortError`, `NetworkError`, `TimeoutError`, `SizeLimitExceededError`). Its JavaScript imports `@otskit/core` by name, so a page needs a bundler or an import map.
 
@@ -478,7 +479,7 @@ The doc comments of the package say the same in your editor, next to each name.
 new OpenTimestampsClient(options?: ClientOptions)
 
 stamp(hash: Uint8Array | string, options?: { signal?: AbortSignal }): Promise<Buffer>
-upgrade(proof: Uint8Array, options?: { signal?: AbortSignal }): Promise<UpgradeResult<Buffer>>
+upgrade(proof: Uint8Array, options?: { signal?: AbortSignal; askPending?: boolean }): Promise<UpgradeResult<Buffer>>
 verify(proof: Uint8Array, originalDataHash?: Uint8Array | string, options?: { signal?: AbortSignal }): Promise<VerificationResult>
 
 getCircuitState(serverUrl: string): 'CLOSED' | 'OPEN' | 'HALF_OPEN' | undefined
@@ -512,7 +513,7 @@ resetAllCircuits(): void
 | `pending`       | `code`, `reason`                                        | `OTS_CLIENT_NOT_CONFIRMED_YET`: a calendar has still to confirm; `upgrade()` later                                                                                                                                  |
 | `invalid`       | `code`, `reason`                                        | `OTS_CLIENT_INVALID_PROOF`: the bytes are not a readable `.ots` file                                                                                                                                                |
 |                 |                                                         | `OTS_CLIENT_FILE_HASH_MISMATCH`: the proof is for another file than `originalDataHash`                                                                                                                              |
-|                 |                                                         | `OTS_CLIENT_ATTESTATION_MISMATCH`: every Bitcoin attestation was compared with its block and none matches                                                                                                           |
+|                 |                                                         | `OTS_CLIENT_ATTESTATION_MISMATCH`: every Bitcoin attestation was compared with its block and none matches; if the proof still names a calendar, `upgrade()` with `askPending`                                       |
 | `indeterminate` | `code`, `reason`                                        | `OTS_CLIENT_NO_BITCOIN_ATTESTATION`: only attestations this client cannot check, and no calendar left to ask                                                                                                        |
 |                 |                                                         | `OTS_CLIENT_WEAK_HASH`: the file was hashed with SHA-1 or RIPEMD-160; the attestation is not checked                                                                                                                |
 |                 |                                                         | `OTS_CLIENT_TOO_MANY_ATTESTATIONS`: the ten lowest attestations do not match and the proof has more                                                                                                                 |
@@ -610,7 +611,7 @@ for (const { msg, attestation } of file.timestamp.allAttestations()) {
 | `CircuitState`                       | `CLOSED`, `OPEN`, `HALF_OPEN`                                                                                                                  |
 | `DetachedTimestampFile`, `Timestamp` | The classes of `@otskit/core`, to read and walk a proof. The types `Attestation`, `BitcoinAttestation` and `PendingAttestation` come with them |
 
-The exported types are `ClientOptions`, `OperationOptions`, `ResilienceInput`, `ResilienceOptions`, `RetryOptions`, `CircuitBreakerOptions`, `BackoffStrategy`, `JitterType`, `Logger`, `UpgradeResult`, `UpgradeFailure`, `VerificationResult` and its four variants, `EsploraClientOptions`, `ClientErrorCode`, `ClientErrorOptions`, `NetworkErrorOptions` and `StampErrorOptions`.
+The exported types are `ClientOptions`, `OperationOptions`, `UpgradeOptions`, `ResilienceInput`, `ResilienceOptions`, `RetryOptions`, `CircuitBreakerOptions`, `BackoffStrategy`, `JitterType`, `Logger`, `UpgradeResult`, `UpgradeFailure`, `VerificationResult` and its four variants, `EsploraClientOptions`, `ClientErrorCode`, `ClientErrorOptions`, `NetworkErrorOptions` and `StampErrorOptions`.
 
 ## Module format
 

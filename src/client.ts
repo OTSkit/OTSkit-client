@@ -5,6 +5,7 @@
 import {
   ClientOptions,
   OperationOptions,
+  UpgradeOptions,
   UpgradeResult,
   VerificationResult,
   DEFAULT_CALENDARS,
@@ -174,7 +175,9 @@ export class OpenTimestampsClient {
    * (Bitcoin typically takes an hour or more after stamping).
    *
    * @param incompleteProof The .ots proof returned by stamp() or by an earlier upgrade()
-   * @param options Operation-specific options
+   * @param options `signal`, and `askPending` to ask the calendars of a proof that already
+   *   holds a Bitcoin attestation (one `verify` found `invalid` with
+   *   `OTS_CLIENT_ATTESTATION_MISMATCH`); without it such a proof is returned with no request
    * @returns The proof to keep, whether it now holds a Bitcoin attestation (`complete`), whether
    *   this round added anything (`changed`) and the calendars that failed (`failures`).
    *   `complete` is not a verification: only verify() checks the attestation against the chain.
@@ -199,7 +202,7 @@ export class OpenTimestampsClient {
    */
   async upgrade(
     incompleteProof: Uint8Array,
-    options?: OperationOptions
+    options?: UpgradeOptions
   ): Promise<UpgradeResult<Buffer>> {
     const signal = this.#signalFor(options)
 
@@ -208,7 +211,8 @@ export class OpenTimestampsClient {
       this.#upgradeAllowed,
       this.#networkLayer,
       this.#logger,
-      signal
+      signal,
+      boolean(options?.askPending, 'options.askPending', false)
     )
   }
 

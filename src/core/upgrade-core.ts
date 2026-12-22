@@ -1,7 +1,7 @@
 /**
  * Shared upgrade logic, expressed over Uint8Array so it runs in both Node and the browser.
  * Queries, once and at the same time, the calendars named by the pending attestations of a proof without Bitcoin
- * (those the client's allowlist admits), merges the returned Timestamps, and returns the proof to
+ * (or of any proof, with `askPending`; those the client's allowlist admits), merges the returned Timestamps, and returns the proof to
  * keep with what the round found. A calendar that answers 404 has nothing yet: that is not a
  * failure. Throws UpgradeError if nothing changed and a calendar failed (an answer a browser kept
  * from the page is listed in `failures` but does not make the round throw), or if none can be asked.
@@ -57,7 +57,8 @@ export async function upgradeProofBytes(
   allowed: UrlWhitelist,
   networkLayer: ResilientNetworkLayer,
   logger?: Logger,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  askPending = false
 ): Promise<UpgradeResult> {
   const tooLarge = oversize(incompleteProof)
   if (tooLarge !== undefined) {
@@ -77,8 +78,9 @@ export async function upgradeProofBytes(
   }
 
   // Complete means Bitcoin: the only chain `verify` can check. Any other attestation leaves the
-  // pending ones worth asking.
-  if (detached.timestamp.hasBitcoinAttestation()) {
+  // pending ones worth asking. It is taken at its word: only `verify` checks it, and a caller
+  // whose Bitcoin attestation did not verify asks the pending ones with `askPending`.
+  if (!askPending && detached.timestamp.hasBitcoinAttestation()) {
     logger?.info('Proof already complete; nothing to upgrade')
     return { proof, complete: true, changed: false, failures: [] }
   }

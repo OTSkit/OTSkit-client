@@ -10,12 +10,24 @@ import { orchestrateStamp } from './core/stamp.js'
 import { upgradeProofBytes } from './core/upgrade-core.js'
 import { DEFAULT_CALENDAR_WHITELIST } from './network/calendar.js'
 import { DEFAULT_RESILIENCE } from './types.js'
-import { checkLogger, checkSignal, optionsBag, resolveMinimumSubmissions } from './core/options.js'
-import type { Logger, OperationOptions, UpgradeResult } from './types.js'
+import {
+  boolean,
+  checkLogger,
+  checkSignal,
+  optionsBag,
+  resolveMinimumSubmissions,
+} from './core/options.js'
+import type { Logger, OperationOptions, UpgradeOptions, UpgradeResult } from './types.js'
 
 export { hashBytes, hashBlob } from './utils/hash-web.js'
 export { bytesToHex } from './utils/hex.js'
-export type { Logger, OperationOptions, UpgradeFailure, UpgradeResult } from './types.js'
+export type {
+  Logger,
+  OperationOptions,
+  UpgradeFailure,
+  UpgradeOptions,
+  UpgradeResult,
+} from './types.js'
 
 // Every error class this entry can hand a page, to tell them apart with instanceof or .code.
 // The circuit breaker is off here, a block explorer is never asked and "not found" is the
@@ -122,14 +134,17 @@ export class OpenTimestampsBrowserClient {
    * nothing new came and a calendar failed any other way, or when the proof names no calendar
    * that may be asked.
    * `options.signal` cancels the round: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`).
+   * A proof that already holds a Bitcoin attestation is returned with no request, unless
+   * `options.askPending` is true: then its pending calendars are asked all the same.
    */
-  async upgrade(proof: Uint8Array, options?: OperationOptions): Promise<UpgradeResult> {
+  async upgrade(proof: Uint8Array, options?: UpgradeOptions): Promise<UpgradeResult> {
     return upgradeProofBytes(
       proof,
       DEFAULT_CALENDAR_WHITELIST,
       this.#layer,
       this.#logger,
-      signalOf(options)
+      signalOf(options),
+      boolean(options?.askPending, 'options.askPending', false)
     )
   }
 }
