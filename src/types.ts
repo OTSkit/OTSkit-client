@@ -92,8 +92,9 @@ export interface ResilienceInput {
 /** Client configuration options */
 export interface ClientOptions {
   /**
-   * Where `stamp` submits digests: https base URLs with no credentials, query or fragment.
-   * Defaults to the public aggregators (DEFAULT_CALENDARS).
+   * Where `stamp` submits digests: https base URLs with no credentials, query or fragment,
+   * 16 at most (what one `upgrade` call asks). Defaults to the public aggregators
+   * (DEFAULT_CALENDARS).
    */
   calendars?: readonly string[]
 

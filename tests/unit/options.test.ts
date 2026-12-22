@@ -188,6 +188,14 @@ describe('client options', () => {
     )
   })
 
+  it('takes 16 calendars and rejects 17: upgrade asks 16 questions in a call, and a calendar past them would never be asked', () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => `https://c${i}.example.com`)
+    expect(build({ calendars: many(16) })).not.toThrow()
+    expect(build({ calendars: many(17) })).toThrow(
+      new ValidationError('calendars must be an array of at most 16 URLs')
+    )
+  })
+
   it.each([
     ['a string', A],
     ['null', null],

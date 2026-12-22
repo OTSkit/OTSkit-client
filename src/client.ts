@@ -170,7 +170,8 @@ export class OpenTimestampsClient {
   /**
    * Ask, once and at the same time, the calendars a proof without Bitcoin names for what they
    * have, and merge it. One call asks 16 questions at most (a question is one calendar and one
-   * commitment, asked once); a proof of more than 1 MiB is not read.
+   * commitment, asked once, however the proof spells the calendar's URL), the first 16 of the
+   * proof in every call; a proof of more than 1 MiB is not read.
    *
    * "Not yet" is not an error: when every calendar answers and none has anything new, the
    * result is the same proof with `complete: false` and `changed: false`. Ask again later

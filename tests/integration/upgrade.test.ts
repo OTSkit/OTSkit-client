@@ -574,7 +574,46 @@ describe('upgrade() - Integration', () => {
       ])
     })
 
-    it('asks 16 calendars at most in one call: one left out is listed once, and the call does not fail for it', async () => {
+    it.each([
+      ['its host in capitals', 'https://ALICE.btc.calendar.opentimestamps.org'],
+      ['the default port', `${ALICE}:443`],
+    ])('asks once for a calendar the proof also names with %s', async (_label, spelled) => {
+      const dtf = proofOver(0x33)
+      const twoSteps = dtf.timestamp
+        .add(new OpAppend(new Uint8Array([0xaa])))
+        .add(new OpAppend(new Uint8Array([0xbb])))
+      const oneStep = dtf.timestamp.add(new OpAppend(new Uint8Array([0xaa, 0xbb])))
+      twoSteps.addAttestation(makePending(ALICE))
+      oneStep.addAttestation(makePending(spelled))
+      const commitment = oneStep.getDigest()
+      server.use(confirmsFor(ALICE, commitment))
+      const requests = recordRequests()
+      const result = await client().upgrade(bytesOf(dtf))
+      expect(requests).toEqual([queryOf(ALICE, hexOf(commitment))])
+      // Both nodes get the answer, and the proof keeps the two spellings.
+      expect(describeProof(result.proof).attestations).toEqual([
+        `bitcoin ${BITCOIN_HEIGHT}`,
+        `bitcoin ${BITCOIN_HEIGHT}`,
+        ...[`pending ${ALICE}`, `pending ${spelled}`].sort(),
+      ])
+    })
+
+    it('asks twice when the same commitment is under two calendars: another host is another question', async () => {
+      const dtf = proofOver(0x34)
+      const twoSteps = dtf.timestamp
+        .add(new OpAppend(new Uint8Array([0xaa])))
+        .add(new OpAppend(new Uint8Array([0xbb])))
+      const oneStep = dtf.timestamp.add(new OpAppend(new Uint8Array([0xaa, 0xbb])))
+      twoSteps.addAttestation(makePending(ALICE))
+      oneStep.addAttestation(makePending(BOB))
+      const hex = hexOf(oneStep.getDigest())
+      server.use(answers(ALICE, 404), answers(BOB, 404))
+      const requests = recordRequests()
+      await client().upgrade(bytesOf(dtf))
+      expect([...requests].sort()).toEqual([queryOf(ALICE, hex), queryOf(BOB, hex)])
+    })
+
+    it('asks 16 questions at most in one call: a calendar left out is listed once, and the call does not fail for it', async () => {
       const dtf = proofOver(0x32)
       const commitments = Array.from({ length: 18 }, (_, i) => {
         const node = dtf.timestamp.add(new OpAppend(new Uint8Array([i + 1])))
@@ -597,7 +636,8 @@ describe('upgrade() - Integration', () => {
           error: {
             name: 'ValidationError',
             code: 'OTS_CLIENT_TOO_MANY_CALENDARS',
-            message: 'the proof names more than 16 calendars to ask; this one was left out',
+            message:
+              'the proof holds more than the 16 questions of one call; this calendar has one left out',
           },
         },
       ])

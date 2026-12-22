@@ -253,6 +253,19 @@ describe('stamp() — a calendar of your own', () => {
     expect(requests.map((r) => new URL(r.split(' ')[1]!).origin).sort()).toEqual([MINE, OTHER])
   })
 
+  it('upgrade asks every one of the 16 calendars a client may stamp with', async () => {
+    const sixteen = Array.from({ length: 16 }, (_, i) => `https://ots${i}.mine.example`)
+    server.use(...sixteen.flatMap(mine))
+    const client = clientWith(sixteen, {
+      upgradeCalendars: sixteen,
+      minimumSuccessfulSubmissions: 16,
+    })
+    const proof = await client.stamp(TEST_HASH)
+    const requests = recordRequests()
+    await expect(client.upgrade(proof)).resolves.toMatchObject({ complete: false, failures: [] })
+    expect(requests.map((r) => new URL(r.split(' ')[1]!).origin).sort()).toEqual(sixteen.sort())
+  })
+
   it('is sent to and counted under the URL the parser reads, whatever surrounds or capitalises it', async () => {
     const API = `${OTHER}/api`
     server.use(...mine(MINE), ...mine(API))

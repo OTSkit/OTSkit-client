@@ -9,7 +9,7 @@
  */
 import { DetachedTimestampFile, type Timestamp } from '@otskit/core'
 import { ResilientNetworkLayer } from '../network/resilience.js'
-import { CalendarClient, type UrlWhitelist } from '../network/calendar.js'
+import { CalendarClient, calendarNamed, type UrlWhitelist } from '../network/calendar.js'
 import {
   ValidationError,
   NetworkError,
@@ -20,15 +20,8 @@ import {
 } from '../errors.js'
 import { Logger, UpgradeFailure, UpgradeResult } from '../types.js'
 import { copyBytes, oversize, readProof, tooCostly } from './shared.js'
+import { MAX_QUESTIONS } from './options.js'
 import { bytesToHex } from '../utils/hex.js'
-
-/**
- * How many calendars one call asks. A proof made by `stamp` names four; the limit is what keeps
- * a proof from elsewhere from sending the client to the public calendars thousands of times.
- * ponytail: the first 16 in the order of the proof, every call; a proof with more never has
- * the rest asked. Rotate if such proofs turn out to exist.
- */
-const MAX_QUESTIONS = 16
 
 /** Failures that say why a calendar was not heard, not that it failed: they reject nothing. */
 const QUIET: ReadonlySet<unknown> = new Set([
@@ -46,13 +39,14 @@ function pendingAttestations(
   node: Timestamp
 ): Array<{ node: Timestamp; uri: string; key: string }> {
   const here = node.attestations.flatMap((att) =>
-    // The calendar as it is asked: a slash at the end of its URL does not make it another one.
+    // The calendar as it is asked: another spelling of its URL (a slash at the end, the host
+    // in capitals, the default port) does not make it another one.
     att.kind === 'pending'
       ? [
           {
             node,
             uri: att.uri,
-            key: `${att.uri.replace(/\/+$/, '')} ${bytesToHex(node.getDigest())}`,
+            key: `${calendarNamed(att.uri)} ${bytesToHex(node.getDigest())}`,
           },
         ]
       : []
@@ -129,7 +123,7 @@ export async function upgradeProofBytes(
       skip(
         uri,
         'OTS_CLIENT_TOO_MANY_CALENDARS',
-        `the proof names more than ${MAX_QUESTIONS} calendars to ask; this one was left out`
+        `the proof holds more than the ${MAX_QUESTIONS} questions of one call; this calendar has one left out`
       )
     }
   }

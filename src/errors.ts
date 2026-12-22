@@ -83,8 +83,9 @@ export type ClientErrorCode =
    */
   | 'OTS_CLIENT_CALENDAR_NOT_ALLOWED'
   /**
-   * In `failures` of `upgrade`: the proof names more calendars than one call asks (16), and this
-   * one was left out. It does not make the call fail.
+   * In `failures` of `upgrade`: the proof holds more questions than one call asks (16; a
+   * question is one calendar and one commitment), and this calendar has one left out, the same
+   * in every call. It does not make the call fail.
    */
   | 'OTS_CLIENT_TOO_MANY_CALENDARS'
   /** Nothing new came for the proof and at least one calendar failed. See `failures`. */

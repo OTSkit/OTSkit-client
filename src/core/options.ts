@@ -8,6 +8,15 @@ import { ValidationError } from '../errors.js'
 import { DEFAULT_RESILIENCE } from '../types.js'
 import type { BackoffStrategy, JitterType, Logger, ResilienceOptions } from '../types.js'
 
+/**
+ * How many questions one `upgrade` call asks (a question is one calendar and one commitment),
+ * and so how many calendars `stamp` may be given: one more and the proof it returns would name
+ * a calendar no call ever asks. A proof from elsewhere that names more has the first 16 asked,
+ * in its own order, every call: the limit is what keeps it from sending the client to the
+ * public calendars thousands of times.
+ */
+export const MAX_QUESTIONS = 16
+
 /** The longest delay a timer represents; beyond it setTimeout silently uses 1 ms. */
 const MAX_TIMER_MS = 2_147_483_647
 
@@ -240,6 +249,7 @@ export function resolveCalendars(
   if (!Array.isArray(value) || value.length === 0) {
     reject('calendars', 'a non-empty array of URLs')
   }
+  if (value.length > MAX_QUESTIONS) reject('calendars', `an array of at most ${MAX_QUESTIONS} URLs`)
   // Array.from turns a hole of a sparse array into undefined, which is rejected below.
   return Array.from(value as unknown[]).map((url, i) => baseUrl(url, `calendars[${i}]`, allowHttp))
 }

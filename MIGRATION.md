@@ -61,7 +61,8 @@ try {
   (`OTS_CLIENT_TOO_MANY_CALENDARS`) and, in a browser, a calendar that gave no answer the page
   may read (`OTS_CLIENT_ANSWER_UNREADABLE`).
 - A proof that already holds a Bitcoin attestation is returned as a copy, with no request.
-- Every pending calendar of the proof is asked, at the same time, also the ones below a node
+- Every pending calendar of the proof is asked (up to the 16 questions of a call, the first
+  16 of the proof every time), at the same time, also the ones below a node
   that already has an attestation. A proof over 1 MiB is refused
   (`ValidationError`, `OTS_CLIENT_PROOF_TOO_LARGE`), and so is one that would take more work
   to read than a read may (`OTS_CLIENT_PROOF_TOO_COSTLY`).
@@ -155,6 +156,8 @@ export const client = new OpenTimestampsClient({
   `.ots` with what did arrive. Keep it: stamping again gives a later date.
   `StampError.successfulSubmissions[].proof` is gone (it was never set), and both lists of the
   error are read-only.
+- `calendars` takes 16 URLs at most: one `upgrade` call asks 16 questions, and a calendar
+  past them would never be asked. A longer list is rejected when the client is built.
 - A URL given in `calendars`, `upgradeCalendars` or `esploraUrl` is kept as the URL parser
   writes it: `HTTPS://Cal.Example:443 ` is `https://cal.example/`. That is the name in
   `StampError.successfulSubmissions[].calendar`, `failedSubmissions[].calendar` and the logs,

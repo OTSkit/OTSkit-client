@@ -85,8 +85,9 @@ type ClientErrorCode =
  */
  | 'OTS_CLIENT_CALENDAR_NOT_ALLOWED'
 /**
- * In `failures` of `upgrade`: the proof names more calendars than one call asks (16), and this
- * one was left out. It does not make the call fail.
+ * In `failures` of `upgrade`: the proof holds more questions than one call asks (16; a
+ * question is one calendar and one commitment), and this calendar has one left out, the same
+ * in every call. It does not make the call fail.
  */
  | 'OTS_CLIENT_TOO_MANY_CALENDARS'
 /** Nothing new came for the proof and at least one calendar failed. See `failures`. */
@@ -309,8 +310,9 @@ interface ResilienceInput {
 /** Client configuration options */
 interface ClientOptions {
     /**
-     * Where `stamp` submits digests: https base URLs with no credentials, query or fragment.
-     * Defaults to the public aggregators (DEFAULT_CALENDARS).
+     * Where `stamp` submits digests: https base URLs with no credentials, query or fragment,
+     * 16 at most (what one `upgrade` call asks). Defaults to the public aggregators
+     * (DEFAULT_CALENDARS).
      */
     calendars?: readonly string[];
     /**
@@ -580,7 +582,8 @@ declare class OpenTimestampsClient {
     /**
      * Ask, once and at the same time, the calendars a proof without Bitcoin names for what they
      * have, and merge it. One call asks 16 questions at most (a question is one calendar and one
-     * commitment, asked once); a proof of more than 1 MiB is not read.
+     * commitment, asked once, however the proof spells the calendar's URL), the first 16 of the
+     * proof in every call; a proof of more than 1 MiB is not read.
      *
      * "Not yet" is not an error: when every calendar answers and none has anything new, the
      * result is the same proof with `complete: false` and `changed: false`. Ask again later

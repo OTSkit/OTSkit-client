@@ -166,7 +166,7 @@ try {
 - `complete` says the proof holds a Bitcoin attestation. Nothing was checked against the chain: only `verify()` does that. A proof that is already complete is returned as it is, with no request.
 - `askPending: true` asks the calendars of a proof that already holds a Bitcoin attestation. It is for a proof that `verify()` found `invalid` with `OTS_CLIENT_ATTESTATION_MISMATCH` and that still names a calendar: the calendar may hold the attestation that does verify. `await client.upgrade(proof, { askPending: true })` runs the usual round, with the same errors (`OTS_CLIENT_NO_CALENDAR_TO_ASK` when the proof names none), and `complete` still says only that there is a Bitcoin attestation: verify what it returns.
 - `changed` says this round added something. Save the proof then; it can be `true` without `complete`.
-- `failures` lists calendars that failed or were not asked, in a round that did not reject. It can hold entries when nothing went wrong: a calendar outside the client's list (`OTS_CLIENT_CALENDAR_NOT_ALLOWED`) or one past the limit of a call (`OTS_CLIENT_TOO_MANY_CALENDARS`).
+- `failures` lists calendars that failed or were not asked, in a round that did not reject. It can hold entries when nothing went wrong: a calendar outside the client's list (`OTS_CLIENT_CALENDAR_NOT_ALLOWED`) or one past the limit of a call (`OTS_CLIENT_TOO_MANY_CALENDARS`). The limit takes the first 16 questions of the proof in every call, so calling again does not reach the ones left out. That is why `calendars` takes 16 at most.
 
 The calendars asked are the ones the proof names, not the ones in `calendars`. A proof may send the client to the public calendars and to those listed in `upgradeCalendars`, nowhere else: a calendar of your own goes in both options, or `stamp()` does not count it.
 
@@ -374,7 +374,7 @@ export const client = new OpenTimestampsClient({
 
 ### Which servers the client connects to
 
-`calendars`, `upgradeCalendars` and `esploraUrl` are base URLs: `https`, with no credentials, query or fragment (a path such as `/api` is kept). Anything else is rejected when the client is built. The client keeps each as the URL parser writes it (`HTTPS://Cal.Example ` is `https://cal.example/`), and that is the name errors and logs give it.
+`calendars`, `upgradeCalendars` and `esploraUrl` are base URLs: `https`, with no credentials, query or fragment (a path such as `/api` is kept). Anything else is rejected when the client is built, and so is a `calendars` of more than 16. The client keeps each as the URL parser writes it (`HTTPS://Cal.Example ` is `https://cal.example/`), and that is the name errors and logs give it.
 
 In Node, a connection is only opened to a public address. Private, loopback, link-local and otherwise reserved addresses ([IANA special-purpose registries](https://www.iana.org/assignments/iana-ipv4-special-registry/)) are refused, whether the URL carries the address or a name that resolves to it. The check is made on the address each connection is opened to, so a name that changes after being checked gains nothing (DNS rebinding), and redirects are never followed. A refused server fails with `NetworkError` `OTS_CLIENT_ADDRESS_REFUSED` and nothing is sent to it; in `stamp()` it is one failed calendar among the others.
 
