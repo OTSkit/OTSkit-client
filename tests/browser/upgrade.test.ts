@@ -121,28 +121,26 @@ describe('OpenTimestampsBrowserClient.upgrade()', () => {
   })
 })
 
-describe('OpenTimestampsBrowserClient.upgrade() — answers the browser keeps from the page', () => {
+describe('OpenTimestampsBrowserClient.upgrade() — calendars a page gets no readable answer from', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   /**
-   * A page's fetch: `answers` says, per calendar, what its GET does. `'hidden'` is a server that
-   * answers without CORS permission: the request is rejected and the blind probe comes back opaque.
+   * A page's fetch: `answers` says, per calendar, what its GET does. `'unreadable'` is what a page
+   * sees of a calendar that is down and of one that answered without CORS permission: a rejection.
    */
-  function pageFetch(answers: Record<string, 'hidden' | 'down' | Response>) {
-    const double = vi.fn((url: string, init: RequestInit) => {
+  function pageFetch(answers: Record<string, 'unreadable' | Response>) {
+    const double = vi.fn((url: string, _init: RequestInit) => {
       const answer = answers[new URL(url).origin]!
-      if (answer instanceof Response) return Promise.resolve(answer.clone())
-      if (answer === 'hidden' && init.mode === 'no-cors') {
-        return Promise.resolve({ type: 'opaque', status: 0 } as Response)
-      }
-      return Promise.reject(new TypeError('Failed to fetch'))
+      return answer instanceof Response
+        ? Promise.resolve(answer.clone())
+        : Promise.reject(new TypeError('Failed to fetch'))
     })
     vi.stubGlobal('fetch', double)
     return double
   }
 
-  it('resolves "nothing yet" when every calendar answered unreadably, and says which ones', async () => {
-    const fetch = pageFetch({ [ALICE]: 'hidden', [BOB]: 'hidden' })
+  it('resolves "nothing yet" when no calendar gave a readable answer, and says which ones', async () => {
+    const fetch = pageFetch({ [ALICE]: 'unreadable', [BOB]: 'unreadable' })
     const result = await new OpenTimestampsBrowserClient().upgrade(
       new Uint8Array(FAKE_INCOMPLETE_OTS)
     )
@@ -155,12 +153,13 @@ describe('OpenTimestampsBrowserClient.upgrade() — answers the browser keeps fr
         { calendar: BOB, error: { code: 'OTS_CLIENT_ANSWER_UNREADABLE' } },
       ],
     })
-    // One request and one probe per calendar: an unreadable answer is not retried.
-    expect(fetch).toHaveBeenCalledTimes(4)
+    // One request per calendar: no retry, and no second request to tell down from unreadable.
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls.map(([, init]) => init.mode)).toEqual([undefined, undefined])
   })
 
-  it('still rejects when a calendar really failed next to an unreadable one', async () => {
-    pageFetch({ [ALICE]: 'hidden', [BOB]: 'down' })
+  it('still rejects when a calendar answered with an error next to an unreadable one', async () => {
+    pageFetch({ [ALICE]: 'unreadable', [BOB]: new Response(null, { status: 500 }) })
     const error: unknown = await new OpenTimestampsBrowserClient()
       .upgrade(new Uint8Array(FAKE_INCOMPLETE_OTS))
       .catch((e: unknown) => e)
@@ -168,14 +167,14 @@ describe('OpenTimestampsBrowserClient.upgrade() — answers the browser keeps fr
       code: 'OTS_CLIENT_UPGRADE_FAILED',
       failures: [
         { calendar: ALICE, error: { code: 'OTS_CLIENT_ANSWER_UNREADABLE' } },
-        { calendar: BOB, error: { code: 'OTS_CLIENT_NETWORK_ERROR' } },
+        { calendar: BOB, error: { code: 'OTS_CLIENT_HTTP_ERROR' } },
       ],
     })
   })
 
   it('completes with the calendar that confirmed and lists the one it could not read', async () => {
     const confirmed = bitcoinResponseFor(INCOMPLETE_COMMITMENT, BITCOIN_HEIGHT)
-    pageFetch({ [ALICE]: 'hidden', [BOB]: new Response(new Uint8Array(confirmed)) })
+    pageFetch({ [ALICE]: 'unreadable', [BOB]: new Response(new Uint8Array(confirmed)) })
     const result = await new OpenTimestampsBrowserClient().upgrade(
       new Uint8Array(FAKE_INCOMPLETE_OTS)
     )

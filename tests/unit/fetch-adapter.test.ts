@@ -314,7 +314,10 @@ describe('executeRequest — bounded body', () => {
 describe('executeRequest — failures become NetworkError', () => {
   const failing = async (thrown: unknown) => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(thrown))
-    return executeRequest({ url: URL, method: 'GET' }, 10).catch((e: unknown) => e)
+    // A POST: what a rejected GET means is in the next block.
+    return executeRequest({ url: URL, method: 'POST', body: new Uint8Array([1]) }, 10).catch(
+      (e: unknown) => e
+    )
   }
 
   it('a failure whose text says "timeout" or whose name is AbortError is still a network failure', async () => {
@@ -376,89 +379,54 @@ describe('executeRequest — failures become NetworkError', () => {
   })
 })
 
-describe('executeRequest — an answer a browser keeps from the page', () => {
-  // What a browser hands a `no-cors` request the server answered: no status, no body.
-  const opaque = { type: 'opaque', status: 0 } as Response
+describe('executeRequest — a GET that fetch rejects', () => {
   const blocked = new TypeError('Failed to fetch')
 
-  it('a GET the browser rejected and a blind probe got answered is an unreadable answer, not a dead server', async () => {
-    const fetch = stubFetch((_url, init) =>
-      init.mode === 'no-cors' ? Promise.resolve(opaque) : Promise.reject(blocked)
+  it('is an answer the page could not read, down or without CORS permission, and is asked once', async () => {
+    const fetch = stubFetch(() => Promise.reject(blocked))
+    const error: unknown = await executeRequest({ url: URL, method: 'GET' }, 10).catch(
+      (e: unknown) => e
     )
-    const error: unknown = await executeRequest(
-      { url: URL, method: 'GET', headers: { Accept: 'application/x-test' } },
-      10
-    ).catch((e: unknown) => e)
 
     expect(error).toBeInstanceOf(NetworkError)
     expect(error).toMatchObject({
       code: 'OTS_CLIENT_ANSWER_UNREADABLE',
       message:
-        'calendar.example.com answered, but the browser did not let this page read the answer (no CORS permission)',
+        'calendar.example.com gave no answer this page could read: it is down, or it answered without CORS permission',
       retryable: false,
       cause: blocked,
     })
-    expect(fetch.mock.calls.map(([url, init]) => [url, init.mode])).toEqual([
-      [URL, undefined],
-      [URL, 'no-cors'],
-    ])
+    // No second request to find out which: a request without CORS would follow a redirect.
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls[0]![1]).toMatchObject({ redirect: 'manual' })
+    expect(fetch.mock.calls[0]![1]).not.toHaveProperty('mode')
   })
 
-  it('a probe that is rejected too leaves a network failure that may pass on another attempt', async () => {
-    const fetch = stubFetch(() => Promise.reject(blocked))
+  it('an abort ends the call as an abort, not as an unreadable answer', async () => {
+    const reason = new Error('caller gave up')
+    stubFetch(() => Promise.reject(blocked))
+    const error: unknown = await executeRequest(
+      { url: URL, method: 'GET', signal: AbortSignal.abort(reason) },
+      10
+    ).catch((e: unknown) => e)
+    expect(error).toMatchObject({ code: 'OTS_CLIENT_ABORTED', cause: reason })
+  })
+
+  it('an answer that arrived and broke while it was read is a network failure that may pass again', async () => {
+    const broken = new Error('connection reset')
+    const body = new ReadableStream<Uint8Array>({
+      pull: (controller) => controller.error(broken),
+    })
+    stubFetch(() => Promise.resolve(new Response(body)))
     const error: unknown = await executeRequest({ url: URL, method: 'GET' }, 10).catch(
       (e: unknown) => e
     )
     expect(error).toMatchObject({
       code: 'OTS_CLIENT_NETWORK_ERROR',
+      message: 'Network request failed: connection reset',
       retryable: true,
-      cause: blocked,
+      cause: broken,
     })
-    expect(fetch).toHaveBeenCalledTimes(2)
-  })
-
-  it('outside a browser the probe gets a readable answer, which proves nothing about the first failure', async () => {
-    stubFetch((_url, init) =>
-      init.mode === 'no-cors' ? Promise.resolve(new Response('late')) : Promise.reject(blocked)
-    )
-    const error: unknown = await executeRequest({ url: URL, method: 'GET' }, 10).catch(
-      (e: unknown) => e
-    )
-    expect(error).toMatchObject({ code: 'OTS_CLIENT_NETWORK_ERROR', retryable: true })
-  })
-
-  it('a POST is never sent twice to find out: the server would take the content again', async () => {
-    const fetch = stubFetch(() => Promise.reject(blocked))
-    const error: unknown = await executeRequest(
-      { url: URL, method: 'POST', body: new Uint8Array([1]) },
-      10
-    ).catch((e: unknown) => e)
-    expect(error).toMatchObject({ code: 'OTS_CLIENT_NETWORK_ERROR' })
-    expect(fetch).toHaveBeenCalledTimes(1)
-  })
-
-  it('the probe carries the signal of the request, and an abort during it ends the call as an abort', async () => {
-    const controller = new AbortController()
-    const reason = new Error('caller gave up')
-    const fetch = stubFetch((_url, init) => {
-      if (init.mode !== 'no-cors') return Promise.reject(blocked)
-      controller.abort(reason)
-      return Promise.reject(new DOMException('aborted', 'AbortError'))
-    })
-    const error: unknown = await executeRequest(
-      { url: URL, method: 'GET', signal: controller.signal },
-      10
-    ).catch((e: unknown) => e)
-    expect(error).toMatchObject({ code: 'OTS_CLIENT_ABORTED', cause: reason })
-    expect(fetch.mock.calls[1]![1].signal).toBe(controller.signal)
-  })
-
-  it('an abort does not start a probe', async () => {
-    const fetch = stubFetch(() => Promise.reject(blocked))
-    await executeRequest({ url: URL, method: 'GET', signal: AbortSignal.abort() }, 10).catch(
-      () => undefined
-    )
-    expect(fetch).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -1,7 +1,7 @@
 /**
  * Runs the fetch transport and the file hashing in a real browser (Chrome, headless), against a
  * page and a calendar double on two local origins. No outside network. What only a browser does:
- * keep from the page an answer that has no CORS permission.
+ * keep from the page an answer that has no CORS permission, redirects included.
  *
  * Chrome is taken from CHROME_PATH, or from where macOS and the GitHub runners have it.
  */
@@ -47,6 +47,14 @@ const answers = {
   '/not-yet': [404, {}, 'Pending'],
   '/broken': [500, {}, 'oops'],
 }
+// Where the calendar redirects to. Nothing may ever arrive here.
+let followed = 0
+const elsewhere = await listen((_request, response) => {
+  followed++
+  response.end()
+})
+answers['/moved'] = [302, { Location: `${elsewhere.origin}/landed` }, '']
+
 const calendar = await listen((request, response) => {
   const [status, headers, body] = answers[request.url] ?? [418, {}, '']
   response.writeHead(status, headers).end(body)
@@ -97,16 +105,18 @@ try {
   assert.deepEqual(seen, {
     readable200: { status: 200, bytes: [1, 2, 3] },
     readable404: { status: 404, bytes: [] },
-    // The server answered; the browser kept it. Not a dead server, and not worth another try.
+    // An answer the browser kept and no answer at all look the same to a page.
     hidden404: unreadable,
     hidden500: unreadable,
-    nobodyThere: { code: 'OTS_CLIENT_NETWORK_ERROR', retryable: true },
+    hiddenRedirect: unreadable,
+    nobodyThere: unreadable,
     hashBytes: abc,
     hashSmallFile: abc,
     hashLargeFile: createHash('sha256')
       .update(Buffer.alloc(513 * 1024 * 1024, 7))
       .digest('hex'),
   })
+  assert.equal(followed, 0, 'a request reached the server the calendar redirected to')
   log('The fetch transport and the file hashing work in a real browser')
 } catch (error) {
   failed = true
@@ -116,6 +126,7 @@ try {
   browser.kill()
   page.server.close()
   calendar.server.close()
+  elsewhere.server.close()
   await new Promise((resolve) => browser.once('exit', resolve))
   rmSync(profile, { recursive: true, force: true, maxRetries: 5 })
 }

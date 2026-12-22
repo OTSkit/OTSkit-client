@@ -145,41 +145,46 @@ export function redirectRefused(
   })
 }
 
-/**
- * A browser rejects a request the same way when the server is down and when the server answered
- * without CORS permission. Asked again with `no-cors`, an answer comes back as an opaque response
- * (Fetch: status 0, no body) and a dead server still rejects. Only a GET is asked twice. Outside a
- * browser there is no opaque response, so this is always false.
- */
-async function answersBlind(request: FetchRequest): Promise<boolean> {
-  try {
-    const probe = await globalThis.fetch(request.url, {
-      mode: 'no-cors',
-      ...(request.signal !== undefined ? { signal: request.signal } : {}),
-    })
-    return probe.type === 'opaque'
-  } catch {
-    return false
-  }
+/** No answer came, so nothing says the same request would fail again. */
+function networkFailure(error: unknown): NetworkError {
+  const detail = error instanceof Error ? error.message : String(error)
+  return new NetworkError(`Network request failed: ${detail}`, { cause: error, retryable: true })
 }
 
 /**
  * Executes an HTTP request and returns the response. Only the body of a success is read, up to
  * `maxBytes`; the body of any other status is discarded unread.
+ *
+ * A browser rejects a request the same way when the server is down and when the server answered
+ * without CORS permission, which is how the public calendars say "not yet" to a page. Nothing
+ * tells the two apart without following redirects (Fetch: a `no-cors` request whose redirect
+ * mode is not "follow" is a network error), so a rejected GET is one outcome, not asked again.
  */
 export async function executeRequest(
   request: FetchRequest,
   maxBytes: number
 ): Promise<FetchResponse> {
+  let response: Response
   try {
-    const response = await globalThis.fetch(request.url, {
+    response = await globalThis.fetch(request.url, {
       method: request.method,
       headers: { ...request.headers },
       ...(request.body !== undefined ? { body: request.body as Uint8Array<ArrayBuffer> } : {}),
       ...(request.signal !== undefined ? { signal: request.signal } : {}),
       redirect: 'manual',
     })
+  } catch (error) {
+    if (error instanceof NetworkError) throw error
+    // Whoever aborted the signal says why the request ended; what fetch threw is that reason.
+    if (request.signal?.aborted) throw interruption(request.signal)
+    if (request.method !== 'GET') throw networkFailure(error)
+    throw new NetworkError(
+      `${new URL(request.url).host} gave no answer this page could read: it is down, or it answered without CORS permission`,
+      { code: 'OTS_CLIENT_ANSWER_UNREADABLE', cause: error, retryable: false }
+    )
+  }
 
+  try {
     if (response.type === 'opaqueredirect' || REDIRECT_STATUSES.has(response.status)) {
       await response.body?.cancel()
       throw redirectRefused(request.url, response.status, response.headers.get('location'))
@@ -200,19 +205,8 @@ export async function executeRequest(
     }
   } catch (error) {
     if (error instanceof NetworkError) throw error
-    // Whoever aborted the signal says why the request ended; what fetch threw is that reason.
     if (request.signal?.aborted) throw interruption(request.signal)
-    const answered = request.method === 'GET' && (await answersBlind(request))
-    if (request.signal?.aborted) throw interruption(request.signal)
-    if (answered) {
-      throw new NetworkError(
-        `${new URL(request.url).host} answered, but the browser did not let this page read the answer (no CORS permission)`,
-        { code: 'OTS_CLIENT_ANSWER_UNREADABLE', cause: error, retryable: false }
-      )
-    }
-    const detail = error instanceof Error ? error.message : String(error)
-    // No answer came, so nothing says the same request would fail again.
-    throw new NetworkError(`Network request failed: ${detail}`, { cause: error, retryable: true })
+    throw networkFailure(error)
   }
 }
 

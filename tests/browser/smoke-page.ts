@@ -48,6 +48,7 @@ async function run(): Promise<unknown> {
     readable404: await get(`${calendar}/not-yet-with-cors`),
     hidden404: await get(`${calendar}/not-yet`),
     hidden500: await get(`${calendar}/broken`),
+    hiddenRedirect: await get(`${calendar}/moved`),
     nobodyThere: await get(`${closed}/not-yet`),
     hashBytes: bytesToHex(await hashBytes(new TextEncoder().encode('abc'))),
     hashSmallFile: bytesToHex(await hashBlob(new Blob(['abc']))),

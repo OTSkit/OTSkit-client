@@ -35,8 +35,9 @@ type ClientErrorCode =
  */
  | 'OTS_CLIENT_ADDRESS_REFUSED'
 /**
- * Browser only: the server answered, but without CORS permission, so the page cannot read the
- * status or the body. A public calendar answers so while a timestamp is not confirmed yet.
+ * Browser only: a GET gave no answer the page may read. The server is down, or it answered
+ * without CORS permission, as a public calendar does while a timestamp is not confirmed yet;
+ * a browser does not let a page tell the two apart.
  */
  | 'OTS_CLIENT_ANSWER_UNREADABLE'
 /** The caller's signal aborted the call. `cause` is the reason the signal gave. */
@@ -326,10 +327,10 @@ declare class OpenTimestampsBrowserClient {
      * whether the round added anything (`changed`) and the calendars that failed (`failures`).
      * "Not yet" is `complete: false, changed: false`, the normal state until Bitcoin mines the
      * commitment (typically an hour or more after stamping). The public calendars say "not yet"
-     * without CORS permission, so a page cannot read it: such a calendar is listed in `failures`
-     * with `OTS_CLIENT_ANSWER_UNREADABLE` and the round still resolves. Throws UpgradeError when
-     * nothing new came and a calendar failed any other way, or when the proof names no calendar
-     * that may be asked.
+     * without CORS permission, so a page cannot read it, nor tell it from a calendar that is down:
+     * such a calendar is listed in `failures` with `OTS_CLIENT_ANSWER_UNREADABLE` and the round
+     * still resolves. Throws UpgradeError when nothing new came and a calendar failed any other
+     * way, or when the proof names no calendar that may be asked.
      * `options.signal` cancels the round: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`).
      * A proof that already holds a Bitcoin attestation is returned with no request, unless
      * `options.askPending` is true: then its pending calendars are asked all the same.

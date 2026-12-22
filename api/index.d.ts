@@ -38,8 +38,9 @@ type ClientErrorCode =
  */
  | 'OTS_CLIENT_ADDRESS_REFUSED'
 /**
- * Browser only: the server answered, but without CORS permission, so the page cannot read the
- * status or the body. A public calendar answers so while a timestamp is not confirmed yet.
+ * Browser only: a GET gave no answer the page may read. The server is down, or it answered
+ * without CORS permission, as a public calendar does while a timestamp is not confirmed yet;
+ * a browser does not let a page tell the two apart.
  */
  | 'OTS_CLIENT_ANSWER_UNREADABLE'
 /** The caller's signal aborted the call. `cause` is the reason the signal gave. */

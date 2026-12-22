@@ -197,7 +197,7 @@ export async function upgradeProofBytes(
   // A merge only ever adds, and what it adds takes bytes: longer means changed.
   const changed = after.length !== before.length
   // A calendar that could not be heard may be the one that knows: without anything new, the
-  // round says nothing about the proof. An answer the browser kept from the page is listed but
+  // round says nothing about the proof. A GET a page got no readable answer to is listed but
   // does not reject: it is how a public calendar says "not yet" to a page.
   if (!changed && failures.some((failure) => !isQuiet(failure.error))) {
     throw new UpgradeError(

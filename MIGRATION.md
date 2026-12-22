@@ -58,8 +58,8 @@ try {
   chain: only `verify()` does that.
 - `failures` can hold entries in a round that went well: a calendar the proof names outside
   the client's list (`OTS_CLIENT_CALENDAR_NOT_ALLOWED`), one past the 16 questions of a call
-  (`OTS_CLIENT_TOO_MANY_CALENDARS`) and, in a browser, a calendar whose answer the page may
-  not read (`OTS_CLIENT_ANSWER_UNREADABLE`).
+  (`OTS_CLIENT_TOO_MANY_CALENDARS`) and, in a browser, a calendar that gave no answer the page
+  may read (`OTS_CLIENT_ANSWER_UNREADABLE`).
 - A proof that already holds a Bitcoin attestation is returned as a copy, with no request.
 - Every pending calendar of the proof is asked, at the same time, also the ones below a node
   that already has an attestation. A proof over 1 MiB is refused
@@ -235,9 +235,9 @@ for (const { msg, attestation } of file.timestamp.allAttestations()) {
 - `stamp` and `upgrade` take `{ signal }`; `upgrade` also takes `askPending`.
 - The entry now exports the error classes a page can receive, `ClientErrorCode` and the
   result types.
-- The public calendars answer "not yet" without CORS permission, so a page cannot read it.
-  Such a calendar is in `failures` with `OTS_CLIENT_ANSWER_UNREADABLE` and the round still
-  resolves with `complete: false`.
+- The public calendars answer "not yet" without CORS permission, so a page cannot read it,
+  nor tell it from a calendar that is down. Such a calendar is in `failures` with
+  `OTS_CLIENT_ANSWER_UNREADABLE` and the round still resolves with `complete: false`.
 - `hashBlob` takes a file of any size, and `hashBytes` works on a page without Web Crypto
   (plain `http://`).
 
