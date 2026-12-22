@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { resolveResilience } from '../../src/core/options.js'
+import { baseUrl, resolveResilience } from '../../src/core/options.js'
 import { ResilientNetworkLayer } from '../../src/network/resilience.js'
 import { ValidationError } from '../../src/errors.js'
 import { DEFAULT_RESILIENCE } from '../../src/types.js'
@@ -217,6 +217,19 @@ describe('client options', () => {
         'calendars[1] must be an http(s) URL without credentials, query or fragment'
       )
     )
+  })
+
+  it.each([
+    ['a space after the host', 'https://a.example.com ', 'https://a.example.com/'],
+    ['a control character after the host', 'https://a.example.com\u0001', 'https://a.example.com/'],
+    ['a space before the scheme', ' https://a.example.com/api', 'https://a.example.com/api'],
+    ['a line break at the end', 'https://a.example.com/api\n', 'https://a.example.com/api'],
+    ['a space after the path', 'https://a.example.com/api ', 'https://a.example.com/api'],
+    ['capitals in scheme and host', 'HTTPS://A.Example.COM/Api', 'https://a.example.com/Api'],
+    ['the default port', 'https://a.example.com:443/api/', 'https://a.example.com/api/'],
+    ['a single slash after the scheme', 'https:/a.example.com', 'https://a.example.com/'],
+  ])('a base URL with %s is kept as the parser reads it', (_label, written, kept) => {
+    expect(baseUrl(written, 'calendars[0]', false)).toBe(kept)
   })
 
   it('a rejected URL is not quoted: it may carry a password', () => {

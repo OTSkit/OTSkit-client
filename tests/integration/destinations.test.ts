@@ -85,7 +85,10 @@ describe('a destination that is not public is refused before any connection', ()
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(StampError)
     const { failedSubmissions } = error as StampError
-    expect(failedSubmissions.map((f) => f.calendar)).toEqual(calendars)
+    // Each is named as the URL parser writes it: 0x7f.1 is listed as 127.0.0.1.
+    expect(failedSubmissions.map((f) => f.calendar)).toEqual(
+      calendars.map((url) => new URL(url).href)
+    )
     notPublic().forEach(([, , message], i) => {
       expect(failedSubmissions[i]!.error).toMatchObject(REFUSED)
       expect(failedSubmissions[i]!.error.message).toContain(message)

@@ -341,6 +341,15 @@ describe('EsploraClient — base URL validation', () => {
   ])('rejects %s: credentials, query and fragment have no place in a base URL', (url) => {
     expect(() => new EsploraClient({ url })).toThrow(ValidationError)
   })
+  it.each([
+    ['a space after the host', 'https://explorer.example ', 'https://explorer.example'],
+    ['a space after the path', 'https://explorer.example/api ', 'https://explorer.example/api'],
+  ])('asks under the URL the parser reads when it is written with %s', async (_l, url, base) => {
+    server.use(http.get(`${base}/block-height/${HEIGHT}`, () => HttpResponse.text(BLOCKHASH)))
+    const requests = recordRequests()
+    await expect(esploraOver(newLayer(), { url }).blockHash(HEIGHT)).resolves.toBe(BLOCKHASH)
+    expect(requests).toEqual([`GET ${base}/block-height/${HEIGHT}`])
+  })
   it('takes plain http only for an explorer allowed to be private', () => {
     expect(() => new EsploraClient({ url: 'http://localhost:3002' })).toThrow(
       'url must be an https URL: plain http is only taken for a destination allowed to be private'

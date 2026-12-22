@@ -374,7 +374,7 @@ export const client = new OpenTimestampsClient({
 
 ### Which servers the client connects to
 
-`calendars`, `upgradeCalendars` and `esploraUrl` are base URLs: `https`, with no credentials, query or fragment (a path such as `/api` is kept). Anything else is rejected when the client is built.
+`calendars`, `upgradeCalendars` and `esploraUrl` are base URLs: `https`, with no credentials, query or fragment (a path such as `/api` is kept). Anything else is rejected when the client is built. The client keeps each as the URL parser writes it (`HTTPS://Cal.Example ` is `https://cal.example/`), and that is the name errors and logs give it.
 
 In Node, a connection is only opened to a public address. Private, loopback, link-local and otherwise reserved addresses ([IANA special-purpose registries](https://www.iana.org/assignments/iana-ipv4-special-registry/)) are refused, whether the URL carries the address or a name that resolves to it. The check is made on the address each connection is opened to, so a name that changes after being checked gains nothing (DNS rebinding), and redirects are never followed. A refused server fails with `NetworkError` `OTS_CLIENT_ADDRESS_REFUSED` and nothing is sent to it; in `stamp()` it is one failed calendar among the others.
 

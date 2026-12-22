@@ -155,6 +155,11 @@ export const client = new OpenTimestampsClient({
   `.ots` with what did arrive. Keep it: stamping again gives a later date.
   `StampError.successfulSubmissions[].proof` is gone (it was never set), and both lists of the
   error are read-only.
+- A URL given in `calendars`, `upgradeCalendars` or `esploraUrl` is kept as the URL parser
+  writes it: `HTTPS://Cal.Example:443 ` is `https://cal.example/`. That is the name in
+  `StampError.successfulSubmissions[].calendar`, `failedSubmissions[].calendar` and the logs,
+  so `https://cal.example` shows with its final `/`. A space after the host used to be
+  accepted and then fail every request.
 - `stamp` no longer stops before sending when one calendar URL is refused: that calendar is
   one failed submission among the others.
 

@@ -198,6 +198,8 @@ export function checkSignal(value: unknown, path = 'signal'): AbortSignal | unde
  * A base URL the client sends requests under: http(s), with no credentials, query or fragment
  * (a path such as /api is kept). Plain http is only taken when private addresses are allowed
  * for that destination. The rejected value is never quoted: it may carry a password.
+ * Returns the URL as the parser writes it (lower-case scheme and host, no default port, a root
+ * path of "/"), so what was checked here is what every request and every comparison uses.
  */
 export function baseUrl(value: unknown, path: string, allowHttp: boolean): string {
   let parsed: URL | undefined
@@ -219,7 +221,9 @@ export function baseUrl(value: unknown, path: string, allowHttp: boolean): strin
   if (parsed.protocol === 'http:' && !allowHttp) {
     reject(path, 'an https URL: plain http is only taken for a destination allowed to be private')
   }
-  return value as string
+  // The URL as the parser read it, never the text it was read from: the parser drops spaces and
+  // control characters at the ends, and whoever joins a path to the text puts them back inside.
+  return parsed.href
 }
 
 /**

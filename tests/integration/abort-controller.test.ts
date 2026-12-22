@@ -165,7 +165,8 @@ describe('stamp() cancellation', () => {
     expect(error).toBeInstanceOf(StampError)
     expect((error as StampError).failedSubmissions).toMatchObject([
       {
-        calendar: url,
+        // A configured calendar is named as the URL parser writes it.
+        calendar: `${url}/`,
         error: {
           name: 'TimeoutError',
           code: 'OTS_CLIENT_TIMEOUT',

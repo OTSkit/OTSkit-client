@@ -137,8 +137,13 @@ describe('stamp() - Integration', () => {
     expect(error).toBeInstanceOf(StampError)
     const stampError = error as StampError
     expect(stampError.message).toBe('Insufficient successful submissions (1/2 required)')
-    expect(stampError.successfulSubmissions).toEqual([{ calendar: CATALLAXY }])
-    expect(stampError.failedSubmissions.map((f) => f.calendar)).toEqual([ALICE, BOB, FINNEY])
+    // A configured calendar is named as the URL parser writes it: with the root path.
+    expect(stampError.successfulSubmissions).toEqual([{ calendar: `${CATALLAXY}/` }])
+    expect(stampError.failedSubmissions.map((f) => f.calendar)).toEqual([
+      `${ALICE}/`,
+      `${BOB}/`,
+      `${FINNEY}/`,
+    ])
     for (const { error: cause } of stampError.failedSubmissions) {
       expect(cause).toBeInstanceOf(NetworkError)
       expect(cause).toMatchObject({ status: 503 })
@@ -246,6 +251,18 @@ describe('stamp() — a calendar of your own', () => {
     const requests = recordRequests()
     await expect(client.upgrade(proof)).resolves.toMatchObject({ complete: false, failures: [] })
     expect(requests.map((r) => new URL(r.split(' ')[1]!).origin).sort()).toEqual([MINE, OTHER])
+  })
+
+  it('is sent to and counted under the URL the parser reads, whatever surrounds or capitalises it', async () => {
+    const API = `${OTHER}/api`
+    server.use(...mine(MINE), ...mine(API))
+    // A space after the host used to end up inside it once the path was joined; capitals in the
+    // scheme used to leave the calendar out of the list of upgrade without a word.
+    const written = [`${MINE} `, `${API.replace('https', 'HTTPS')} \n`]
+    const requests = recordRequests()
+    const proof = await clientWith(written, { upgradeCalendars: written }).stamp(TEST_HASH)
+    expect(requests.sort()).toEqual([`POST ${MINE}/digest`, `POST ${API}/digest`])
+    expect(describeProof(proof).attestations.sort()).toEqual([`pending ${MINE}`, `pending ${API}`])
   })
 
   it('does not count when only calendars lists it; what arrived completes with a client that does', async () => {
