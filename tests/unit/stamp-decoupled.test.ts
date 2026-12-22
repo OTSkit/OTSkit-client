@@ -201,6 +201,79 @@ describe('orchestrateStamp — what the threshold counts (2)', () => {
     })
   })
 
+  it('three spellings of one calendar in the answers are one calendar', async () => {
+    const spellings = [A, 'HTTPS://A.example/', 'https://a.example:443//']
+    const net = layer(
+      {},
+      {
+        [A]: (c) => pendingResponseFor(c, spellings[0]!),
+        [B]: (c) => pendingResponseFor(c, spellings[1]!),
+        [C]: (c) => pendingResponseFor(c, spellings[2]!),
+      }
+    )
+    const error = await stamp([A, B, C], net, 3).catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      message: 'Insufficient distinct calendars (1/3 required): 3 answers name 1 calendar',
+      successfulSubmissions: [{ calendar: A }, { calendar: B }, { calendar: C }],
+    })
+    // The proof keeps each name as the calendar wrote it.
+    expect(describeProof((error as StampError).partialProof!).attestations.sort()).toEqual(
+      spellings.map((uri) => `pending ${uri}`).sort()
+    )
+  })
+
+  it('three spellings of one destination whose answers name no calendar are one calendar', async () => {
+    const spellings = [A, 'https://A.example/', 'https://a.example:443']
+    const net = layer(
+      {},
+      Object.fromEntries(
+        spellings.map((url, i) => [url, (c: Uint8Array) => bitcoinResponseFor(c, 5 + i)])
+      )
+    )
+    await expect(stamp(spellings, net, 2)).rejects.toMatchObject({
+      message: 'Insufficient distinct calendars (1/2 required): 3 answers name 1 calendar',
+    })
+  })
+
+  it('a calendar named by one answer and standing for another is one calendar', async () => {
+    const net = layer({}, { 'https://A.example/': (c) => bitcoinResponseFor(c, 5) })
+    await expect(stamp([A, 'https://A.example/'], net, 2)).rejects.toMatchObject({
+      message: 'Insufficient distinct calendars (1/2 required): 2 answers name 1 calendar',
+    })
+  })
+
+  it.each([
+    ['another scheme', 'http://a.example'],
+    ['another port', 'https://a.example:8443'],
+    ['a dot at the end of the host', 'https://a.example.'],
+    ['a path', 'https://a.example/api'],
+  ])('%s names another calendar', async (_what, other) => {
+    const net = layer({}, { [B]: (c) => pendingResponseFor(c, other) })
+    const proof = await stamp([A, B], net, 2)
+    expect(describeProof(proof).attestations.sort()).toEqual(
+      [`pending ${A}`, `pending ${other}`].sort()
+    )
+  })
+
+  it.each([
+    ['the letter case of a path', 'https://a.example/API', 'https://a.example/api'],
+    // The requests would go to /api//digest and to /api/digest.
+    ['a slash more inside a path', 'https://a.example/api//.', 'https://a.example/api'],
+  ])('%s names another calendar', async (_what, one, other) => {
+    const net = layer(
+      {},
+      { [A]: (c) => pendingResponseFor(c, one), [B]: (c) => pendingResponseFor(c, other) }
+    )
+    const proof = await stamp([A, B], net, 2)
+    expect(describeProof(proof).attestations).toHaveLength(2)
+  })
+
+  it('a name that is no URL counts as a calendar (today: see V3)', async () => {
+    const net = layer({}, { [A]: (c) => pendingResponseFor(c, '') })
+    const proof = await stamp([A, B], net, 2)
+    expect(describeProof(proof).attestations.sort()).toEqual(['pending ', `pending ${B}`])
+  })
+
   it('one answer that names two calendars is still one answer', async () => {
     // ff: one more element follows in this node.
     const both = (c: Uint8Array) =>

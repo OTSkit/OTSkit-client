@@ -134,7 +134,7 @@ console.log(proof.length, another.length)
 
 `stamp()` appends a random 16-byte nonce to the digest and hashes the two together, so a calendar never sees the digest of your file. It sends that one commitment to every calendar at the same time, merges the answers and returns them as a standard `.ots` file.
 
-The proof is returned when the answers name at least `minimumSuccessfulSubmissions` different calendars (default 2). An answer counts once and so does a calendar: the same URL twice, or an aggregator next to the calendar behind it, are one. Below that it throws `StampError`; when at least one usable answer arrived, `error.partialProof` is a complete `.ots` with it: a proof of that moment with fewer calendars than you asked for, which `upgrade()` takes. Stamping again would give a later date.
+The proof is returned when the answers name at least `minimumSuccessfulSubmissions` different calendars (default 2). An answer counts once and so does a calendar: the same URL twice, however it is spelled, or an aggregator next to the calendar behind it, are one. Below that it throws `StampError`; when at least one usable answer arrived, `error.partialProof` is a complete `.ots` with it: a proof of that moment with fewer calendars than you asked for, which `upgrade()` takes. Stamping again would give a later date.
 
 ### Upgrading a pending proof
 

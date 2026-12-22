@@ -39,6 +39,20 @@ function joinUrl(base: string, path: string): string {
   return base.replace(/\/+$/, '') + path
 }
 
+/**
+ * The calendar a base URL names: where the client would send for it, as the URL parser writes
+ * it. The spellings of one base (letter case of scheme and host, default port, slashes at the
+ * end) give one name; another scheme, port, host or path is another calendar. A name that is
+ * not a URL names itself.
+ */
+export function calendarNamed(base: string): string {
+  try {
+    return new URL(joinUrl(base, '/digest')).href
+  } catch {
+    return base
+  }
+}
+
 /** Interface to a remote calendar server. */
 export class CalendarClient {
   constructor(

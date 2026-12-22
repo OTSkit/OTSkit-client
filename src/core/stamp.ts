@@ -12,7 +12,7 @@ import {
   type Timestamp,
 } from '@otskit/core'
 import { ResilientNetworkLayer } from '../network/resilience.js'
-import { CalendarClient } from '../network/calendar.js'
+import { CalendarClient, calendarNamed } from '../network/calendar.js'
 import { ValidationError, StampError, NetworkError, interruption } from '../errors.js'
 import { Logger } from '../types.js'
 import { validateHash, secureNonce, readProof } from './shared.js'
@@ -115,7 +115,8 @@ export async function orchestrateStamp(
     taken.push(r.value)
     successful.push({ calendar })
     // An answer already attested by Bitcoin and naming no calendar stands for its destination.
-    for (const uri of pending.length > 0 ? pending : [calendar]) named.add(uri)
+    // Counted by where each name leads: another spelling of a URL is not another calendar.
+    for (const uri of pending.length > 0 ? pending : [calendar]) named.add(calendarNamed(uri))
     logger?.info(`Submitted to ${calendar}`)
   })
 
