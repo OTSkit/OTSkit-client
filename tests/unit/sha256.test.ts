@@ -1,6 +1,7 @@
 /** The chunked SHA-256 the browser entry uses where the platform digest cannot be. */
 import { describe, it, expect } from 'vitest'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { sha256Stream } from '../../src/utils/sha256.js'
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex')
@@ -28,6 +29,29 @@ describe('sha256Stream', () => {
       }
     }
   )
+
+  // See tests/fixtures/nist-shavs/README.md. A zero-length message is written `00`.
+  it.each([
+    { file: 'SHA256ShortMsg.rsp', count: 65 },
+    { file: 'SHA256LongMsg.rsp', count: 64 },
+  ])('gives the NIST digest of every message of $file, whole and in pieces', ({ file, count }) => {
+    const text = readFileSync(new URL(`../fixtures/nist-shavs/${file}`, import.meta.url), 'utf8')
+    const vectors = [
+      ...text.matchAll(/Len = (?<len>\d+)\r?\nMsg = (?<msg>[0-9a-f]+)\r?\nMD = (?<md>[0-9a-f]+)/g),
+    ].map(({ groups }) => groups as { len: string; msg: string; md: string })
+    expect(vectors).toHaveLength(count)
+    for (const { len, msg, md } of vectors) {
+      const message = Buffer.from(len === '0' ? '' : msg, 'hex')
+      expect(message).toHaveLength(Number(len) / 8)
+      for (const piece of [message.length || 1, 1, 63, 64, 65]) {
+        const state = sha256Stream()
+        for (let at = 0; at < message.length; at += piece) {
+          state.update(message.subarray(at, at + piece))
+        }
+        expect(hex(state.digest()), `${len} bits in pieces of ${piece}`).toBe(md)
+      }
+    }
+  })
 
   it('reads a piece that is a view into a larger buffer from its own offset', () => {
     const whole = new Uint8Array(300).map((_, i) => i)
