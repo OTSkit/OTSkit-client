@@ -139,6 +139,7 @@ describe('each permission opens its own destinations and no others', () => {
     const client = new OpenTimestampsClient({
       ...quiet,
       calendars: [calendar()],
+      upgradeCalendars: [calendar()],
       minimumSuccessfulSubmissions: 1,
       allowPrivateCalendars: true,
     })

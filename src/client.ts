@@ -136,7 +136,8 @@ export class OpenTimestampsClient {
    * @returns The .ots proof, normally with one pending attestation per calendar that answered
    *
    * @throws {ValidationError} If the hash is invalid
-   * @throws {StampError} If the answers name fewer calendars than `minimumSuccessfulSubmissions`,
+   * @throws {StampError} If the answers name fewer calendars that `upgrade` may ask than
+   *   `minimumSuccessfulSubmissions` (one outside `upgradeCalendars` and the public list is not counted),
    *   or none could be used (see `failedSubmissions`); `partialProof` keeps what did arrive
    * @throws {AbortError} `OTS_CLIENT_ABORTED` if the signal aborts the call, even when enough
    *   calendars had already answered
@@ -157,6 +158,7 @@ export class OpenTimestampsClient {
     const bytes = await orchestrateStamp(
       hash,
       this.#calendars,
+      this.#upgradeAllowed,
       this.#networkLayer,
       this.#logger,
       signal,

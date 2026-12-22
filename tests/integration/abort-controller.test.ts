@@ -99,17 +99,22 @@ describe('stamp() cancellation', () => {
     const url = 'https://one.example.com'
     const calendar = heldCalendar(url)
     calendar.release()
-    const proof = await localClient({ calendars: [url], minimumSuccessfulSubmissions: 1 }).stamp(
-      HASH,
-      { signal: new AbortController().signal }
-    )
+    const proof = await localClient({
+      calendars: [url],
+      upgradeCalendars: [url],
+      minimumSuccessfulSubmissions: 1,
+    }).stamp(HASH, { signal: new AbortController().signal })
     expect(pendingUris(proof)).toEqual([url])
   })
 
   it('aborting one stamp leaves a concurrent stamp of the same client untouched', async () => {
     const url = 'https://one.example.com'
     const calendar = heldCalendar(url)
-    const client = localClient({ calendars: [url], minimumSuccessfulSubmissions: 1 })
+    const client = localClient({
+      calendars: [url],
+      upgradeCalendars: [url],
+      minimumSuccessfulSubmissions: 1,
+    })
     const aborted = new AbortController()
     const first = client.stamp(HASH, { signal: aborted.signal }).catch((e: unknown) => e)
     const second = client.stamp('cd'.repeat(32), { signal: new AbortController().signal })

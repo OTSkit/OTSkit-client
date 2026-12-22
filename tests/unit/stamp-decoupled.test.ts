@@ -6,6 +6,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { orchestrateStamp } from '../../src/core/stamp.js'
 import { ValidationError, StampError, NetworkError } from '../../src/errors.js'
 import type { ResilientNetworkLayer } from '../../src/network/resilience.js'
+import { UrlWhitelist } from '../../src/network/calendar.js'
 import type { FetchResponse } from '../../src/adapters/fetch-adapter.js'
 import { pendingResponseFor, bitcoinResponseFor, heavyResponseFor } from '../mocks/handlers.js'
 import { describeProof, recordingLogger } from '../mocks/inspect.js'
@@ -50,9 +51,21 @@ const stamp = (
     hash?: Uint8Array | string
     logger?: ReturnType<typeof recordingLogger>
     signal?: AbortSignal
+    /** What upgrade may ask. Left out: anything, so a scenario about something else says nothing of it. */
+    allowed?: UrlWhitelist
   } = {}
 ) =>
-  orchestrateStamp(extra.hash ?? HASH, calendars, net.double, extra.logger, extra.signal, minimum)
+  orchestrateStamp(
+    extra.hash ?? HASH,
+    calendars,
+    extra.allowed ?? ANYWHERE,
+    net.double,
+    extra.logger,
+    extra.signal,
+    minimum
+  )
+
+const ANYWHERE = { contains: () => true } as unknown as UrlWhitelist
 
 describe('orchestrateStamp — validation before anything else', () => {
   it.each([
@@ -268,12 +281,6 @@ describe('orchestrateStamp — what the threshold counts (2)', () => {
     expect(describeProof(proof).attestations).toHaveLength(2)
   })
 
-  it('a name that is no URL counts as a calendar (today: see V3)', async () => {
-    const net = layer({}, { [A]: (c) => pendingResponseFor(c, '') })
-    const proof = await stamp([A, B], net, 2)
-    expect(describeProof(proof).attestations.sort()).toEqual(['pending ', `pending ${B}`])
-  })
-
   it('one answer that names two calendars is still one answer', async () => {
     // ff: one more element follows in this node.
     const both = (c: Uint8Array) =>
@@ -319,6 +326,121 @@ describe('orchestrateStamp — what the threshold counts (2)', () => {
     const net = layer({}, { [A]: (c) => bitcoinResponseFor(c, 5) })
     const proof = await stamp([A, B], net, 2)
     expect(describeProof(proof).attestations).toEqual(['bitcoin 5', `pending ${B}`])
+  })
+})
+
+describe('orchestrateStamp — the threshold counts calendars upgrade may ask', () => {
+  const only = (...urls: string[]) => new UrlWhitelist(urls)
+  const THIRD = 'https://third.example'
+  /** ff: one more element follows in this node. */
+  const both = (...answers: Uint8Array[]) =>
+    Uint8Array.of(...answers.slice(0, -1).flatMap((a) => [0xff, ...a]), ...answers.at(-1)!)
+
+  it('two calendars upgrade may not ask are none: the proof is handed over with the refusal', async () => {
+    const logger = recordingLogger()
+    const error = (await stamp([A, B], layer(), 2, { allowed: only(), logger }).catch(
+      (e: unknown) => e
+    )) as StampError
+    expect(error).toBeInstanceOf(StampError)
+    expect(error.code).toBe('OTS_CLIENT_STAMP_FAILED')
+    expect(error.message).toBe(
+      `Insufficient calendars that upgrade may ask (0/2 required): the answers name "${A}", "${B}", outside the list of this client`
+    )
+    // The answers are in the proof all the same: a client that lists them can complete it.
+    expect(error.successfulSubmissions).toEqual([{ calendar: A }, { calendar: B }])
+    expect(error.failedSubmissions).toEqual([])
+    expect(describeProof(error.partialProof!).attestations).toEqual([
+      `pending ${A}`,
+      `pending ${B}`,
+    ])
+    expect(logger.lines).toContain(
+      `warn: ${A} names "${A}", which upgrade will not ask: it is outside the list of this client`
+    )
+  })
+
+  it('the same two, listed, are two', async () => {
+    const proof = await stamp([A, B], layer(), 2, { allowed: only(A, B) })
+    expect(describeProof(proof).attestations).toEqual([`pending ${A}`, `pending ${B}`])
+  })
+
+  it('one that may be asked next to one that may not is one', async () => {
+    const error = await stamp([A, B], layer(), 2, { allowed: only(B) }).catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      message: `Insufficient calendars that upgrade may ask (1/2 required): the answers name "${A}", outside the list of this client`,
+    })
+  })
+
+  it('above the threshold the proof is returned whole, and the log says which calendar will not be asked', async () => {
+    const logger = recordingLogger()
+    const proof = await stamp([A, B], layer(), 1, { allowed: only(B), logger })
+    expect(describeProof(proof).attestations).toEqual([`pending ${A}`, `pending ${B}`])
+    expect(logger.lines.filter((line) => line.startsWith('warn'))).toEqual([
+      `warn: ${A} names "${A}", which upgrade will not ask: it is outside the list of this client`,
+    ])
+  })
+
+  it('what counts is the calendar an answer names, not where the digest was sent', async () => {
+    const net = layer({}, { [A]: (c) => pendingResponseFor(c, THIRD) })
+    // A is not in the list and the calendar it names is: it counts.
+    const proof = await stamp([A, B], net, 2, { allowed: only(THIRD, B) })
+    expect(describeProof(proof).attestations).toEqual([`pending ${B}`, `pending ${THIRD}`])
+    // A is in the list and the calendar it names is not: it does not.
+    const error = await stamp([A, B], net, 2, { allowed: only(A, B) }).catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      message: `Insufficient calendars that upgrade may ask (1/2 required): the answers name "${THIRD}", outside the list of this client`,
+    })
+  })
+
+  it.each([
+    ['empty', ''],
+    ['relative', 'calendar/one'],
+    ['of another scheme', 'ftp://a.example'],
+    ['another spelling of a listed path', 'https://a.example/API'],
+  ])('a name that is %s is no calendar', async (_what, name) => {
+    const net = layer({}, { [A]: (c) => pendingResponseFor(c, name) })
+    const allowed = only(A, B, 'https://a.example/api')
+    const error = (await stamp([A, B], net, 2, { allowed }).catch((e: unknown) => e)) as StampError
+    expect(error.message).toBe(
+      `Insufficient calendars that upgrade may ask (1/2 required): the answers name ${JSON.stringify(name)}, outside the list of this client`
+    )
+    expect(describeProof(error.partialProof!).attestations.sort()).toEqual(
+      [`pending ${name}`, `pending ${B}`].sort()
+    )
+  })
+
+  it('an answer that names two calendars does not vote for an answer that names none', async () => {
+    const net = layer(
+      {},
+      {
+        [A]: (c) => pendingResponseFor(c, THIRD),
+        [B]: (c) => both(pendingResponseFor(c, B), pendingResponseFor(c, C)),
+      }
+    )
+    const error = await stamp([A, B], net, 2, { allowed: only(B, C) }).catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      message: `Insufficient calendars that upgrade may ask (1/2 required): the answers name "${THIRD}", outside the list of this client`,
+    })
+  })
+
+  it('an answer with Bitcoin whose calendar may not be asked still counts once, for its destination', async () => {
+    const net = layer(
+      {},
+      { [A]: (c) => both(bitcoinResponseFor(c, 5), pendingResponseFor(c, THIRD)) }
+    )
+    const proof = await stamp([A, B], net, 2, { allowed: only(B) })
+    expect(describeProof(proof).attestations.sort()).toEqual(
+      ['bitcoin 5', `pending ${B}`, `pending ${THIRD}`].sort()
+    )
+    // Once: with the other answer missing, it is one calendar and no more.
+    const alone = layer(
+      { [B]: new NetworkError('HTTP 503') },
+      {
+        [A]: (c) => both(bitcoinResponseFor(c, 5), pendingResponseFor(c, THIRD)),
+      }
+    )
+    await expect(stamp([A, B], alone, 2, { allowed: only(B) })).rejects.toMatchObject({
+      message: `Insufficient calendars that upgrade may ask (1/2 required): the answers name "${THIRD}", outside the list of this client`,
+    })
   })
 })
 

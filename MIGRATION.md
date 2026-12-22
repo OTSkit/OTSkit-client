@@ -115,7 +115,7 @@ switch (result.status) {
 | `circuitBreaker.halfOpenMaxAttempts`                                                    | Rejected: one probe is always sent                                                                                                                                                                                                      |
 | `calendars: []` means the defaults                                                      | Rejected. Leave the option out for the defaults                                                                                                                                                                                         |
 | `DEFAULT_CALENDARS` are the four calendars (`alice.btc.calendar.opentimestamps.org`, …) | The four public aggregators: `a.pool.opentimestamps.org`, `b.pool.opentimestamps.org`, `a.pool.eternitywall.com`, `ots.btc.catallaxy.com`. `stamp` goes there; `upgrade` still asks the calendars. Egress rules need both sets of hosts |
-| `upgrade` asks only the public calendars                                                | Also the ones in the new option `upgradeCalendars`. A calendar of your own goes in `calendars` and in `upgradeCalendars`                                                                                                                |
+| `upgrade` asks only the public calendars                                                | Also the ones in the new option `upgradeCalendars`. A calendar of your own goes in `calendars` and in `upgradeCalendars`: listed only in `calendars`, `stamp` does not count it and throws `StampError` below the minimum               |
 | `http://` URLs accepted                                                                 | `https` only, with no credentials, query or fragment, unless `allowPrivateCalendars` (calendars) or the new `allowPrivateEsplora` (explorer) is set                                                                                     |
 | `esploraUrl` is not checked                                                             | It is under the same address rule as calendars: a private address needs `allowPrivateEsplora`                                                                                                                                           |
 | `DEFAULT_CALENDARS.push(url)`, writing to `DEFAULT_RESILIENCE`                          | Both are frozen: writing throws. Copy them and pass the copy as options                                                                                                                                                                 |
@@ -149,6 +149,8 @@ export const client = new OpenTimestampsClient({
 - In Node, `stamp` and `upgrade().proof` are still `Buffer`.
 - `minimumSuccessfulSubmissions` counts different calendars named in the proof, not answers:
   the same URL twice, or an aggregator next to the calendar behind it, count once.
+  Only calendars `upgrade` of the same client may ask count: the public ones and
+  `upgradeCalendars`.
 - When `stamp` gets fewer calendars than that, `StampError.partialProof` holds a complete
   `.ots` with what did arrive. Keep it: stamping again gives a later date.
   `StampError.successfulSubmissions[].proof` is gone (it was never set), and both lists of the

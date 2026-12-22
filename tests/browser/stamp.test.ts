@@ -98,6 +98,29 @@ describe('OpenTimestampsBrowserClient.stamp()', () => {
     expect(describeProof(proof).attestations).toEqual([`pending ${CALENDARS[0]!}`])
   })
 
+  it('a pool that names a calendar outside the public list does not count', async () => {
+    const elsewhere = 'https://ots.elsewhere.example'
+    server.use(
+      up(POOLS[0]!),
+      down(POOLS[1]!),
+      http.post(`${POOLS[2]!}/digest`, async ({ request }) =>
+        HttpResponse.arrayBuffer(
+          pendingResponseFor(new Uint8Array(await request.arrayBuffer()), elsewhere).slice().buffer
+        )
+      )
+    )
+    const error = (await new OpenTimestampsBrowserClient()
+      .stamp(TEST_HASH)
+      .catch((e: unknown) => e)) as StampError
+    expect(error).toBeInstanceOf(StampError)
+    expect(error.message).toBe(
+      `Insufficient calendars that upgrade may ask (1/2 required): the answers name "${elsewhere}", outside the list of this client`
+    )
+    expect(describeProof(error.partialProof!).attestations.sort()).toEqual(
+      [`pending ${CALENDARS[0]!}`, `pending ${elsewhere}`].sort()
+    )
+  })
+
   it('what it stamps, upgrade can ask about: each pool names a calendar of the allowlist', async () => {
     server.use(
       ...POOLS.map(up),

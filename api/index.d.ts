@@ -317,6 +317,8 @@ interface ClientOptions {
      * Calendars `upgrade` may ask besides the public ones, as exact base URLs (no wildcard). A
      * proof names the calendar that can complete it; one outside the public list is only asked if
      * it is listed here. `calendars` does not imply it: a calendar of your own goes in both.
+     * `stamp` counts only the calendars `upgrade` may ask, so one left out here adds nothing to
+     * `minimumSuccessfulSubmissions`.
      * A listed calendar is under the same address rule as the rest (see `allowPrivateCalendars`).
      *
      * @default [] (only the public calendars)
@@ -332,7 +334,8 @@ interface ClientOptions {
      */
     signal?: AbortSignal;
     /**
-     * How many different calendars the proof must name before `stamp` returns it (default: 2).
+     * How many different calendars the proof must name before `stamp` returns it (default: 2),
+     * among those `upgrade` of this client may ask: the public ones and `upgradeCalendars`.
      * An answer counts once and so does a calendar: the same URL twice, or an aggregator next to
      * the calendar behind it, are one. It is redundancy between calendars, not between operators.
      */
@@ -557,7 +560,8 @@ declare class OpenTimestampsClient {
      * @returns The .ots proof, normally with one pending attestation per calendar that answered
      *
      * @throws {ValidationError} If the hash is invalid
-     * @throws {StampError} If the answers name fewer calendars than `minimumSuccessfulSubmissions`,
+     * @throws {StampError} If the answers name fewer calendars that `upgrade` may ask than
+     *   `minimumSuccessfulSubmissions` (one outside `upgradeCalendars` and the public list is not counted),
      *   or none could be used (see `failedSubmissions`); `partialProof` keeps what did arrive
      * @throws {AbortError} `OTS_CLIENT_ABORTED` if the signal aborts the call, even when enough
      *   calendars had already answered

@@ -134,7 +134,7 @@ console.log(proof.length, another.length)
 
 `stamp()` appends a random 16-byte nonce to the digest and hashes the two together, so a calendar never sees the digest of your file. It sends that one commitment to every calendar at the same time, merges the answers and returns them as a standard `.ots` file.
 
-The proof is returned when the answers name at least `minimumSuccessfulSubmissions` different calendars (default 2). An answer counts once and so does a calendar: the same URL twice, however it is spelled, or an aggregator next to the calendar behind it, are one. Below that it throws `StampError`; when at least one usable answer arrived, `error.partialProof` is a complete `.ots` with it: a proof of that moment with fewer calendars than you asked for, which `upgrade()` takes. Stamping again would give a later date.
+The proof is returned when the answers name at least `minimumSuccessfulSubmissions` different calendars (default 2). An answer counts once and so does a calendar: the same URL twice, however it is spelled, or an aggregator next to the calendar behind it, are one. Only a calendar that `upgrade()` of the same client may ask counts: one outside the public calendars and `upgradeCalendars` stays in the proof, for a client that does list it, and adds nothing to the count (the logger gets a warning). Below that it throws `StampError`; when at least one usable answer arrived, `error.partialProof` is a complete `.ots` with it: a proof of that moment with fewer calendars than you asked for, which `upgrade()` takes. Stamping again would give a later date.
 
 ### Upgrading a pending proof
 
@@ -168,7 +168,7 @@ try {
 - `changed` says this round added something. Save the proof then; it can be `true` without `complete`.
 - `failures` lists calendars that failed or were not asked, in a round that did not reject. It can hold entries when nothing went wrong: a calendar outside the client's list (`OTS_CLIENT_CALENDAR_NOT_ALLOWED`) or one past the limit of a call (`OTS_CLIENT_TOO_MANY_CALENDARS`).
 
-The calendars asked are the ones the proof names, not the ones in `calendars`. A proof may send the client to the public calendars and to those listed in `upgradeCalendars`, nowhere else: a calendar of your own goes in both options.
+The calendars asked are the ones the proof names, not the ones in `calendars`. A proof may send the client to the public calendars and to those listed in `upgradeCalendars`, nowhere else: a calendar of your own goes in both options, or `stamp()` does not count it.
 
 ### Verifying a proof
 

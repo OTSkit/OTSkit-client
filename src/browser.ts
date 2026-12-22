@@ -109,13 +109,14 @@ export class OpenTimestampsBrowserClient {
   /**
    * hash: 32-byte Uint8Array or 64-char hex. Returns the pending .ots as Uint8Array.
    * Throws ValidationError for a wrong digest and StampError when the answers name fewer
-   * calendars than `minimumSuccessfulSubmissions`; its `partialProof` keeps what did arrive.
+   * calendars of the public list than `minimumSuccessfulSubmissions`; its `partialProof` keeps what did arrive.
    * `options.signal` cancels the call: it rejects with `AbortError` (`OTS_CLIENT_ABORTED`).
    */
   async stamp(hash: Uint8Array | string, options?: OperationOptions): Promise<Uint8Array> {
     return orchestrateStamp(
       hash,
       this.#calendars,
+      DEFAULT_CALENDAR_WHITELIST,
       this.#layer,
       this.#logger,
       signalOf(options),

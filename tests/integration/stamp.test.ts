@@ -7,6 +7,7 @@ import { OpenTimestampsClient } from '../../src/client.js'
 import { NetworkError, StampError, ValidationError } from '../../src/errors.js'
 import type { ClientOptions } from '../../src/types.js'
 import { describeProof, recordRequests } from '../mocks/inspect.js'
+import { pendingResponseFor } from '../mocks/handlers.js'
 
 const TEST_HASH = '1f02d20a78657fab24c5028383f23a45e11a8a25c102a86c6e768855b5059e3a'
 const ALICE = 'https://alice.btc.calendar.opentimestamps.org'
@@ -223,5 +224,44 @@ describe('stamp() - Integration', () => {
     expect(error).toBeInstanceOf(ValidationError)
     expect((error as Error).message).toBe(message)
     expect(requests).toEqual([])
+  })
+})
+
+describe('stamp() — a calendar of your own', () => {
+  const MINE = 'https://ots.mine.example'
+  const OTHER = 'https://ots.other.example'
+  const mine = (url: string) => [
+    http.post(`${url}/digest`, async ({ request }) =>
+      HttpResponse.arrayBuffer(
+        pendingResponseFor(new Uint8Array(await request.arrayBuffer()), url).slice().buffer
+      )
+    ),
+    http.get(`${url}/timestamp/:hex`, () => new HttpResponse(null, { status: 404 })),
+  ]
+
+  it('counts when the client also lists it in upgradeCalendars, and upgrade then asks it', async () => {
+    server.use(...mine(MINE), ...mine(OTHER))
+    const client = clientWith([MINE, OTHER], { upgradeCalendars: [MINE, OTHER] })
+    const proof = await client.stamp(TEST_HASH)
+    const requests = recordRequests()
+    await expect(client.upgrade(proof)).resolves.toMatchObject({ complete: false, failures: [] })
+    expect(requests.map((r) => new URL(r.split(' ')[1]!).origin).sort()).toEqual([MINE, OTHER])
+  })
+
+  it('does not count when only calendars lists it; what arrived completes with a client that does', async () => {
+    server.use(...mine(MINE), ...mine(OTHER))
+    const error = (await clientWith([MINE, OTHER])
+      .stamp(TEST_HASH)
+      .catch((e: unknown) => e)) as StampError
+    expect(error).toBeInstanceOf(StampError)
+    expect(error.message).toBe(
+      `Insufficient calendars that upgrade may ask (0/2 required): the answers name "${MINE}", "${OTHER}", outside the list of this client`
+    )
+    const requests = recordRequests()
+    const result = await clientWith([ALICE, BOB], { upgradeCalendars: [MINE, OTHER] }).upgrade(
+      error.partialProof!
+    )
+    expect(result).toMatchObject({ complete: false, changed: false, failures: [] })
+    expect(requests).toHaveLength(2)
   })
 })
