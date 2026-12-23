@@ -344,23 +344,43 @@ describe('verify() — a second explorer must name the same block', () => {
 })
 
 describe('verify() — several Bitcoin attestations', () => {
-  it('goes on to the second attestation when the first cannot be checked', async () => {
-    const { proof, rootB } = twoAttestations(111111, 222222)
-    server.use(noBlockAt(111111))
-    const blockHash = serveBlock(222222, rootB, 1_700_000_000)
-    const requests = recordRequests()
-    const result = await client().verify(proof)
-    expect(result).toEqual({
-      status: 'verified',
-      blockHeight: 222222,
-      blockHash,
-      blockTime: 1_700_000_000,
-    })
-    expect(requests.slice(0, 2)).toEqual([
-      `GET ${ESPLORA}/block-height/111111`,
-      `GET ${ESPLORA}/block-height/222222`,
-    ])
-  })
+  it.each([
+    ['the explorer has no block there', 'OTS_CLIENT_BLOCK_NOT_FOUND', () => [noBlockAt(111111)]],
+    [
+      'the explorer cannot be reached',
+      'OTS_CLIENT_NETWORK_ERROR',
+      () => [http.get(`${ESPLORA}/block-height/111111`, () => HttpResponse.error())],
+    ],
+    [
+      'the second explorer does not answer',
+      'OTS_CLIENT_HTTP_ERROR',
+      () => [
+        http.get(`${WITNESS}/block-height/111111`, () => new HttpResponse(null, { status: 503 })),
+      ],
+    ],
+    [
+      'the explorers disagree about it',
+      'OTS_CLIENT_EXPLORERS_DISAGREE',
+      () => [http.get(`${WITNESS}/block-height/111111`, () => HttpResponse.text('ab'.repeat(32)))],
+    ],
+  ] as const)(
+    'gives no date when the lowest block could not be checked because %s, even if a later one would verify',
+    async (_why, code, failure) => {
+      const { proof, rootA, rootB } = twoAttestations(222222, 111111)
+      serveBlock(111111, rootB, 1_600_000_000)
+      serveBlock(222222, rootA, 1_700_000_000)
+      server.use(...failure())
+      const requests = recordRequests()
+      const result = await client().verify(proof)
+      expect(result).toMatchObject({ status: 'indeterminate', code })
+      expect(result).toHaveProperty(
+        'reason',
+        expect.stringMatching(/^Could not check Bitcoin block 111111: /)
+      )
+      // The later block is not asked for: whatever it says, the date would not be the earliest.
+      expect(requests.filter((r) => r.includes('222222'))).toEqual([])
+    }
+  )
 
   it.each([
     ['first', 111111, 222222],
@@ -382,25 +402,80 @@ describe('verify() — several Bitcoin attestations', () => {
     }
   )
 
-  it.each([
-    ['before', 111111, 222222],
-    ['after', 222222, 111111],
-  ])(
-    'is indeterminate, not invalid, when one attestation does not match and the one %s it cannot be checked',
-    async (_position, unreachable, mismatched) => {
-      const { proof } = twoAttestations(unreachable, mismatched)
-      server.use(noBlockAt(unreachable))
-      serveBlock(mismatched, new Uint8Array(32).fill(0x99), 1_600_000_000)
-      const result = await client().verify(proof)
-      expect(result).toEqual({
-        status: 'indeterminate',
-        code: 'OTS_CLIENT_BLOCK_NOT_FOUND',
-        reason:
-          `Could not check Bitcoin block ${unreachable}: the explorer has no block at height ` +
-          `${unreachable} (another attestation does not match its block)`,
-      })
-    }
-  )
+  it('is indeterminate, not invalid, when the lowest attestation does not match and the next cannot be checked', async () => {
+    const { proof } = twoAttestations(222222, 111111)
+    serveBlock(111111, new Uint8Array(32).fill(0x99), 1_600_000_000)
+    server.use(noBlockAt(222222))
+    const result = await client().verify(proof)
+    expect(result).toEqual({
+      status: 'indeterminate',
+      code: 'OTS_CLIENT_BLOCK_NOT_FOUND',
+      reason:
+        'Could not check Bitcoin block 222222: the explorer has no block at height 222222 ' +
+        '(another attestation does not match its block)',
+    })
+  })
+
+  it('is indeterminate, without asking for the blocks above, when the lowest cannot be checked', async () => {
+    const { proof } = twoAttestations(111111, 222222)
+    server.use(noBlockAt(111111))
+    serveBlock(222222, new Uint8Array(32).fill(0x99), 1_600_000_000)
+    const requests = recordRequests()
+    const result = await client().verify(proof)
+    expect(result).toEqual({
+      status: 'indeterminate',
+      code: 'OTS_CLIENT_BLOCK_NOT_FOUND',
+      reason: 'Could not check Bitcoin block 111111: the explorer has no block at height 111111',
+    })
+    expect(requests).toEqual([`GET ${ESPLORA}/block-height/111111`])
+  })
+
+  it('goes on to a later block when the lowest was checked and does not match', async () => {
+    const { proof, rootB } = twoAttestations(111111, 222222)
+    serveBlock(111111, new Uint8Array(32).fill(0x99), 1_600_000_000)
+    const blockHash = serveBlock(222222, rootB, 1_700_000_000)
+    const result = await client().verify(proof)
+    expect(result).toEqual({
+      status: 'verified',
+      blockHeight: 222222,
+      blockHash,
+      blockTime: 1_700_000_000,
+    })
+  })
+
+  it('verifies a branch at the same height as one that could not be checked: no earlier date is left open', async () => {
+    const { proof, rootB } = twoAttestations(111111, 111111)
+    const blockHash = serveBlock(111111, rootB, 1_600_000_000)
+    // The explorer fails the first time it is asked and answers the second.
+    server.use(
+      http.get(`${ESPLORA}/block-height/111111`, () => HttpResponse.error(), { once: true })
+    )
+    const result = await client().verify(proof)
+    expect(result).toEqual({
+      status: 'verified',
+      blockHeight: 111111,
+      blockHash,
+      blockTime: 1_600_000_000,
+    })
+  })
+
+  it('gives the lowest block, whatever the header times say, once the explorer answers for it', async () => {
+    const { proof, rootA, rootB } = twoAttestations(111111, 222222)
+    // The higher block carries the earlier time: the choice is by height.
+    serveBlock(111111, rootA, 1_700_000_000)
+    serveBlock(222222, rootB, 1_600_000_000)
+    server.use(
+      http.get(`${ESPLORA}/block-height/111111`, () => HttpResponse.error(), { once: true })
+    )
+    const first = await client().verify(proof)
+    expect(first).toMatchObject({ status: 'indeterminate', code: 'OTS_CLIENT_NETWORK_ERROR' })
+    const second = await client().verify(proof)
+    expect(second).toMatchObject({
+      status: 'verified',
+      blockHeight: 111111,
+      blockTime: 1_700_000_000,
+    })
+  })
 
   it('reports the lowest block it could not check when several could not', async () => {
     const { proof } = twoAttestations(222222, 111111)
@@ -468,14 +543,16 @@ describe('verify() — several Bitcoin attestations', () => {
         .add(new OpSHA256())
         .addAttestation(makeBitcoin(500000 + i))
     }
-    server.use(
-      http.get(`${ESPLORA}/block-height/:height`, () => new HttpResponse(null, { status: 404 }))
-    )
+    for (let h = 500000; h < 500012; h++)
+      serveBlock(h, new Uint8Array(32).fill(0x99), 1_600_000_000)
     const requests = recordRequests()
     const logger = recordingLogger()
     const result = await client({ logger }).verify(Buffer.from(dtf.serializeToBytes()))
-    expect(result).toMatchObject({ status: 'indeterminate', code: 'OTS_CLIENT_BLOCK_NOT_FOUND' })
-    expect(requests).toHaveLength(10)
+    expect(result).toMatchObject({
+      status: 'indeterminate',
+      code: 'OTS_CLIENT_TOO_MANY_ATTESTATIONS',
+    })
+    expect(requests.filter((r) => r.startsWith(`GET ${ESPLORA}/block-height/`))).toHaveLength(10)
     expect(logger.lines).toContain(
       'warn: Proof has 12 unique Bitcoin attestations; verifying only the 10 lowest'
     )

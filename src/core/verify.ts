@@ -113,7 +113,7 @@ export async function orchestrateVerify(
     }
   }
 
-  // Lowest block first: the first that verifies is the earliest date the proof can show.
+  // Lowest block first: the first that verifies is the lowest block the proof commits to.
   // Capped against crafted proofs that could trigger a DoS via excessive HTTP calls.
   const bitcoinAtts = deduped
     .sort((a, b) => a.attestation.height - b.attestation.height)
@@ -147,6 +147,9 @@ export async function orchestrateVerify(
   // the header as-is (no reversal).
   for (const { msg, attestation } of bitcoinAtts) {
     const { height } = attestation
+    // A higher block is no answer while a lower one is unchecked: the same proof would show
+    // one date today and an earlier one tomorrow. Another branch at that same height still is.
+    if (unchecked !== undefined && height > unchecked.height) break
     let block: { blockHash: string; blockTime: number }
     try {
       block = await checkAttestation(msg, attestation, explorer, witness, signal)
@@ -170,7 +173,8 @@ export async function orchestrateVerify(
   }
 
   // Invalid only when every attestation was compared with its block and none matches. One
-  // left unchecked could still verify, so it is not a verdict on the proof.
+  // left unchecked could still verify, so it is not a verdict on the proof, and nothing above
+  // it was asked for.
   if (unchecked !== undefined) {
     return {
       status: 'indeterminate',

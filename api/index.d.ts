@@ -406,8 +406,9 @@ interface UpgradeOptions extends OperationOptions {
  * the best chain are not checked: for that, compare `blockHash` with a Bitcoin node you run,
  * or point `esploraUrl` at an explorer backed by one.
  *
- * When the proof has several Bitcoin attestations, this is the lowest block that verified:
- * the earliest date the proof could be checked against.
+ * When the proof has several Bitcoin attestations, this is the lowest block that verifies. A
+ * block that could not be checked is never passed over for a higher one: that result is
+ * `indeterminate`, so the same proof does not give two different blocks.
  */
 interface VerificationSuccess {
     readonly status: 'verified';
