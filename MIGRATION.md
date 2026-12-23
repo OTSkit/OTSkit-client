@@ -22,6 +22,9 @@ against the package on every change.
 - Jest in CommonJS mode needs Node.js ≥ 24.9 and `NODE_OPTIONS=--experimental-vm-modules`.
 - A class from `import` and the same class from `require()` are now one class, so
   `instanceof` works across the two.
+- Deno runs the root entry from 2.7.13 (`npm:@otskit/client`). 0.x also ran on earlier Deno and
+  on Supabase Edge Functions, because it sent with `fetch`; 2.0 does not: every request fails
+  there with `Not implemented: ClientRequest.options.lookup`.
 - In Node the client sends through `node:http` and `node:https`, not `fetch`: a test that
   replaces `globalThis.fetch` no longer sees its requests. Point the client at a local server
   instead (`allowPrivateCalendars`, `allowPrivateEsplora`).
@@ -54,6 +57,9 @@ try {
 }
 ```
 
+- Keep `result.proof`, not the result. Code that still treats the result as the bytes does not
+  always fail: `Buffer.from(result)` throws, `verify(result)` rejects with `ValidationError`,
+  and `Uint8Array.from(result)` gives an empty array without a word.
 - `complete` says the proof holds a Bitcoin attestation. Nothing was checked against the
   chain: only `verify()` does that.
 - `failures` can hold entries in a round that went well: a calendar the proof names outside
@@ -82,7 +88,7 @@ try {
 | A file hashed with SHA-1 or RIPEMD-160 is `invalid`                         | `indeterminate`, `OTS_CLIENT_WEAK_HASH`                                                                                                                                  |
 | A proof with only Litecoin or unknown attestations is `pending`             | `indeterminate`, `OTS_CLIENT_NO_BITCOIN_ATTESTATION`. `pending` is only for a proof that names a calendar still to confirm                                               |
 | A mismatched attestation next to one that could not be checked is `invalid` | `indeterminate`. `OTS_CLIENT_ATTESTATION_MISMATCH` is only given when every Bitcoin attestation was compared with its block                                              |
-| With several Bitcoin attestations, the first in the file                    | The lowest block that verifies                                                                                                                                           |
+| With several Bitcoin attestations, the first in the file that verifies      | The lowest block that verifies                                                                                                                                           |
 | One explorer (blockstream.info)                                             | Two: mempool.space must report the same block hash, or the result is `indeterminate`. Allow that host in your egress rules, or set `esploraUrl` to ask a single explorer |
 | `verify(proof, hash?)`                                                      | `verify(proof, hash?, { signal })`                                                                                                                                       |
 | A cancelled verification resolves with `network_error`                      | It rejects with `AbortError`                                                                                                                                             |
@@ -105,6 +111,9 @@ switch (result.status) {
     break
 }
 ```
+
+No version had `result.valid`: only `status === 'verified'`, or `isVerified(result)`, says the
+proof was checked against the chain.
 
 ## 4. Options
 
@@ -239,6 +248,13 @@ for (const { msg, attestation } of file.timestamp.allAttestations()) {
 }
 ```
 
+To check a header you already hold, with no explorer, use `verifyAgainstRawHeader` of
+`@otskit/core` and add core to your own dependencies: this package does not re-export it. The
+README has the recipe under
+[Checking one attestation yourself](README.md#checking-one-attestation-yourself). A mismatch is
+the `VerificationError` of core in both cases; tell it by `error.code ===
+'OTS_VERIFICATION_FAILED'`, since the class is not exported here.
+
 ## 8. Browser entry
 
 - `upgrade` resolves with the object of section 2; `proof` is a `Uint8Array`.
@@ -275,13 +291,14 @@ accepts, whether or not you import core yourself:
 
 `Timestamp` and `DetachedTimestampFile`, re-exported here, are the classes of core 1.0:
 
-| 0.7 (core 0.2)                                                                           | 2.0 (core 1.0)                                                  |
-| ---------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `timestamp.isTimestampComplete()`                                                        | `timestamp.hasBitcoinAttestation()` (Litecoin no longer counts) |
-| `timestamp.serialize(ctx)`                                                               | `timestamp.serializeToBytes()`                                  |
-| `Timestamp.deserialize(ctx, msg)`                                                        | `Timestamp.deserialize(bytes, msg)`                             |
-| `DetachedTimestampFile.fromBytesWithHashOp(op, content)`                                 | `DetachedTimestampFile.fromBytes(op, content)`                  |
-| `timestamp.addExisting(…)`, `timestamp.directlyVerified()`, `timestamp.verifyBitcoin(…)` | Gone                                                            |
+| 0.7 (core 0.2)                                               | 2.0 (core 1.0)                                                  |
+| ------------------------------------------------------------ | --------------------------------------------------------------- |
+| `timestamp.isTimestampComplete()`                            | `timestamp.hasBitcoinAttestation()` (Litecoin no longer counts) |
+| `timestamp.serialize(ctx)`                                   | `timestamp.serializeToBytes()`                                  |
+| `Timestamp.deserialize(ctx, msg)`                            | `Timestamp.deserialize(bytes, msg)`                             |
+| `DetachedTimestampFile.fromBytesWithHashOp(op, content)`     | `DetachedTimestampFile.fromBytes(op, content)`                  |
+| `timestamp.addExisting(op, sub)`                             | `timestamp.add(op).merge(sub)`                                  |
+| `timestamp.directlyVerified()`, `timestamp.verifyBitcoin(…)` | Gone                                                            |
 
 The [migration guide of `@otskit/core`](https://github.com/OTSkit/OTSkit-core/blob/main/MIGRATION.md)
 has the replacement for each, the error codes of core and the rest of what it changed.

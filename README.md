@@ -40,7 +40,7 @@ Coming from 0.7? See [MIGRATION.md](https://github.com/OTSkit/OTSkit-client/blob
 
 - **`stamp(digest)`** submits the SHA-256 digest of your data to several calendars and returns a pending `.ots` proof. It needs answers that name at least two different calendars (configurable).
 - **`upgrade(proof)`** asks, once, the calendars a pending proof names and merges what they have. Until Bitcoin mines the commitment, typically an hour or more after stamping, the answer is "not yet", which is a result and not an error.
-- **`verify(proof)`** compares the Bitcoin attestation of a proof with the block two public explorers report, and answers `verified`, `pending`, `invalid` or `indeterminate`, each with a stable code.
+- **`verify(proof)`** compares the Bitcoin attestation of a proof with the block two public explorers report, and answers `verified`, `pending`, `invalid` or `indeterminate`.
 - **Failures you can act on.** Every error and every result that is not `verified` carries a `code` that keeps its meaning within a major version.
 - **Network behaviour you can set.** Time limits per request and per attempt, retries of the failures that may pass (with `Retry-After`), an opt-in circuit breaker, and cancellation with `AbortSignal` per call or per client.
 - **Connections only to public addresses**, checked where the socket is opened, and no redirects followed.
@@ -60,7 +60,7 @@ What it leaves to you:
 npm install @otskit/client
 ```
 
-Node.js 22.12 or later (tested on 22, 24 and 26). The root entry needs Node.js; a web page uses [`@otskit/client/browser`](#in-a-browser). `@otskit/core` installs with it. In a TypeScript project the root entry needs `@types/node`, because its results are `Buffer`s; see [Module format](#module-format) for CommonJS.
+Node.js 22.12 or later (tested on 22, 24 and 26), or Deno 2.7.13 or later (`npm:@otskit/client`, with `--allow-net`). Earlier Deno lacks the `lookup` option of `node:http`, which the client checks every address with, and every request fails there; Supabase Edge Functions run on such a Deno and cannot use the root entry yet. The root entry needs one of those runtimes; a web page uses [`@otskit/client/browser`](#in-a-browser). `@otskit/core` installs with it. In a TypeScript project the root entry needs `@types/node`, because its results are `Buffer`s; see [Module format](#module-format) for CommonJS.
 
 ## Quick start
 
@@ -322,7 +322,7 @@ export async function askAgain(pending: Uint8Array): Promise<Uint8Array> {
 
 What is different from the Node client:
 
-- **No `verify`.** Checking against the chain stays in Node.
+- **No `verify`.** Checking against the chain stays in Node. A page that fetches a block header itself can [check it with `@otskit/core`](#checking-one-attestation-yourself).
 - **Fixed servers.** `stamp` goes to three public aggregators (`BROWSER_CALENDARS`, the ones that accept requests from a page) and needs two by default; `upgrade` asks the public calendars. A page cannot choose others: a URL from outside could make a visitor's browser send requests into their own network.
 - **Bytes are `Uint8Array`**, not `Buffer`.
 - **"Not yet" cannot be read.** The public calendars answer it without CORS permission, and a browser shows a page the same thing for that as for a calendar that is down. Such a calendar is in `failures` with `OTS_CLIENT_ANSWER_UNREADABLE` and the round resolves with `complete: false`; it is asked once, with no second request to find out which of the two it was.
@@ -602,6 +602,32 @@ for (const { msg, attestation } of file.timestamp.allAttestations()) {
 ```
 
 `explorer.blockHash(height)` gives the hash of the block at a height and `explorer.rawBlockHeader(hash)` its 80-byte header, checked to be the header of that hash. Which block sits at a height is that explorer's word: nothing here asks a second one.
+
+With a block header you already hold (fetched by your own code, or kept from before), nothing asks an explorer: `verifyAgainstRawHeader` of `@otskit/core` checks a commitment against the 80 bytes. This package does not re-export it, so add `@otskit/core` to your own dependencies. It is also what a web page uses, since the browser entry has no `verify`:
+
+```ts
+import { DetachedTimestampFile, verifyAgainstRawHeader } from '@otskit/core'
+
+/** The time of the block, or undefined when no Bitcoin attestation of the proof at that height is in it. */
+export function checkAgainstHeader(
+  proof: Uint8Array,
+  height: number,
+  rawHeader: Uint8Array
+): number | undefined {
+  const file = DetachedTimestampFile.deserialize(proof)
+  for (const { msg, attestation } of file.timestamp.allAttestations()) {
+    if (attestation.kind !== 'bitcoin' || attestation.height !== height) continue
+    try {
+      return verifyAgainstRawHeader(msg, rawHeader)
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'OTS_VERIFICATION_FAILED') throw error
+    }
+  }
+  return undefined
+}
+```
+
+Both functions tell a commitment the block does not hold with the `VerificationError` of core, code `OTS_VERIFICATION_FAILED`. The class is not exported here: tell it by `code`, never by the text. That the header is the block at that height of the chain is yours to establish: the function only checks the 80 bytes it is given.
 
 ### Constants and re-exports
 
