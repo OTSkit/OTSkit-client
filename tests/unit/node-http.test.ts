@@ -2,9 +2,19 @@
  * The Node transport against a real server on loopback, with the resolver replaced by a
  * double: what matters is which address the socket is given. Nothing leaves the machine.
  */
-import { describe, it, expect, beforeAll, afterAll, afterEach, vi, type MockInstance } from 'vitest'
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterAll,
+  afterEach,
+  vi,
+  type MockInstance,
+} from 'vitest'
 import http from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import { nodeTransport, type Lookup } from '../../src/adapters/node-http.js'
 import { AbortError, NetworkError, SizeLimitExceededError } from '../../src/errors.js'
 import { listen, server as msw } from '../mocks/server.js'
@@ -326,6 +336,64 @@ describe('nodeTransport — what is sent and what comes back', () => {
     await own({ url: at('/two'), method: 'GET' }, 100)
     local.off('connection', count)
     expect(opened).toBe(1)
+  })
+})
+
+describe('nodeTransport — a connection nobody is using', () => {
+  const IDLE = 100
+  const at = (path: string): string => `http://127.0.0.1:${port}${path}`
+  const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
+  let serverLimit = 0
+  let open = 0
+  let opened = 0
+  const track = (socket: Socket): void => {
+    opened++
+    open++
+    socket.on('close', () => open--)
+  }
+
+  beforeEach(() => {
+    // The server would keep the connection for a minute: whatever closes it is the client.
+    serverLimit = local.keepAliveTimeout
+    local.keepAliveTimeout = 60_000
+    open = opened = 0
+    local.on('connection', track)
+  })
+  afterEach(() => {
+    local.keepAliveTimeout = serverLimit
+    local.off('connection', track)
+    local.closeAllConnections()
+  })
+
+  it('is closed by the client once it has been idle for the limit', async () => {
+    const send = nodeTransport(undefined, resolver('127.0.0.1'), IDLE)
+    await send({ url: at('/'), method: 'GET' }, 100)
+    expect(open).toBe(1)
+    await expect.poll(() => open, { timeout: 2000 }).toBe(0)
+  })
+
+  it('is used again by a request that comes before the limit', async () => {
+    const send = nodeTransport(undefined, resolver('127.0.0.1'), IDLE)
+    await send({ url: at('/one'), method: 'GET' }, 100)
+    await pause(IDLE / 2)
+    await send({ url: at('/two'), method: 'GET' }, 100)
+    expect(opened).toBe(1)
+  })
+
+  it.each([
+    [
+      'takes longer than the limit to start',
+      (res: http.ServerResponse) => pause(IDLE * 4).then(() => res.end('ok')),
+    ],
+    [
+      'stops for longer than the limit halfway',
+      (res: http.ServerResponse) => (res.write('o'), pause(IDLE * 4).then(() => res.end('k'))),
+    ],
+  ])('an answer that %s is not cut', async (_what, answer) => {
+    handler = (_req, res) => void answer(res)
+    const send = nodeTransport(undefined, resolver('127.0.0.1'), IDLE)
+    const response = await send({ url: at('/'), method: 'GET' }, 100)
+    expect(text(response.data)).toBe('ok')
   })
 })
 

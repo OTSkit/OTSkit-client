@@ -54,11 +54,19 @@ function refusesLookup(error: unknown): boolean {
   )
 }
 
+/** How long a connection that no request is using is kept open, in milliseconds. */
+const IDLE_SOCKET_MS = 5_000
+
 /**
  * @param allowed The rule every address must pass; without one, any address is taken.
  * @param resolve The resolver, `dns.lookup` unless a test replaces it.
+ * @param idleMs How long an unused connection is kept, 5 seconds unless a test shortens it.
  */
-export function nodeTransport(allowed?: AddressRule, resolve: Lookup = systemLookup): Transport {
+export function nodeTransport(
+  allowed?: AddressRule,
+  resolve: Lookup = systemLookup,
+  idleMs: number = IDLE_SOCKET_MS
+): Transport {
   const permits = (address: string, family: number): boolean =>
     allowed === undefined || ((family === 4 || family === 6) && allowed(address, family))
 
@@ -82,9 +90,13 @@ export function nodeTransport(allowed?: AddressRule, resolve: Lookup = systemLoo
   }
 
   // Own pools: a socket is reused only by this transport, so only under this rule.
+  // The pools have no close(): a client that is thrown away would leave its connections open
+  // until the server closes them, over a minute on the public calendars. `timeout` closes the
+  // ones no request is using; nothing listens for it on a request, so an answer that is slow
+  // to come is not cut by it (the time limits of the requests are set elsewhere).
   const agents = {
-    'http:': new http.Agent({ keepAlive: true }),
-    'https:': new https.Agent({ keepAlive: true }),
+    'http:': new http.Agent({ keepAlive: true, timeout: idleMs }),
+    'https:': new https.Agent({ keepAlive: true, timeout: idleMs }),
   }
 
   return (request: FetchRequest, maxBytes: number): Promise<FetchResponse> =>

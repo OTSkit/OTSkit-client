@@ -100,6 +100,8 @@ if (complete) {
 
 ## Usage
 
+Create one client and use it for every call, not one for each request: a client keeps its own connections, and in Node one that is thrown away holds them open for a few more seconds.
+
 ### Hashing files and data
 
 ```ts
