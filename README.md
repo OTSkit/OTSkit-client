@@ -178,6 +178,8 @@ The calendars asked are the ones the proof names, not the ones in `calendars`. A
 
 **What `verified` means.** The proof commits to the block that the explorer reports. By default two independent public explorers are asked, blockstream.info and mempool.space, and both must report the same block hash; if they disagree, or the second one cannot be reached, the result is not `verified`. With `esploraUrl`, only that explorer is asked. The SDK does not check proof of work, confirmations or membership in the best chain: that part is the explorers' word. For an independent check, compare `result.blockHash` with a Bitcoin node you run (`bitcoin-cli getblockhash <height>`), or point `esploraUrl` at an explorer backed by your own node. `blockTime` is the time the miner wrote in the header, usually accurate to within a few hours.
 
+**The public explorer limits how much you can ask.** Without an API key, blockstream.info answers 700 requests an hour from one IP address and 500,000 a month (the figures in its own HTTP 429 answer on 23 December 2026). `verify()` sends it two requests for each attestation it checks, and a request that fails is tried again, so a 429 costs more of them. Once the limit is spent the result is `indeterminate` with `OTS_CLIENT_HTTP_ERROR`: the proof is not at fault, and asking again later can verify it. If you verify many proofs, set `esploraUrl` to an explorer of your own. Then only that explorer is asked, and no second one confirms the block.
+
 ```ts
 import { readFile } from 'node:fs/promises'
 import { OpenTimestampsClient, hashFile } from '@otskit/client'
@@ -355,7 +357,8 @@ export const client = new OpenTimestampsClient({
   minimumSuccessfulSubmissions: 2,
 
   // The block explorer verify() asks, alone. Leave it out to ask blockstream.info and
-  // require mempool.space to report the same block.
+  // require mempool.space to report the same block. Set it if you verify many proofs:
+  // blockstream.info limits the requests of one IP address.
   esploraUrl: 'https://explorer.example.org/api',
 
   // Time limits, retries and circuit breaker (see below)
