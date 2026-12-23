@@ -22,8 +22,6 @@
 
 Coming from 0.7? See [MIGRATION.md](https://github.com/OTSkit/OTSkit-client/blob/main/MIGRATION.md), which is also in the package.
 
-**Building OpenTimestamps into your product?** I maintain OTSkit and take on paid work: integration, migration from 0.x, and design of proof storage and verification. Write to [alex@alexalves87.dev](mailto:alex@alexalves87.dev?subject=OTSkit%20integration). Bugs and questions about the packages stay free, in the [issue tracker](https://github.com/OTSkit/OTSkit-client/issues).
-
 ## Contents
 
 - [What it does, and what it leaves to you](#what-it-does-and-what-it-leaves-to-you)
@@ -36,6 +34,7 @@ Coming from 0.7? See [MIGRATION.md](https://github.com/OTSkit/OTSkit-client/blob
 - [Module format](#module-format)
 - [Contributing](#contributing)
 - [Security](#security)
+- [Support](#support)
 - [License](#license)
 
 ## What it does, and what it leaves to you
@@ -699,6 +698,10 @@ To report a vulnerability, follow the [security policy](https://github.com/OTSki
 - [@otskit/core](https://github.com/OTSkit/OTSkit-core) — the proof format this SDK is built on
 - [npm Package](https://www.npmjs.com/package/@otskit/client)
 - [Issue Tracker](https://github.com/OTSkit/OTSkit-client/issues)
+
+## Support
+
+For bug reports and questions, open a [GitHub issue](https://github.com/OTSkit/OTSkit-client/issues). For commercial support or integration consulting, contact [alex@alexalves87.dev](mailto:alex@alexalves87.dev?subject=OTSkit%20integration).
 
 ## License
 
