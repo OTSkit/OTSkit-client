@@ -8,6 +8,29 @@ This guide compares 0.7.2 with 2.0.0 and is ordered by what you have to do. Sect
 touch almost every application; the rest depend on what you use. The code blocks are compiled
 against the package on every change.
 
+## What does not fail by itself
+
+Most of what changed stops a TypeScript build or throws on the first call. These keep
+running and give another result:
+
+- `upgrade()` resolves when no calendar has a confirmation yet. Code that took a resolved
+  call for a complete proof now stores a pending one as final, and `Uint8Array.from(result)`
+  is an empty array (section 2).
+- `result.status === 'network_error'` is never true: the status is `indeterminate`, which
+  also takes the weak-hash and Litecoin-only proofs that were `invalid` and `pending`
+  (section 3).
+- The circuit breaker is off, and `DEFAULT_CALENDARS` are the aggregators (section 4).
+- A test that replaces `globalThis.fetch` no longer intercepts anything: its requests go to
+  the real servers (section 1).
+- Alerts that match the old log lines stop matching (section 9).
+- `upgrade` can return other bytes for the same proof: a `.ots` identified by its hash looks
+  like a new file (section 10).
+
+In JavaScript without type checking, a removed method is only found when its line runs. Check
+the code once with `npx tsc --noEmit --allowJs --checkJs --types node` and your files, with
+`typescript` and `@types/node` installed: it reports the removed names, the old options and
+the old status. Do not let CI pass when the test step fails.
+
 ## 1. Loading the package
 
 | 0.7                                                               | 2.0                                                        |
