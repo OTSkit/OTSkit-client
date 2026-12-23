@@ -1,18 +1,36 @@
 /**
  * Esplora/Blockstream explorer client for on-chain verification.
  */
+// Named, not the global: Deno gives the global only to code installed as a package.
+import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { verifyAgainstRawHeader, VerificationError } from '@otskit/core'
-import type { Attestation, BlockHeader } from '@otskit/core'
-import { ResilientNetworkLayer } from './resilience.js'
+import type { Attestation } from '@otskit/core'
+import { nodeTransport } from '../adapters/node-http.js'
+import { isPublicAddress } from '../security/addresses.js'
+import { baseUrl, boolean } from '../core/options.js'
+import { ResilientNetworkLayer, USER_AGENT } from './resilience.js'
+import type { FetchResponse } from '../adapters/fetch-adapter.js'
 import { hexToBytes } from '../utils/hex.js'
-import { Logger } from '../types.js'
-import { EsploraResponseError, ValidationError } from '../errors.js'
+import type { Logger, ResilienceInput } from '../types.js'
+import {
+  EsploraResponseError,
+  NetworkError,
+  OpenTimestampsClientError,
+  ValidationError,
+} from '../errors.js'
 
 /** Default public Esplora explorer (Bitcoin mainnet). */
 export const PUBLIC_ESPLORA_URL = 'https://blockstream.info/api'
 
-/** Maximum size of an Esplora response (DoS defense). A JSON block header is a few hundred bytes. */
+/**
+ * A second public explorer, run by another operator. With the default explorer, `verify` only
+ * accepts a block that this one reports too. Not exported: a caller who sets `esploraUrl` has
+ * chosen the source and is asked nothing else.
+ */
+export const WITNESS_ESPLORA_URL = 'https://mempool.space/api'
+
+/** Maximum size of an Esplora response (DoS defense). A block hash or a header is under 200 bytes. */
 export const MAX_ESPLORA_RESPONSE_SIZE = 100_000
 
 /** Raw Bitcoin block header is always exactly 80 bytes. */
@@ -22,9 +40,35 @@ const RAW_HEADER_SIZE = 80
 const HEX64_RE = /^[0-9a-f]{64}$/i
 
 export interface EsploraClientOptions {
-  /** Base URL of the explorer (defaults to Blockstream). Useful for pointing to a Litecoin Esplora. */
+  /**
+   * Base URL of the explorer (defaults to Blockstream): https, with no credentials, query or
+   * fragment. Useful for pointing to a Litecoin Esplora.
+   */
   url?: string
+  /**
+   * Lets the explorer be at a private address (a node on localhost or on the local network),
+   * and over plain http. Without it a connection is only opened to a public address.
+   *
+   * @default false
+   */
+  allowPrivate?: boolean
+  /** Timeouts, retries and circuit breaker of this explorer's requests. Defaults as in the client. */
+  resilience?: ResilienceInput
+  /** Receives what this explorer is asked and what fails. */
   logger?: Logger
+}
+
+// Lets this package hand an explorer the network layer of its client. The key never leaves the
+// package, so a caller cannot plant a layer through the options.
+const LAYER = Symbol('networkLayer')
+type WithLayer = EsploraClientOptions & { [LAYER]?: ResilientNetworkLayer }
+
+/** An explorer that sends its requests through an existing network layer. Not exported. */
+export function esploraOver(
+  networkLayer: ResilientNetworkLayer,
+  options: EsploraClientOptions = {}
+): EsploraClient {
+  return new EsploraClient({ ...options, [LAYER]: networkLayer } as EsploraClientOptions)
 }
 
 /**
@@ -37,113 +81,129 @@ function sha256dDisplayHex(data: Uint8Array): string {
   return Buffer.from(second).reverse().toString('hex')
 }
 
-/** Client for a remote Esplora explorer. */
+/**
+ * Asks one Esplora block explorer, with its own time limits and retries. For checking an
+ * attestation against a source of your choice with `verifyTimestampAttestation`; `verify()` of
+ * the client needs none of this.
+ */
 export class EsploraClient {
   readonly #url: string
   readonly #networkLayer: ResilientNetworkLayer
   readonly #logger: Logger | undefined
 
-  constructor(networkLayer: ResilientNetworkLayer, options: EsploraClientOptions = {}) {
-    const raw = options.url ?? PUBLIC_ESPLORA_URL
-    let parsed: URL
-    try {
-      parsed = new URL(raw)
-    } catch {
-      throw new ValidationError(`invalid Esplora URL: ${raw}`)
+  /**
+   * @throws {ValidationError} For a wrong option, and for the `(networkLayer, options)` form of
+   *   0.7, which would otherwise ask the default explorer whatever URL was meant.
+   */
+  constructor(options: EsploraClientOptions = {}) {
+    // 0.7 took (networkLayer, options). Read as options, that form would query the default
+    // explorer whatever URL was meant, so it is refused.
+    if (
+      arguments.length > 1 ||
+      typeof (options as { request?: unknown } | null)?.request === 'function'
+    ) {
+      throw new ValidationError(
+        'EsploraClient takes one options object: new EsploraClient({ url, resilience, logger })'
+      )
     }
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      throw new ValidationError(`Esplora URL must use http(s): ${raw}`)
-    }
-    this.#networkLayer = networkLayer
+    const allowPrivate = boolean(options.allowPrivate, 'allowPrivate', false)
+    const given = (options as WithLayer)[LAYER]
+    // The client that hands over its layer has already checked the URL under its own options.
+    const raw = baseUrl(
+      options.url ?? PUBLIC_ESPLORA_URL,
+      'url',
+      allowPrivate || given !== undefined
+    )
+    this.#networkLayer =
+      given ??
+      new ResilientNetworkLayer(
+        options.resilience,
+        options.logger,
+        USER_AGENT,
+        nodeTransport(allowPrivate ? undefined : isPublicAddress)
+      )
     this.#url = raw.replace(/\/+$/, '')
     this.#logger = options.logger
   }
 
-  /** Returns the block hash (64-char hex, lowercase) at the given height. */
+  /**
+   * Returns the block hash (64-char hex, lowercase) at the given height.
+   *
+   * @throws {ValidationError} If the height is not a non-negative safe integer
+   * @throws {NetworkError} `OTS_CLIENT_BLOCK_NOT_FOUND` when the explorer has no block there,
+   *   or the code of whatever kept it from answering
+   */
   async blockHash(height: number, signal?: AbortSignal): Promise<string> {
     if (!Number.isSafeInteger(height) || height < 0) {
       throw new ValidationError(`block height must be a non-negative safe integer; got ${height}`)
     }
     this.#logger?.debug(`Esplora block-height ${height}`)
-    const response = await this.#networkLayer.request(
-      this.#url,
-      {
-        url: `${this.#url}/block-height/${height}`,
-        method: 'GET',
-        headers: { Accept: 'text/plain' },
-      },
-      signal
-    )
-    const text = this.#decode(response.data).trim()
-    if (!HEX64_RE.test(text)) {
-      throw new EsploraResponseError(`esplora returned an invalid block hash for height ${height}`)
-    }
-    return text.toLowerCase()
-  }
-
-  /** Returns the block header (merkle root + timestamp) for the given hash. */
-  async block(hash: string, signal?: AbortSignal): Promise<BlockHeader> {
-    if (typeof hash !== 'string' || !HEX64_RE.test(hash)) {
-      throw new ValidationError('block hash must be a 64-char hex string')
-    }
-    this.#logger?.debug(`Esplora block ${hash}`)
-    const response = await this.#networkLayer.request(
-      this.#url,
-      { url: `${this.#url}/block/${hash}`, method: 'GET', headers: { Accept: 'application/json' } },
-      signal
-    )
-    const text = this.#decode(response.data)
-    let body: unknown
-    try {
-      body = JSON.parse(text)
-    } catch (err) {
-      throw new EsploraResponseError('esplora returned a non-JSON block response', {
-        /* v8 ignore next */
-        ...(err instanceof Error ? { cause: err } : {}),
+    return this.#networkLayer
+      .request(
+        this.#url,
+        {
+          url: `${this.#url}/block-height/${height}`,
+          method: 'GET',
+          headers: { Accept: 'text/plain' },
+          maxResponseBytes: MAX_ESPLORA_RESPONSE_SIZE,
+        },
+        signal,
+        (response) => {
+          const text = this.#decode(response).trim()
+          if (!HEX64_RE.test(text)) {
+            throw new EsploraResponseError(
+              `esplora returned an invalid block hash for height ${height}`
+            )
+          }
+          return text.toLowerCase()
+        }
+      )
+      .catch((cause: unknown) => {
+        if (!(cause instanceof NetworkError) || cause.status !== 404) throw cause
+        // The explorer answered: it has no such block. Not the same as failing to reach it.
+        throw new NetworkError(
+          `the explorer has no block at height ${height}`,
+          { cause, status: 404, retryable: false },
+          'OTS_CLIENT_BLOCK_NOT_FOUND'
+        )
       })
-    }
-    if (typeof body !== 'object' || body === null) {
-      throw new EsploraResponseError('esplora block response is not an object')
-    }
-    const { merkle_root: merkleroot, timestamp: time } = body as Record<string, unknown>
-    if (typeof merkleroot !== 'string' || !HEX64_RE.test(merkleroot)) {
-      throw new EsploraResponseError('esplora block merkle_root is not a 64-char hex string')
-    }
-    if (typeof time !== 'number' || !Number.isInteger(time) || time <= 0) {
-      throw new EsploraResponseError('esplora block timestamp is not a positive integer')
-    }
-    return { merkleroot, time }
   }
 
   /**
-   * Fetches the raw 80-byte block header for `hash` and self-authenticates it:
-   * sha256d(rawHeader) reversed must equal `hash`. This removes trust in the explorer's
-   * JSON layer — the raw header is cryptographically bound to the block hash we requested.
+   * Fetches the raw 80-byte block header for `hash` and checks that it is that header:
+   * sha256d(rawHeader) reversed must equal `hash`. This binds the header to the hash that was
+   * asked for; that the hash is a block of the Bitcoin chain is still the explorer's word.
    */
   async rawBlockHeader(hash: string, signal?: AbortSignal): Promise<Uint8Array> {
     if (typeof hash !== 'string' || !HEX64_RE.test(hash)) {
       throw new ValidationError('block hash must be a 64-char hex string')
     }
     this.#logger?.debug(`Esplora raw header ${hash}`)
-    const response = await this.#networkLayer.request(
+    return this.#networkLayer.request(
       this.#url,
       {
         url: `${this.#url}/block/${hash}/header`,
         method: 'GET',
         headers: { Accept: 'text/plain' },
+        maxResponseBytes: MAX_ESPLORA_RESPONSE_SIZE,
       },
-      signal
+      signal,
+      (response) => this.#readHeader(response, hash)
     )
+  }
+
+  /** Runs inside the request: a header that is not the one asked for counts against the explorer. */
+  #readHeader(response: FetchResponse, hash: string): Uint8Array {
     // Esplora serves the raw header as a hex string (160 chars), not binary bytes,
     // ignoring the requested Accept type. Decode it before checking the 80-byte size
     // and before self-authentication, both of which operate on the decoded header.
-    const hex = this.#decode(response.data).trim()
+    const hex = this.#decode(response).trim()
     let data: Uint8Array
     try {
       data = hexToBytes(hex)
     } catch (cause) {
       throw new EsploraResponseError('esplora returned a non-hex raw block header', {
-        ...(cause instanceof Error ? { cause } : {}),
+        cause,
       })
     }
     if (data.length !== RAW_HEADER_SIZE) {
@@ -161,12 +221,15 @@ export class EsploraClient {
     return data
   }
 
-  /** Decodes the response body as text, enforcing the size limit (fail-closed). */
-  #decode(data: Uint8Array): string {
-    if (data.length > MAX_ESPLORA_RESPONSE_SIZE) {
-      throw new EsploraResponseError(
-        `esplora response of ${data.length} bytes exceeds limit ${MAX_ESPLORA_RESPONSE_SIZE}`
-      )
+  /** Decodes the body of a 200 as text. Its size was limited while it was read. */
+  #decode({ status, data }: FetchResponse): string {
+    // Any other success means something else (partial content, changed by a proxy).
+    if (status !== 200) {
+      throw new NetworkError(`esplora answered HTTP ${status}; only 200 carries the answer`, {
+        code: 'OTS_CLIENT_HTTP_ERROR',
+        status,
+        retryable: false,
+      })
     }
     // fatal: true — the Esplora API is pure ASCII; non-UTF-8 bytes indicate a corrupted
     // or compromised response. Explicit fail-closed behavior.
@@ -174,7 +237,7 @@ export class EsploraClient {
       return new TextDecoder('utf-8', { fatal: true }).decode(data)
     } catch (cause) {
       throw new EsploraResponseError('esplora response contains invalid UTF-8 bytes', {
-        ...(cause instanceof Error ? { cause } : {}),
+        cause,
       })
     }
   }
@@ -188,6 +251,9 @@ export class EsploraClient {
  * a Litecoin Esplora for Litecoin). Returns the block time (epoch seconds) on success;
  * throws `VerificationError` if the digest does not match or the attestation is not
  * on-chain verifiable (`pending`/`unknown`). Fail-closed.
+ *
+ * Which block sits at that height is the explorer's word: neither proof of work nor
+ * membership in the best chain is checked. Point `explorer` at a source you trust.
  */
 export async function verifyTimestampAttestation(
   digest: Uint8Array,
@@ -195,14 +261,46 @@ export async function verifyTimestampAttestation(
   explorer: EsploraClient,
   signal?: AbortSignal
 ): Promise<number> {
+  return (await checkAttestation(digest, attestation, explorer, undefined, signal)).blockTime
+}
+
+/**
+ * The block an attestation is verified against. With a `witness`, it must report the same
+ * block hash for the height, so one explorer alone cannot make up a block. Not exported.
+ */
+export async function checkAttestation(
+  digest: Uint8Array,
+  attestation: Attestation,
+  explorer: EsploraClient,
+  witness: EsploraClient | undefined,
+  signal?: AbortSignal
+): Promise<{ blockHash: string; blockTime: number }> {
   if (attestation.kind !== 'bitcoin' && attestation.kind !== 'litecoin') {
     throw new VerificationError(
       `cannot verify a '${attestation.kind}' attestation against the chain`
     )
   }
-  const hash = await explorer.blockHash(attestation.height, signal)
-  // Raw 80-byte header is self-authenticating: sha256d(header) == block hash.
-  // This removes reliance on the explorer's JSON parsing of merkle_root.
-  const rawHeader = await explorer.rawBlockHeader(hash, signal)
-  return verifyAgainstRawHeader(digest, rawHeader)
+  const { height } = attestation
+  const blockHash = await explorer.blockHash(height, signal)
+  if (witness !== undefined) {
+    const confirmed = await witness.blockHash(height, signal).catch((cause: unknown) => {
+      // Only an explorer failure is reported as one: anything else is a failure of this code.
+      if (!(cause instanceof OpenTimestampsClientError)) throw cause
+      // Says whose failure it was: the first explorer did answer.
+      const { hostname } = new URL(WITNESS_ESPLORA_URL)
+      throw new NetworkError(
+        `the second explorer (${hostname}) did not confirm block ${height}: ${cause.message}`,
+        { cause },
+        cause.code
+      )
+    })
+    if (confirmed !== blockHash) {
+      throw new EsploraResponseError(`the explorers disagree about the block at height ${height}`, {
+        code: 'OTS_CLIENT_EXPLORERS_DISAGREE',
+      })
+    }
+  }
+  // The header is bound to the hash: sha256d(header) == block hash.
+  const rawHeader = await explorer.rawBlockHeader(blockHash, signal)
+  return { blockHash, blockTime: verifyAgainstRawHeader(digest, rawHeader) }
 }

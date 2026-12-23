@@ -1,0 +1,38 @@
+name: Live servers
+
+# The public client against the public calendars and block explorers, once a week and on
+# request. It is not part of CI and no release waits for it: a red run says that a server of
+# someone else changed or is down, or that this client no longer speaks to it.
+on:
+  schedule:
+    - cron: '20 6 * * 2'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  live:
+    name: Stamp, upgrade and verify against the public servers
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.x'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install the reference client
+        run: pip install opentimestamps-client==0.8.0
+      - run: npm ci
+      - run: npm run live:check
+        env:
+          OTS_PYTHON_BIN: ots

@@ -3,6 +3,7 @@
  */
 
 import { RetryOptions, Logger } from '../types.js'
+import { interruption, isRetryable } from '../errors.js'
 
 /**
  * Calculate delay for next retry attempt
@@ -25,7 +26,7 @@ function calculateDelay(attempt: number, options: RetryOptions): number {
   }
 
   // Apply max delay cap
-  if (maxDelayMs && delay > maxDelayMs) {
+  if (maxDelayMs !== undefined && delay > maxDelayMs) {
     delay = maxDelayMs
   }
 
@@ -54,15 +55,14 @@ function calculateDelay(attempt: number, options: RetryOptions): number {
  */
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    /* v8 ignore next 4 */
     if (signal?.aborted) {
-      reject(new Error('Aborted'))
+      reject(interruption(signal))
       return
     }
-
     const onAbort = (): void => {
       clearTimeout(timeout)
-      reject(new Error('Aborted'))
+      // signal is defined: only its listener calls this.
+      reject(interruption(signal!))
     }
 
     const timeout = setTimeout(() => {
@@ -75,58 +75,51 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * Execute a function with retry logic
+ * Runs `fn`, and runs it again after a failure that may pass (`retryable: true`) while attempts
+ * remain. Any other failure ends it at once, untouched. A wait the server asked for
+ * (`retryAfterMs`) is taken when it is longer than the backoff, unless it would not be over
+ * before `deadline` (a `performance.now()` value): then the failure is the answer.
  */
 export async function withRetry<T>(
   fn: () => Promise<T>,
   options: RetryOptions,
   logger?: Logger,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  deadline?: number
 ): Promise<T> {
   if (!options.enabled) {
     return fn()
   }
 
-  let lastError: Error | undefined
-
-  for (let attempt = 1; attempt <= options.maxAttempts; attempt++) {
+  for (let attempt = 1; ; attempt++) {
     try {
       logger?.debug(`Attempt ${attempt}/${options.maxAttempts}`)
       return await fn()
     } catch (error) {
-      /* v8 ignore next */
-      lastError = error instanceof Error ? error : new Error(String(error))
-
-      // Don't retry if aborted
+      // Whoever aborted says how the request ended, not the failure that came before.
       if (signal?.aborted) {
-        throw lastError
+        throw interruption(signal)
       }
 
-      // Don't retry if error is marked as non-retryable (4xx errors)
-      if ((error as any).retryable === false) {
-        logger?.debug('Error is not retryable (4xx client error), failing immediately')
-        throw lastError
+      if (!isRetryable(error)) {
+        logger?.debug('Error is not retryable, failing immediately')
+        throw error
       }
 
-      // Don't retry on last attempt
-      if (attempt === options.maxAttempts) {
+      if (attempt >= options.maxAttempts) {
         logger?.warn(`All ${options.maxAttempts} attempts failed`)
-        throw lastError
+        throw error
       }
 
-      // Calculate delay and wait
-      const delay = calculateDelay(attempt, options)
+      const asked = error.retryAfterMs ?? 0
+      const delay = Math.max(calculateDelay(attempt, options), asked)
+      if (asked > 0 && deadline !== undefined && performance.now() + delay >= deadline) {
+        logger?.debug(`The server asks to wait ${asked}ms, longer than the time left`)
+        throw error
+      }
       logger?.debug(`Retry attempt ${attempt} failed, waiting ${delay}ms before next attempt`)
 
-      try {
-        await sleep(delay, signal)
-      } catch {
-        // Sleep was aborted
-        throw lastError
-      }
+      await sleep(delay, signal)
     }
   }
-
-  // This should never happen, but TypeScript needs it
-  throw lastError || new Error('Retry failed')
 }

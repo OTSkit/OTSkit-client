@@ -5,43 +5,44 @@
   "author": "alexalves87",
   "license": "MIT",
   "type": "module",
-  "main": "./dist/index.cjs",
+  "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "import": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
-      },
-      "require": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.cjs"
-      }
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     },
     "./browser": {
-      "import": {
-        "types": "./dist/browser.d.ts",
-        "default": "./dist/browser.js"
-      }
+      "types": "./dist/browser.d.ts",
+      "default": "./dist/browser.js"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "MIGRATION.md",
+    "SECURITY.md"
   ],
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
-    "typecheck:browser": "tsc -p tsconfig.browser.json",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.browser.json && tsc -p tests/tsconfig.json",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
+    "mutation": "stryker run",
+    "api:check": "node scripts/api-check.mjs",
+    "api:update": "node scripts/api-check.mjs --update",
+    "browser:check": "node scripts/browser-smoke.mjs",
+    "live:check": "vitest run --config vitest.live.config.ts",
     "test:watch": "vitest",
-    "lint": "eslint .",
-    "format": "prettier --write src tests",
-    "semantic-release": "semantic-release"
+    "lint": "eslint --max-warnings 0 .",
+    "format": "prettier --write src tests README.md MIGRATION.md CONTRIBUTING.md",
+    "format:check": "prettier --check src tests README.md MIGRATION.md CONTRIBUTING.md",
+    "semantic-release": "semantic-release",
+    "prepublishOnly": "node scripts/publishable.mjs"
   },
   "keywords": [
     "otskit",
@@ -65,14 +66,18 @@
     "url": "https://github.com/OTSkit/OTSkit-client.git"
   },
   "dependencies": {
-    "@otskit/core": "^0.2.0"
+    "@otskit/core": "^1.0.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@semantic-release/changelog": "^7.0.0",
     "@semantic-release/git": "^11.0.0",
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/vitest-runner": "^10.2.0",
     "@types/node": "^26.1.1",
     "@vitest/coverage-v8": "^5.0.0",
+    "@vitest/eslint-plugin": "^1.6.28",
+    "esbuild": "^0.28.2",
     "eslint": "^10.0.1",
     "fast-check": "^4.3.0",
     "msw": "^3.0.3",

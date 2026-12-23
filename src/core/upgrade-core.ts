@@ -1,82 +1,208 @@
 /**
  * Shared upgrade logic, expressed over Uint8Array so it runs in both Node and the browser.
- * Queries the calendars named by pending attestations (validated against the allowlist), merges
- * the returned Timestamps, and returns the updated proof bytes. Throws UpgradeError if nothing
- * changed and the proof was not already complete. No Buffer here, so the browser bundle stays free
- * of node: built-ins.
+ * Queries, once and at the same time, the calendars named by the pending attestations of a proof without Bitcoin
+ * (or of any proof, with `askPending`; those the client's allowlist admits), merges the returned Timestamps, and returns the proof to
+ * keep with what the round found. A calendar that answers 404 has nothing yet: that is not a
+ * failure. Throws UpgradeError if nothing changed and a calendar failed (an answer a browser kept
+ * from the page is listed in `failures` but does not make the round throw), or if none can be asked.
+ * No Buffer here, so the browser bundle stays free of node: built-ins.
  */
-import { DetachedTimestampFile } from '@otskit/core'
+import { DetachedTimestampFile, type Timestamp } from '@otskit/core'
 import { ResilientNetworkLayer } from '../network/resilience.js'
-import { CalendarClient, DEFAULT_CALENDAR_WHITELIST } from '../network/calendar.js'
-import { ValidationError, UpgradeError, CommitmentNotFoundError } from '../errors.js'
-import { Logger } from '../types.js'
+import { CalendarClient, calendarNamed, type UrlWhitelist } from '../network/calendar.js'
+import {
+  ValidationError,
+  NetworkError,
+  UpgradeError,
+  CommitmentNotFoundError,
+  interruption,
+  type ClientErrorCode,
+} from '../errors.js'
+import { Logger, UpgradeFailure, UpgradeResult } from '../types.js'
+import { copyBytes, oversize, readProof, tooCostly } from './shared.js'
+import { MAX_QUESTIONS } from './options.js'
+import { bytesToHex } from '../utils/hex.js'
 
-/** Byte comparison for public data where timing does not matter. Accumulates instead of
- * short-circuiting so a single length check is the only branch. */
-function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false
-  let diff = 0
-  for (let i = 0; i < a.length; i++) {
-    // Both indices are in range: the loop is bounded by a.length and the lengths match.
-    diff |= a[i]! ^ b[i]!
-  }
-  return diff === 0
+/** Failures that say why a calendar was not heard, not that it failed: they reject nothing. */
+const QUIET: ReadonlySet<unknown> = new Set([
+  'OTS_CLIENT_ANSWER_UNREADABLE',
+  'OTS_CLIENT_CALENDAR_NOT_ALLOWED',
+  'OTS_CLIENT_TOO_MANY_CALENDARS',
+])
+const isQuiet = (error: Error): boolean => QUIET.has((error as { code?: unknown }).code)
+
+/**
+ * Every pending attestation of the tree with the node that holds it, at any depth and whatever
+ * else the nodes above attest: each one is a calendar that may know the way to Bitcoin.
+ */
+function pendingAttestations(
+  node: Timestamp
+): Array<{ node: Timestamp; uri: string; key: string }> {
+  const here = node.attestations.flatMap((att) =>
+    // The calendar as it is asked: another spelling of its URL (a slash at the end, the host
+    // in capitals, the default port) does not make it another one.
+    att.kind === 'pending'
+      ? [
+          {
+            node,
+            uri: att.uri,
+            key: `${calendarNamed(att.uri)} ${bytesToHex(node.getDigest())}`,
+          },
+        ]
+      : []
+  )
+  return here.concat(node.branches.flatMap((branch) => pendingAttestations(branch.stamp)))
 }
 
+/**
+ * `allowed` decides which calendars a proof may send the client to. Which addresses those may
+ * be at is decided by the transport of the network layer; a refusal is that calendar's failure.
+ */
 export async function upgradeProofBytes(
   incompleteProof: Uint8Array,
+  allowed: UrlWhitelist,
   networkLayer: ResilientNetworkLayer,
   logger?: Logger,
-  signal?: AbortSignal
-): Promise<Uint8Array> {
+  signal?: AbortSignal,
+  askPending = false
+): Promise<UpgradeResult> {
+  const tooLarge = oversize(incompleteProof)
+  if (tooLarge !== undefined) {
+    throw new ValidationError(tooLarge, { code: 'OTS_CLIENT_PROOF_TOO_LARGE' })
+  }
+  const proof = copyBytes(incompleteProof, 'Proof')
+  // A cancelled call says so whatever the proof is, complete or unreadable.
+  if (signal?.aborted) throw interruption(signal)
   let detached: DetachedTimestampFile
   try {
-    detached = DetachedTimestampFile.deserialize(incompleteProof)
+    detached = DetachedTimestampFile.deserialize(proof)
   } catch (error) {
-    throw new ValidationError('Invalid .ots proof format', {
-      /* v8 ignore next */
-      ...(error instanceof Error ? { cause: error } : {}),
-    })
+    throw tooCostly(error)
+      ? new ValidationError(error.message, { cause: error, code: 'OTS_CLIENT_PROOF_TOO_COSTLY' })
+      : new ValidationError('Invalid .ots proof format', {
+          cause: error,
+          code: 'OTS_CLIENT_INVALID_PROOF',
+        })
   }
 
-  if (detached.timestamp.isTimestampComplete()) {
+  // Complete means Bitcoin: the only chain `verify` can check. Any other attestation leaves the
+  // pending ones worth asking. It is taken at its word: only `verify` checks it, and a caller
+  // whose Bitcoin attestation did not verify asks the pending ones with `askPending`.
+  if (!askPending && detached.timestamp.hasBitcoinAttestation()) {
     logger?.info('Proof already complete; nothing to upgrade')
-    return incompleteProof
+    return { proof, complete: true, changed: false, failures: [] }
   }
 
   const before = detached.serializeToBytes()
 
-  for (const subStamp of detached.timestamp.directlyVerified()) {
-    /* v8 ignore next */
-    if (subStamp.isTimestampComplete()) continue
-    for (const att of subStamp.attestations) {
-      if (att.kind !== 'pending') continue
-      if (!DEFAULT_CALENDAR_WHITELIST.contains(att.uri)) {
-        logger?.warn(`Ignoring attestation from non-whitelisted calendar ${att.uri}`)
-        continue
-      }
+  // One round over what the proof names on entry: the list is taken before the first request,
+  // so a pending attestation that arrives in a response waits for the next call.
+  const failures: UpgradeFailure[] = []
+  // One question per calendar and commitment, however many nodes of the proof ask it.
+  const questions = new Map<string, { uri: string; commitment: Uint8Array }>()
+  // A calendar that is not asked is said once, however many times the proof names it.
+  const notAsked = new Set<string>()
+  const skip = (uri: string, code: ClientErrorCode, why: string): void => {
+    if (notAsked.has(uri)) return
+    notAsked.add(uri)
+    logger?.warn(`Not asking ${uri}: ${why}`)
+    failures.push({ calendar: uri, error: new ValidationError(why, { code }) })
+  }
+  for (const { node, uri, key } of pendingAttestations(detached.timestamp)) {
+    if (!allowed.contains(uri)) {
+      skip(
+        uri,
+        'OTS_CLIENT_CALENDAR_NOT_ALLOWED',
+        'the calendar is not in the list this client may ask'
+      )
+      continue
+    }
+    if (questions.has(key)) continue
+    if (questions.size < MAX_QUESTIONS) questions.set(key, { uri, commitment: node.getDigest() })
+    else {
+      skip(
+        uri,
+        'OTS_CLIENT_TOO_MANY_CALENDARS',
+        `the proof holds more than the ${MAX_QUESTIONS} questions of one call; this calendar has one left out`
+      )
+    }
+  }
+  const asked = questions.size
+  // All at once: a calendar that is slow costs the call its own time limit, not one per calendar.
+  const answers = await Promise.all(
+    [...questions].map(async ([key, { uri, commitment }]) => {
       try {
-        const upgraded = await new CalendarClient(att.uri, networkLayer, logger).getTimestamp(
-          subStamp.getDigest(),
+        const upgraded = await new CalendarClient(uri, networkLayer, logger).getTimestamp(
+          commitment,
           signal
         )
-        subStamp.merge(upgraded)
-      } catch (err) {
-        if (err instanceof CommitmentNotFoundError) {
-          logger?.debug(`Calendar ${att.uri} has not confirmed yet`)
-          continue
-        }
-        /* v8 ignore next */
-        logger?.warn(
-          `Failed to query ${att.uri}: ${err instanceof Error ? err.message : String(err)}`
-        )
+        return { ok: true as const, uri, key, upgraded }
+      } catch (failure: unknown) {
+        return { ok: false as const, uri, failure }
       }
+    })
+  )
+  // The caller stopped the round: nothing is returned, whatever had arrived.
+  if (signal?.aborted) throw interruption(signal)
+  // Merged in the order of the proof, not of arrival. Each answer goes into a copy of the proof
+  // as accepted so far, under every node that asks for it, and stays only if the whole can be
+  // read again: one that fits its node can still make the proof too deep, too large or too
+  // costly to read, and a proof that cannot be read back is no proof.
+  let accepted = before
+  for (const answer of answers) {
+    const { uri } = answer
+    if (answer.ok) {
+      try {
+        const candidate = DetachedTimestampFile.deserialize(accepted)
+        for (const { node, key } of pendingAttestations(candidate.timestamp)) {
+          if (key === answer.key) node.merge(answer.upgraded)
+        }
+        const bytes = candidate.serializeToBytes()
+        readProof(bytes)
+        accepted = bytes
+        detached = candidate
+      } catch (cause) {
+        const error = new NetworkError(
+          `calendar ${uri} answered with a timestamp that does not fit in the proof`,
+          { cause, code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE' }
+        )
+        logger?.warn(`Failed to query ${uri}: ${error.message}`)
+        failures.push({ calendar: uri, error })
+      }
+    } else if (answer.failure instanceof CommitmentNotFoundError) {
+      logger?.debug(`Calendar ${uri} has not confirmed yet`)
+    } else {
+      const { failure } = answer
+      const error = failure instanceof Error ? failure : new Error(String(failure))
+      logger?.warn(`Failed to query ${uri}: ${error.message}`)
+      failures.push({ calendar: uri, error })
     }
   }
 
-  const after = detached.serializeToBytes()
-  if (bytesEqual(before, after)) {
-    throw new UpgradeError('No calendar has confirmed the timestamp yet (Bitcoin not yet mined)')
+  if (asked === 0) {
+    throw new UpgradeError(
+      'The proof has no Bitcoin attestation and names no calendar that can be asked',
+      failures,
+      { code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK' }
+    )
   }
-  return after
+
+  const after = accepted
+  // A merge only ever adds, and what it adds takes bytes: longer means changed.
+  const changed = after.length !== before.length
+  // A calendar that could not be heard may be the one that knows: without anything new, the
+  // round says nothing about the proof. A GET a page got no readable answer to is listed but
+  // does not reject: it is how a public calendar says "not yet" to a page.
+  if (!changed && failures.some((failure) => !isQuiet(failure.error))) {
+    throw new UpgradeError(
+      `${failures.length} calendar(s) failed and none gave anything new`,
+      failures
+    )
+  }
+  return {
+    proof: changed ? after : proof,
+    complete: detached.timestamp.hasBitcoinAttestation(),
+    changed,
+    failures,
+  }
 }

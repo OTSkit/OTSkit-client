@@ -4,6 +4,5 @@
  * barrel preserves the historical import path for Node consumers.
  */
 export { orchestrateStamp } from './stamp.js'
-export type { CalendarUrlValidator } from './stamp.js'
 export { orchestrateUpgrade } from './upgrade.js'
 export { orchestrateVerify, MAX_BITCOIN_ATTESTATIONS } from './verify.js'

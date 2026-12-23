@@ -5,3 +5,6 @@
 *.json text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+*.ots binary
+# NIST response files keep the line endings they were published with.
+*.rsp -text

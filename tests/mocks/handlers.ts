@@ -7,12 +7,13 @@ import { http, HttpResponse } from 'msw'
 import {
   Timestamp,
   DetachedTimestampFile,
+  OpAppend,
+  OpReverse,
   OpSHA256,
   makePending,
   makeBitcoin,
-  bytesToHex,
-  StreamSerializationContext,
 } from '@otskit/core'
+import { bytesToHex, hexToBytes } from '../../src/utils/hex.js'
 
 const CALENDAR_URLS = [
   'https://alice.btc.calendar.opentimestamps.org',
@@ -21,24 +22,22 @@ const CALENDAR_URLS = [
   'https://btc.calendar.catallaxy.com',
 ]
 
-/** Local hex decoder (no dependency on whether core exports hexToBytes). */
-function hexToBytes(hex: string): Uint8Array {
-  const out = new Uint8Array(hex.length / 2)
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
-  return out
-}
-
-function serializeTimestamp(ts: Timestamp): Uint8Array {
-  const sc = new StreamSerializationContext()
-  ts.serialize(sc)
-  return sc.getOutput()
+/**
+ * The public aggregators and the calendar each one names in the pending attestation it answers
+ * with (what the real servers did on 2026-12-21): a pool never names itself.
+ */
+export const CALENDAR_BEHIND: Readonly<Record<string, string>> = {
+  'https://a.pool.opentimestamps.org': 'https://alice.btc.calendar.opentimestamps.org',
+  'https://b.pool.opentimestamps.org': 'https://bob.btc.calendar.opentimestamps.org',
+  'https://a.pool.eternitywall.com': 'https://finney.calendar.eternitywall.com',
+  'https://ots.btc.catallaxy.com': 'https://btc.calendar.catallaxy.com',
 }
 
 /** PENDING calendar response (not yet confirmed) committed to `commitment`. */
 export function pendingResponseFor(commitment: Uint8Array, uri: string): Uint8Array {
   const ts = new Timestamp(commitment)
   ts.addAttestation(makePending(uri))
-  return serializeTimestamp(ts)
+  return ts.serializeToBytes()
 }
 
 /** COMPLETE (Bitcoin) calendar response committed to `commitment`. */
@@ -46,8 +45,34 @@ export function bitcoinResponseFor(commitment: Uint8Array, height: number): Uint
   const ts = new Timestamp(commitment)
   const leaf = ts.add(new OpSHA256())
   leaf.addAttestation(makeBitcoin(height))
-  return serializeTimestamp(ts)
+  return ts.serializeToBytes()
 }
+
+/**
+ * A calendar response under 10 kB that core reads on its own at about three quarters of what
+ * it lets one read cost: 22 chains of 248 reversals of a 4 kB message, each ending in Bitcoin
+ * at height `seed`. Two of them with different seeds do not fit in one proof.
+ */
+export function heavyResponseFor(commitment: Uint8Array, seed: number): Uint8Array {
+  const answer = new Timestamp(commitment)
+  const wide = answer.add(new OpAppend(new Uint8Array(4000).fill(seed)))
+  for (let chain = 0; chain < 22; chain++) {
+    let tip = wide.add(new OpAppend(Uint8Array.of(chain)))
+    for (let i = 0; i < 248; i++) tip = tip.add(new OpReverse())
+    tip.addAttestation(makeBitcoin(seed))
+  }
+  return answer.serializeToBytes()
+}
+
+/** A proof under 20 kB that takes more to read than core lets one read cost. */
+export const COSTLY_OTS: Uint8Array = (() => {
+  const detached = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0xaa))
+  const root = detached.timestamp
+  for (const seed of [1, 2]) {
+    root.merge(Timestamp.deserialize(heavyResponseFor(root.getDigest(), seed), root.getDigest()))
+  }
+  return detached.serializeToBytes()
+})()
 
 const arrayBufferOf = (bytes: Uint8Array): ArrayBuffer =>
   bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
@@ -107,6 +132,13 @@ export const handlers = [
       return otsResponse(pendingResponseFor(digest, url))
     })
   ),
+  // An aggregator takes the digest and answers for the calendar behind it.
+  ...Object.entries(CALENDAR_BEHIND).map(([pool, calendar]) =>
+    http.post(`${pool}/digest`, async ({ request }) => {
+      const digest = new Uint8Array(await request.arrayBuffer())
+      return otsResponse(pendingResponseFor(digest, calendar))
+    })
+  ),
   // Real OTS protocol: upgrade. Default is pending (not yet confirmed).
   ...CALENDAR_URLS.map((url) =>
     http.get(`${url}/timestamp/:hex`, ({ params }) => {
@@ -116,26 +148,17 @@ export const handlers = [
   ),
   // Esplora — block-height (text), raw header as a hex string (matches the real API,
   // which serves this endpoint as text/plain hex, not binary), self-authenticating.
-  http.get('https://blockstream.info/api/block-height/:height', ({ params }) => {
-    if (String(params.height) === String(BITCOIN_HEIGHT))
-      return HttpResponse.text(COMPLETE_BLOCK_HASH)
-    return new HttpResponse(null, { status: 404 })
-  }),
+  // The second explorer (mempool.space) is only asked for the hash, and reports the same block.
+  ...['https://blockstream.info/api', 'https://mempool.space/api'].map((explorer) =>
+    http.get(`${explorer}/block-height/:height`, ({ params }) => {
+      if (String(params.height) === String(BITCOIN_HEIGHT))
+        return HttpResponse.text(COMPLETE_BLOCK_HASH)
+      return new HttpResponse(null, { status: 404 })
+    })
+  ),
   http.get('https://blockstream.info/api/block/:hash/header', ({ params }) => {
     if (String(params.hash) === COMPLETE_BLOCK_HASH) {
       return HttpResponse.text(bytesToHex(COMPLETE_RAW_HEADER))
-    }
-    return new HttpResponse(null, { status: 404 })
-  }),
-  // JSON endpoint kept for EsploraClient.block() unit tests.
-  http.get('https://blockstream.info/api/block/:hash', ({ params }) => {
-    if (String(params.hash) === COMPLETE_BLOCK_HASH) {
-      return HttpResponse.json({
-        id: COMPLETE_BLOCK_HASH,
-        height: BITCOIN_HEIGHT,
-        merkle_root: bytesToHex(Uint8Array.from(completeLeaf.getDigest()).reverse()),
-        timestamp: BLOCK_TIME,
-      })
     }
     return new HttpResponse(null, { status: 404 })
   }),

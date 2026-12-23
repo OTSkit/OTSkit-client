@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { UrlWhitelist, DEFAULT_CALENDAR_WHITELIST } from '../../src/network/calendar.js'
+import { ValidationError } from '../../src/errors.js'
 
 describe('UrlWhitelist', () => {
   it('a subdomain wildcard accepts exactly one host label', () => {
@@ -38,6 +39,19 @@ describe('UrlWhitelist', () => {
     const wl = new UrlWhitelist(['https://*.calendar.opentimestamps.org'])
     // new URL() isolates the real hostname (evil.com); userinfo is not the host
     expect(wl.contains('https://alice.btc.calendar.opentimestamps.org@evil.com/')).toBe(false)
+  })
+
+  it.each([
+    ['credentials', 'https://user:pw@alice.btc.calendar.opentimestamps.org'],
+    ['a user name alone', 'https://user@alice.btc.calendar.opentimestamps.org'],
+    ['an empty query', 'https://alice.btc.calendar.opentimestamps.org?'],
+    ['an empty fragment', 'https://alice.btc.calendar.opentimestamps.org#'],
+    ['an empty query after the path', 'https://alice.btc.calendar.opentimestamps.org/?'],
+  ])('a listed calendar written with %s is not that calendar', (_what, url) => {
+    expect(DEFAULT_CALENDAR_WHITELIST.contains(url)).toBe(false)
+    expect(new UrlWhitelist(['https://alice.btc.calendar.opentimestamps.org']).contains(url)).toBe(
+      false
+    )
   })
 
   it('rejects hosts outside the allowlist', () => {
@@ -81,19 +95,24 @@ describe('UrlWhitelist', () => {
     expect(wl.contains('not a url')).toBe(false)
   })
 
-  it('add throws when the entry is not a string', () => {
+  it('rejects an entry that is not a string', () => {
     // @ts-expect-error intentional invalid input
-    expect(() => new UrlWhitelist([123])).toThrow(TypeError)
+    expect(() => new UrlWhitelist([123])).toThrow(ValidationError)
   })
 
-  it('add throws when the pattern is structurally invalid', () => {
-    expect(() => new UrlWhitelist(['https://not-*-valid.example.com'])).toThrow(TypeError)
+  it.each([
+    ['a wildcard inside a label', 'https://not-*-valid.example.com'],
+    ['a port that does not exist', 'https://calendar.example.com:99999'],
+    ['no host', 'https://'],
+  ])('rejects a structurally invalid pattern: %s', (_what, pattern) => {
+    expect(() => new UrlWhitelist([pattern])).toThrow(ValidationError)
   })
 
-  it('toString does not throw and lists the entries', () => {
-    const wl = new UrlWhitelist(['https://a.opentimestamps.org'])
-    expect(() => wl.toString()).not.toThrow()
-    expect(wl.toString()).toContain('https://a.opentimestamps.org')
+  it('toString lists the entries', () => {
+    const wl = new UrlWhitelist(['https://a.opentimestamps.org', 'https://*.example.org'])
+    expect(wl.toString()).toBe(
+      'UrlWhitelist([https://a.opentimestamps.org, https://*.example.org])'
+    )
   })
 
   it('default allowlist accepts the required official calendars', () => {

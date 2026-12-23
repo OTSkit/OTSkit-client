@@ -3,22 +3,29 @@
  * adapts the public contract to Buffer, which the Node client and its callers expect. The protocol
  * logic lives in upgrade-core.ts so the browser bundle can reuse it without pulling in Buffer.
  */
+// Named, not the global, which Deno gives only to code installed as a package. The types
+// stay the global Buffer, the one a caller's code names.
+import { Buffer as NodeBuffer } from 'node:buffer'
 import { ResilientNetworkLayer } from '../network/resilience.js'
-import { Logger } from '../types.js'
+import type { UrlWhitelist } from '../network/calendar.js'
+import { Logger, UpgradeResult } from '../types.js'
 import { upgradeProofBytes } from './upgrade-core.js'
 
 export async function orchestrateUpgrade(
-  incompleteProof: Buffer,
-  _calendars: string[],
+  incompleteProof: Uint8Array,
+  allowed: UrlWhitelist,
   networkLayer: ResilientNetworkLayer,
   logger?: Logger,
-  signal?: AbortSignal
-): Promise<Buffer> {
-  const upgraded = await upgradeProofBytes(
-    new Uint8Array(incompleteProof),
+  signal?: AbortSignal,
+  askPending?: boolean
+): Promise<UpgradeResult<Buffer>> {
+  const result = await upgradeProofBytes(
+    incompleteProof,
+    allowed,
     networkLayer,
     logger,
-    signal
+    signal,
+    askPending
   )
-  return Buffer.from(upgraded)
+  return { ...result, proof: NodeBuffer.from(result.proof) }
 }

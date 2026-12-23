@@ -10,7 +10,9 @@ Be respectful, inclusive, and professional in all interactions.
 
 ### Reporting Bugs
 
-1. Check if the bug already exists in [Issues](https://github.com/alexalves87/opentimestamps-client/issues)
+A suspected vulnerability is not a bug report: do not open an issue for it, follow the [security policy](https://github.com/OTSkit/OTSkit-client/blob/main/SECURITY.md).
+
+1. Check if the bug already exists in [Issues](https://github.com/OTSkit/OTSkit-client/issues)
 2. Include:
    - Clear description
    - Steps to reproduce
@@ -36,14 +38,14 @@ Be respectful, inclusive, and professional in all interactions.
 
 ## Development Setup
 
-Use Node.js 24.11+ (24.x LTS recommended) to install development dependencies and build the SDK. The tsup 9 toolchain supports Node.js `^22.18.0 || ^24.11.0 || >=26.0.0`.
+Use Node.js 24.15+ (24.x LTS recommended) to install development dependencies and build the SDK. The development toolchain supports Node.js `^22.22.2 || >=24.15`.
 
-The published SDK continues to support Node.js 20+. Builds explicitly target Node.js 20, and CI checks both the ESM and CommonJS outputs on Node.js 20 without running the development toolchain there.
+The published SDK supports Node.js 22.12+, the same as `@otskit/core`. CI runs the tests on Node.js 22, 24 and 26 and loads the built package with `import` and with `require()` on Node.js 22.12.0, the lowest version accepted.
 
 ```bash
 # Clone repository
-git clone https://github.com/alexalves87/opentimestamps-client.git
-cd opentimestamps-client
+git clone https://github.com/OTSkit/OTSkit-client.git
+cd OTSkit-client
 
 # Install dependencies
 npm install
@@ -53,6 +55,14 @@ npm test
 
 # Run tests in watch mode
 npm run test:watch
+
+# Mutation testing: breaks the code on purpose and reports what no test notices (~2 min)
+npm run mutation
+
+# The client against the public calendars and block explorers (not part of `npm test`; stamps one
+# random digest). Set OTS_PYTHON_BIN to the `ots` of opentimestamps-client to also check that the
+# reference client reads what this one writes. CI runs it once a week (.github/workflows/live.yml).
+npm run live:check
 
 # Build
 npm run build
@@ -71,6 +81,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 ```
 
 **Types:**
+
 - `feat`: New feature
 - `fix`: Bug fix
 - `docs`: Documentation changes
@@ -80,6 +91,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 - `chore`: Build process or tooling changes
 
 **Examples:**
+
 ```
 feat(client): add custom calendar support
 fix(retry): correct exponential backoff calculation
@@ -90,9 +102,12 @@ test(circuit-breaker): add concurrent request tests
 ## Testing
 
 - Write tests for all new features
-- Maintain >80% code coverage
+- Keep `npm run coverage` passing: its floors (in `vitest.config.ts`) sit just under what is measured
+- A test never leaves the machine: a request without a handler, or a name that is not `localhost`, fails it
 - Use descriptive test names
 - Test both success and error paths
+- Assert what the code did (the proof's contents, the requests sent, the error and its data), not only that something came back or something was thrown; lint and `expect.requireAssertions` reject tests that cannot fail
+- No test waits on the real clock or asks a real DNS server
 
 ## Code Style
 
@@ -104,6 +119,7 @@ test(circuit-breaker): add concurrent request tests
 ## Release Process
 
 Releases are automated via semantic-release:
+
 1. Merge PR to `main`
 2. CI runs tests and builds
 3. semantic-release analyzes commits

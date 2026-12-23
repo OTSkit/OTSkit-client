@@ -1,38 +1,56 @@
 /**
  * Remote OpenTimestamps calendar client (real OTS protocol).
  */
-import {
-  Timestamp,
-  StreamDeserializationContext,
-  bytesToHex,
-  TRUSTED_CALENDAR_WHITELIST_PATTERNS,
-  DEFAULT_AGGREGATOR_URLS,
-} from '@otskit/core'
+import { Timestamp } from '@otskit/core'
+import { bytesToHex } from '../utils/hex.js'
 import { ResilientNetworkLayer } from './resilience.js'
 import { Logger } from '../types.js'
-import { CommitmentNotFoundError, CalendarResponseTooLargeError, NetworkError } from '../errors.js'
+import type { FetchResponse } from '../adapters/fetch-adapter.js'
+import { CommitmentNotFoundError, NetworkError, ValidationError } from '../errors.js'
 
-/** Maximum response size from a calendar server (DoS defense). */
+/** No more than this is read from a calendar (DoS defense); the reference client reads the same. */
 export const MAX_CALENDAR_RESPONSE_SIZE = 10000
 
-/** Validates a commitment at the boundary (fail-closed): Uint8Array of reasonable length. */
-function assertCommitment(bytes: Uint8Array): void {
+/** The longest digest a calendar takes for timestamping (`MAX_DIGEST_LENGTH` of the server). */
+const MAX_DIGEST_LENGTH = 64
+
+/** The longest message a node of a proof can hold, and so the longest commitment to ask for. */
+const MAX_COMMITMENT_LENGTH = 4096
+
+/** Validates a commitment at the boundary (fail-closed): Uint8Array of 1..`max` bytes. */
+function assertCommitment(bytes: Uint8Array, max: number): void {
   if (!(bytes instanceof Uint8Array)) {
-    throw new TypeError('commitment must be a Uint8Array')
+    throw new ValidationError('commitment must be a Uint8Array')
   }
-  if (bytes.length === 0 || bytes.length > 64) {
-    throw new RangeError(`commitment length ${bytes.length} is out of range (1..64)`)
+  if (bytes.length === 0 || bytes.length > max) {
+    throw new ValidationError(`commitment length ${bytes.length} is out of range (1..${max})`)
   }
 }
 
-const OTS_HEADERS: Record<string, string> = {
-  Accept: 'application/vnd.opentimestamps.v1',
-  'Content-Type': 'application/x-www-form-urlencoded',
-}
+const ACCEPT = 'application/vnd.opentimestamps.v1'
+
+// The digest travels as raw bytes, which this type does not describe. It is what every client
+// sends, and one of the few a browser may send to another origin without a preflight, which the
+// calendars do not answer.
+const DIGEST_CONTENT_TYPE = 'application/x-www-form-urlencoded'
 
 /** Joins the calendar base URL with an absolute path, avoiding double slashes. */
 function joinUrl(base: string, path: string): string {
   return base.replace(/\/+$/, '') + path
+}
+
+/**
+ * The calendar a base URL names: where the client would send for it, as the URL parser writes
+ * it. The spellings of one base (letter case of scheme and host, default port, slashes at the
+ * end) give one name; another scheme, port, host or path is another calendar. A name that is
+ * not a URL names itself.
+ */
+export function calendarNamed(base: string): string {
+  try {
+    return new URL(joinUrl(base, '/digest')).href
+  } catch {
+    return base
+  }
 }
 
 /** Interface to a remote calendar server. */
@@ -45,53 +63,74 @@ export class CalendarClient {
 
   /** Submits a digest to the calendar and returns the Timestamp that commits to it. */
   async submit(digest: Uint8Array, signal?: AbortSignal): Promise<Timestamp> {
-    assertCommitment(digest)
+    assertCommitment(digest, MAX_DIGEST_LENGTH)
     this.logger?.debug(`Submitting digest to ${this.url}/digest`)
-    const response = await this.networkLayer.request(
+    return this.networkLayer.request(
       this.url,
-      { url: joinUrl(this.url, '/digest'), method: 'POST', headers: OTS_HEADERS, body: digest },
-      signal
+      {
+        url: joinUrl(this.url, '/digest'),
+        method: 'POST',
+        headers: { Accept: ACCEPT, 'Content-Type': DIGEST_CONTENT_TYPE },
+        body: digest,
+        maxResponseBytes: MAX_CALENDAR_RESPONSE_SIZE,
+      },
+      signal,
+      (response) => this.#parseTimestamp(response, digest)
     )
-    return this.#parseTimestamp(response.data, digest)
   }
 
   /** Asks the calendar for a more complete Timestamp for `commitment` (upgrade). */
   async getTimestamp(commitment: Uint8Array, signal?: AbortSignal): Promise<Timestamp> {
-    assertCommitment(commitment)
+    assertCommitment(commitment, MAX_COMMITMENT_LENGTH)
     const path = `/timestamp/${bytesToHex(commitment)}`
-    this.logger?.debug(`Querying ${this.url}${path}`)
-    let response
+    // Without the path: the commitment says which timestamp is being asked about.
+    this.logger?.debug(`Querying ${this.url}`)
     try {
-      response = await this.networkLayer.request(
+      return await this.networkLayer.request(
         this.url,
-        { url: joinUrl(this.url, path), method: 'GET', headers: OTS_HEADERS },
-        signal
+        {
+          url: joinUrl(this.url, path),
+          method: 'GET',
+          headers: { Accept: ACCEPT },
+          maxResponseBytes: MAX_CALENDAR_RESPONSE_SIZE,
+        },
+        signal,
+        (response) => this.#parseTimestamp(response, commitment)
       )
     } catch (err) {
       if (err instanceof NetworkError && err.status === 404) {
         throw new CommitmentNotFoundError(
           `calendar ${this.url} has no timestamp for the commitment yet`,
-          {
-            cause: err,
-          }
+          { cause: err, status: 404, retryable: false }
         )
       }
       throw err
     }
-    return this.#parseTimestamp(response.data, commitment)
   }
 
-  /** Deserializes the calendar response as a Timestamp committed to `commitment`. */
-  #parseTimestamp(data: Uint8Array, commitment: Uint8Array): Timestamp {
-    if (data.length > MAX_CALENDAR_RESPONSE_SIZE) {
-      throw new CalendarResponseTooLargeError(
-        `calendar response of ${data.length} bytes exceeds limit ${MAX_CALENDAR_RESPONSE_SIZE}`
+  /**
+   * Deserializes the calendar response as a Timestamp committed to `commitment`. Runs inside
+   * the request, so an answer that is not a timestamp counts against the calendar.
+   */
+  #parseTimestamp(response: FetchResponse, commitment: Uint8Array): Timestamp {
+    // A calendar answers 200 with the whole timestamp; any other success means something else
+    // (partial content, content changed by a proxy, accepted but not done).
+    if (response.status !== 200) {
+      throw new NetworkError(
+        `calendar ${this.url} answered HTTP ${response.status}; only 200 carries a timestamp`,
+        { code: 'OTS_CLIENT_HTTP_ERROR', status: response.status, retryable: false }
       )
     }
-    const ctx = new StreamDeserializationContext(data)
-    const timestamp = Timestamp.deserialize(ctx, commitment)
-    ctx.assertEof() // fail-closed: no trailing bytes are allowed after the tree
-    return timestamp
+    try {
+      // Fail-closed: core refuses a tree that does not take up the whole answer.
+      return Timestamp.deserialize(response.data, commitment)
+    } catch (cause) {
+      // The parser's error says what is wrong with the bytes; this one says whose bytes they are.
+      throw new NetworkError(`calendar ${this.url} answered with bytes that are not a timestamp`, {
+        cause,
+        code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE',
+      })
+    }
   }
 }
 
@@ -142,34 +181,32 @@ function hostnameMatchesPattern(hostname: string, pattern: WhitelistPattern): bo
   return label.length > 0 && !label.includes('.')
 }
 
-/** Allowlist of trusted calendar URLs. */
+/**
+ * Allowlist of trusted calendar URLs. Immutable: the patterns are fixed when it is built, so a
+ * list that is shared (the default one is) cannot be widened by whoever holds a reference.
+ */
 export class UrlWhitelist {
   readonly #patterns = new Map<string, WhitelistPattern>()
 
-  constructor(urls?: readonly string[]) {
-    if (urls) {
-      for (const u of urls) this.add(u)
-    }
-  }
-
   /**
-   * Adds a pattern. If the URL has no scheme, both http:// and https:// variants are added.
-   * Throws TypeError if the pattern is not a valid string or is structurally invalid.
+   * A pattern without a scheme is taken in both its http:// and https:// variants.
+   * Throws ValidationError if a pattern is not a string or is structurally invalid.
    */
-  add(url: string): void {
-    if (typeof url !== 'string') {
-      throw new TypeError('UrlWhitelist: URL must be a string')
-    }
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      const pattern = parseWhitelistPattern(url)
-      if (pattern === undefined) {
-        throw new TypeError(`UrlWhitelist: invalid or unsupported pattern: "${url}"`)
+  constructor(urls: readonly string[] = []) {
+    for (const url of urls) {
+      if (typeof url !== 'string') {
+        throw new ValidationError('UrlWhitelist: URL must be a string')
       }
-      this.#patterns.set(url, pattern)
-    } else {
-      this.add('http://' + url)
-      this.add('https://' + url)
+      const hasScheme = url.startsWith('http://') || url.startsWith('https://')
+      for (const variant of hasScheme ? [url] : ['http://' + url, 'https://' + url]) {
+        const pattern = parseWhitelistPattern(variant)
+        if (pattern === undefined) {
+          throw new ValidationError(`UrlWhitelist: invalid or unsupported pattern: "${variant}"`)
+        }
+        this.#patterns.set(variant, pattern)
+      }
     }
+    Object.freeze(this)
   }
 
   /** Returns true if `url` matches any pattern in the allowlist. */
@@ -184,8 +221,10 @@ export class UrlWhitelist {
     // SSRF defense starts with protocol allowlisting; non-HTTP schemes can target local resources.
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
 
-    // Calendar attestations name base calendar URLs; query/fragment text must not influence hostname checks.
-    if (parsed.search !== '' || parsed.hash !== '') return false
+    // A calendar is named by its base URL alone. An empty "?" or "#" does not show in
+    // search/hash, so the text is checked.
+    if (parsed.username !== '' || parsed.password !== '') return false
+    if (url.includes('?') || url.includes('#')) return false
 
     const hostname = parsed.hostname.toLowerCase()
     for (const pattern of this.#patterns.values()) {
@@ -201,15 +240,16 @@ export class UrlWhitelist {
     return `UrlWhitelist([${[...this.#patterns.keys()].join(', ')}])`
   }
 }
+// The patterns are private; this keeps `contains` itself from being swapped for every list.
+Object.freeze(UrlWhitelist.prototype)
 
-/**
- * Default trusted calendars for verification/upgrade.
- * Patterns sourced from @otskit/core (single source of truth).
- */
-export const DEFAULT_CALENDAR_WHITELIST = new UrlWhitelist([...TRUSTED_CALENDAR_WHITELIST_PATTERNS])
+/** The public calendars a pending attestation may name. `*` covers one DNS label. */
+export const DEFAULT_CALENDAR_PATTERNS: readonly string[] = Object.freeze([
+  'https://*.calendar.opentimestamps.org', // Peter Todd
+  'https://*.btc.calendar.opentimestamps.org', // Peter Todd (alice, bob)
+  'https://*.calendar.eternitywall.com', // Eternity Wall
+  'https://*.calendar.catallaxy.com', // Catallaxy
+])
 
-/**
- * Default aggregators to submit digests to when stamping.
- * Sourced from @otskit/core (single source of truth).
- */
-export const DEFAULT_AGGREGATORS: readonly string[] = [...DEFAULT_AGGREGATOR_URLS]
+/** What `upgrade` asks when a client lists no calendar of its own. */
+export const DEFAULT_CALENDAR_WHITELIST = new UrlWhitelist(DEFAULT_CALENDAR_PATTERNS)

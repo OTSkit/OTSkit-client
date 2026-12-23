@@ -1,346 +1,451 @@
 /**
- * Integration tests for AbortController and cancellation support
+ * Cancellation through the public client. Every scenario keeps the request in flight and has the
+ * calendar ready to answer with a valid response, so the only way to the expected outcome is the
+ * signal actually reaching the transport. Exact timing of deadlines lives in
+ * tests/unit/fetch-adapter.test.ts and tests/unit/resilience.test.ts (controlled clock).
  */
 import { describe, it, expect } from 'vitest'
+import { http, HttpResponse } from 'msw'
+import { DetachedTimestampFile } from '@otskit/core'
 import { OpenTimestampsClient } from '../../src/client.js'
+import { StampError } from '../../src/errors.js'
 import type { ClientOptions } from '../../src/types.js'
 import { server } from '../mocks/server.js'
-import { http, HttpResponse, delay } from 'msw'
-import { Timestamp, StreamSerializationContext, makePending } from '@otskit/core'
+import { recordingLogger } from '../mocks/inspect.js'
+import {
+  FAKE_INCOMPLETE_OTS,
+  FAKE_COMPLETE_OTS,
+  INCOMPLETE_COMMITMENT,
+  BITCOIN_HEIGHT,
+  bitcoinResponseFor,
+  pendingResponseFor,
+} from '../mocks/handlers.js'
 
-// *.example.com calendars cannot be resolved via DNS in tests; allowPrivateCalendars
-// disables SSRF validation so abort/timeout tests work correctly.
-const localClient = (options: Omit<ClientOptions, 'allowPrivateCalendars'> = {}) =>
-  new OpenTimestampsClient({ ...options, allowPrivateCalendars: true })
+const ALICE = 'https://alice.btc.calendar.opentimestamps.org'
+const BOB = 'https://bob.btc.calendar.opentimestamps.org'
+const HASH = 'ab'.repeat(32)
 
-/** Minimal canonical OTS response for an arbitrary digest. */
-function pendingOtsResponse(body: ArrayBuffer): ArrayBuffer {
-  const digest = new Uint8Array(body)
-  const ts = new Timestamp(digest)
-  ts.addAttestation(makePending('https://a.pool.opentimestamps.org'))
-  const sc = new StreamSerializationContext()
-  ts.serialize(sc)
-  const out = sc.getOutput()
-  return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength)
+// *.example.com does not resolve, and need not: msw answers in place of the socket.
+const localClient = (options: ClientOptions) => new OpenTimestampsClient(options)
+
+const body = (bytes: Uint8Array) =>
+  HttpResponse.arrayBuffer(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+  )
+
+/** A calendar that holds every request until `release()`, then answers with a valid response. */
+function heldCalendar(url: string) {
+  let release!: () => void
+  const released = new Promise<void>((r) => (release = r))
+  let arrived!: () => void
+  const entered = new Promise<void>((r) => (arrived = r))
+  let requests = 0
+  server.use(
+    http.post(`${url}/digest`, async ({ request }) => {
+      requests++
+      const digest = new Uint8Array(await request.arrayBuffer())
+      arrived()
+      await released
+      return body(pendingResponseFor(digest, url))
+    })
+  )
+  return { entered, release, requests: () => requests }
 }
 
-describe('AbortController Integration', () => {
-  describe('stamp() cancellation', () => {
-    it('should abort stamp operation when signal is aborted', async () => {
-      const client = localClient({
-        calendars: ['https://slow-calendar.example.com'],
-        minimumSuccessfulSubmissions: 1,
-      })
+const ABORTED = { name: 'AbortError', code: 'OTS_CLIENT_ABORTED' }
 
-      // Mock slow response
-      server.use(
-        http.post('*/digest', async () => {
-          await delay(5000) // 5 second delay
-          return HttpResponse.arrayBuffer(new ArrayBuffer(100))
-        })
-      )
+const pendingUris = (proof: Uint8Array) =>
+  DetachedTimestampFile.deserialize(proof)
+    .timestamp.allAttestations()
+    .map(({ attestation }) => (attestation.kind === 'pending' ? attestation.uri : attestation.kind))
 
-      const controller = new AbortController()
-      const hash = 'a'.repeat(64)
+describe('stamp() cancellation', () => {
+  it('fails the stamp with an aborted submission when the signal fires mid-request', async () => {
+    const url = 'https://one.example.com'
+    const calendar = heldCalendar(url)
+    const controller = new AbortController()
+    const stamping = localClient({ calendars: [url], minimumSuccessfulSubmissions: 1 })
+      .stamp(HASH, { signal: controller.signal })
+      .catch((e: unknown) => e)
 
-      // Abort after 100ms
-      setTimeout(() => controller.abort(), 100)
+    await calendar.entered
+    controller.abort()
+    calendar.release() // the valid answer is on its way: only the abort can fail this stamp
 
-      await expect(client.stamp(hash, { signal: controller.signal })).rejects.toThrow()
-    })
-
-    it('should abort stamp operation mid-flight across multiple calendars', async () => {
-      const client = localClient({
-        calendars: [
-          'https://calendar1.example.com',
-          'https://calendar2.example.com',
-          'https://calendar3.example.com',
-        ],
-        minimumSuccessfulSubmissions: 2,
-      })
-
-      server.use(
-        http.post('*/digest', async () => {
-          await delay(2000) // All calendars slow
-          return HttpResponse.arrayBuffer(new ArrayBuffer(100))
-        })
-      )
-
-      const controller = new AbortController()
-      const hash = 'b'.repeat(64)
-
-      // Abort after 200ms
-      setTimeout(() => controller.abort(), 200)
-
-      await expect(client.stamp(hash, { signal: controller.signal })).rejects.toThrow()
-    })
-
-    it('should not abort if signal is never triggered', async () => {
-      const client = localClient({
-        calendars: ['https://fast-calendar.example.com'],
-        minimumSuccessfulSubmissions: 1,
-      })
-
-      server.use(
-        http.post('*/digest', async ({ request }) => {
-          return HttpResponse.arrayBuffer(pendingOtsResponse(await request.arrayBuffer()))
-        })
-      )
-
-      const controller = new AbortController()
-      const hash = 'c'.repeat(64)
-
-      // Never abort - operation should complete
-      const result = await client.stamp(hash, { signal: controller.signal })
-      expect(result).toBeDefined()
-      expect(Buffer.isBuffer(result)).toBe(true)
-    })
+    // The caller stopped the stamp: that is what the rejection says, not "too few calendars".
+    const error = await stamping
+    expect(error).toMatchObject(ABORTED)
+    expect((error as Error).cause).toMatchObject({ name: 'AbortError' }) // the signal's own reason
+    expect(calendar.requests()).toBe(1) // an aborted request is not retried
   })
 
-  describe('upgrade() cancellation', () => {
-    it('should abort upgrade operation when signal is aborted', async () => {
-      const client = localClient({
-        calendars: ['https://slow-calendar.example.com'],
-        minimumSuccessfulSubmissions: 1,
-      })
+  it('aborts every calendar of the same stamp', async () => {
+    const urls = ['https://c1.example.com', 'https://c2.example.com', 'https://c3.example.com']
+    const calendars = urls.map(heldCalendar)
+    const controller = new AbortController()
+    const stamping = localClient({ calendars: urls, minimumSuccessfulSubmissions: 2 })
+      .stamp(HASH, { signal: controller.signal })
+      .catch((e: unknown) => e)
 
-      server.use(
-        http.post('*/upgrade', async () => {
-          await delay(5000) // 5 second delay
-          return HttpResponse.arrayBuffer(new ArrayBuffer(100))
-        })
-      )
+    await Promise.all(calendars.map((c) => c.entered))
+    controller.abort()
+    calendars.forEach((c) => c.release())
 
-      const controller = new AbortController()
-      const proof = Buffer.from([0x00, 0x01, 0x02])
-
-      // Abort after 100ms
-      setTimeout(() => controller.abort(), 100)
-
-      await expect(client.upgrade(proof, { signal: controller.signal })).rejects.toThrow()
-    })
-
-    it('should handle pre-aborted signal gracefully', async () => {
-      const client = new OpenTimestampsClient()
-      const controller = new AbortController()
-      const proof = Buffer.from([0x00, 0x01, 0x02])
-
-      // Abort BEFORE calling upgrade
-      controller.abort()
-
-      await expect(client.upgrade(proof, { signal: controller.signal })).rejects.toThrow()
-    })
+    expect(await stamping).toMatchObject(ABORTED)
+    expect(calendars.map((c) => c.requests())).toEqual([1, 1, 1])
   })
 
-  describe('verify() cancellation', () => {
-    it('should handle AbortSignal in verify operation', async () => {
-      const client = new OpenTimestampsClient({
-        resilience: {
-          timeout: {
-            totalMs: 10000,
-            perAttemptMs: 5000,
-          },
+  it('completes when the signal never fires', async () => {
+    const url = 'https://one.example.com'
+    const calendar = heldCalendar(url)
+    calendar.release()
+    const proof = await localClient({
+      calendars: [url],
+      upgradeCalendars: [url],
+      minimumSuccessfulSubmissions: 1,
+    }).stamp(HASH, { signal: new AbortController().signal })
+    expect(pendingUris(proof)).toEqual([url])
+  })
+
+  it('aborting one stamp leaves a concurrent stamp of the same client untouched', async () => {
+    const url = 'https://one.example.com'
+    const calendar = heldCalendar(url)
+    const client = localClient({
+      calendars: [url],
+      upgradeCalendars: [url],
+      minimumSuccessfulSubmissions: 1,
+    })
+    const aborted = new AbortController()
+    const first = client.stamp(HASH, { signal: aborted.signal }).catch((e: unknown) => e)
+    const second = client.stamp('cd'.repeat(32), { signal: new AbortController().signal })
+
+    await calendar.entered
+    aborted.abort()
+    calendar.release()
+
+    expect(await first).toMatchObject(ABORTED)
+    const proof = await second
+    expect(Buffer.from(DetachedTimestampFile.deserialize(proof).fileDigest()).toString('hex')).toBe(
+      'cd'.repeat(32)
+    )
+    expect(pendingUris(proof)).toEqual([url])
+  })
+
+  it('a signal given to the constructor cancels the stamp too', async () => {
+    const url = 'https://one.example.com'
+    const calendar = heldCalendar(url)
+    const controller = new AbortController()
+    const stamping = localClient({
+      calendars: [url],
+      minimumSuccessfulSubmissions: 1,
+      signal: controller.signal,
+    })
+      .stamp(HASH)
+      .catch((e: unknown) => e)
+
+    await calendar.entered
+    controller.abort()
+    calendar.release()
+
+    expect(await stamping).toMatchObject(ABORTED)
+  })
+
+  it('a calendar that outlasts attemptTimeoutMs is a failed submission with the timeout code', async () => {
+    const url = 'https://slow.example.com'
+    const calendar = heldCalendar(url)
+    const error = await localClient({
+      calendars: [url],
+      minimumSuccessfulSubmissions: 1,
+      resilience: { attemptTimeoutMs: 20, retries: { enabled: false } },
+    })
+      .stamp(HASH)
+      .catch((e: unknown) => e)
+    calendar.release()
+
+    expect(error).toBeInstanceOf(StampError)
+    expect((error as StampError).failedSubmissions).toMatchObject([
+      {
+        // A configured calendar is named as the URL parser writes it.
+        calendar: `${url}/`,
+        error: {
+          name: 'TimeoutError',
+          code: 'OTS_CLIENT_TIMEOUT',
+          message: 'No answer within 20 ms (attemptTimeoutMs)',
         },
-      })
+      },
+    ])
+    expect(calendar.requests()).toBe(1)
+  })
+})
 
-      // Use a pre-aborted signal to test immediate cancellation
-      const controller = new AbortController()
-      controller.abort()
+describe('upgrade() cancellation', () => {
+  const client = () => new OpenTimestampsClient({ calendars: [ALICE, BOB] })
 
-      const proof = Buffer.from([0x00, 0x01, 0x02])
-      const hash = 'd'.repeat(64)
+  /** Both calendars would confirm with Bitcoin; counts the requests that reach them. */
+  function confirmingCalendars(hold?: Promise<void>) {
+    const seen: string[] = []
+    let arrived!: () => void
+    const entered = new Promise<void>((r) => (arrived = r))
+    server.use(
+      ...[ALICE, BOB].map((url) =>
+        http.get(`${url}/timestamp/:hex`, async ({ params }) => {
+          seen.push(`${url}/${String(params.hex)}`)
+          // Both are asked at the same time: wait for the two of them.
+          if (seen.length === 2) arrived()
+          await hold
+          return body(bitcoinResponseFor(INCOMPLETE_COMMITMENT, BITCOIN_HEIGHT))
+        })
+      )
+    )
+    return { seen, entered }
+  }
 
-      // With a pre-aborted signal or invalid proof, verify() throws (ValidationError or abort)
-      await expect(client.verify(proof, hash)).rejects.toThrow()
-    })
+  it('a confirmation that arrives after the abort is not merged', async () => {
+    let release!: () => void
+    const calendars = confirmingCalendars(new Promise<void>((r) => (release = r)))
+    const controller = new AbortController()
+    const upgrading = client()
+      .upgrade(Buffer.from(FAKE_INCOMPLETE_OTS), { signal: controller.signal })
+      .catch((e: unknown) => e)
+
+    await calendars.entered
+    controller.abort()
+    release()
+
+    // The caller stopped the round: that is what the rejection says, not a calendar failure.
+    expect(await upgrading).toMatchObject(ABORTED)
+    // Both calendars were in flight: they are asked at the same time.
+    const hex = Buffer.from(INCOMPLETE_COMMITMENT).toString('hex')
+    expect([...calendars.seen].sort()).toEqual([`${ALICE}/${hex}`, `${BOB}/${hex}`])
   })
 
-  describe('timeout handling', () => {
-    it('should timeout if operation exceeds timeout duration', async () => {
-      const client = localClient({
-        calendars: ['https://very-slow-calendar.example.com'],
-        minimumSuccessfulSubmissions: 1,
-        resilience: {
-          timeout: {
-            totalMs: 1000, // 1 second total timeout
-            perAttemptMs: 500,
-          },
-          retries: {
-            enabled: false, // Disable retries for faster test
-          },
-        },
-      })
-
-      server.use(
-        http.post('*/digest', async () => {
-          await delay(10000) // 10 second delay (exceeds timeout)
-          return HttpResponse.arrayBuffer(new ArrayBuffer(100))
-        })
-      )
-
-      const hash = 'e'.repeat(64)
-
-      // Should timeout before the 10 second delay completes
-      await expect(client.stamp(hash)).rejects.toThrow()
-    }, 15000) // Increase test timeout to 15 seconds
-
-    it('should complete if operation finishes within timeout', async () => {
-      const client = localClient({
-        calendars: ['https://fast-calendar.example.com'],
-        minimumSuccessfulSubmissions: 1,
-        resilience: {
-          timeout: {
-            totalMs: 5000, // 5 second timeout
-            perAttemptMs: 2000,
-          },
-        },
-      })
-
-      server.use(
-        http.post('*/digest', async ({ request }) => {
-          await delay(100) // Fast response
-          return HttpResponse.arrayBuffer(pendingOtsResponse(await request.arrayBuffer()))
-        })
-      )
-
-      const hash = 'f'.repeat(64)
-
-      const result = await client.stamp(hash)
-      expect(result).toBeDefined()
-      expect(Buffer.isBuffer(result)).toBe(true)
-    })
+  it('a signal aborted beforehand reaches no calendar', async () => {
+    const calendars = confirmingCalendars()
+    const controller = new AbortController()
+    controller.abort()
+    const error = await client()
+      .upgrade(Buffer.from(FAKE_INCOMPLETE_OTS), { signal: controller.signal })
+      .catch((e: unknown) => e)
+    expect(error).toMatchObject(ABORTED)
+    expect(calendars.seen).toEqual([])
   })
 
-  describe('AbortSignal propagation', () => {
-    it('should propagate parent signal to child operations', async () => {
-      const client = localClient({
-        calendars: ['https://calendar1.example.com', 'https://calendar2.example.com'],
-        minimumSuccessfulSubmissions: 1,
+  it('an abort during the second calendar rejects even though the first one had confirmed', async () => {
+    let bobAsked!: () => void
+    const bobEntered = new Promise<void>((r) => (bobAsked = r))
+    server.use(
+      http.get(`${ALICE}/timestamp/:hex`, () =>
+        body(bitcoinResponseFor(INCOMPLETE_COMMITMENT, BITCOIN_HEIGHT))
+      ),
+      http.get(`${BOB}/timestamp/:hex`, async () => {
+        bobAsked()
+        await new Promise(() => {})
       })
-
-      let requestCount = 0
-      server.use(
-        http.post('*/digest', async () => {
-          requestCount++
-          await delay(1000)
-          return HttpResponse.arrayBuffer(new ArrayBuffer(100))
-        })
-      )
-
-      const parentController = new AbortController()
-      const hash = '0'.repeat(64)
-
-      // Abort parent signal after 100ms
-      setTimeout(() => parentController.abort(), 100)
-
-      await expect(client.stamp(hash, { signal: parentController.signal })).rejects.toThrow()
-
-      // Note: Request count might be 0 if abort happens before fetch starts
-      // Just verify the operation was aborted
-      expect(requestCount).toBeGreaterThanOrEqual(0)
-    })
-
-    it('should not affect other operations when one is aborted', async () => {
-      const client = localClient({
-        calendars: ['https://calendar.example.com'],
-        minimumSuccessfulSubmissions: 1,
-      })
-
-      server.use(
-        http.post('*/digest', async ({ request }) => {
-          return HttpResponse.arrayBuffer(pendingOtsResponse(await request.arrayBuffer()))
-        })
-      )
-
-      const controller1 = new AbortController()
-      const controller2 = new AbortController()
-      const hash1 = '1'.repeat(64)
-      const hash2 = '2'.repeat(64)
-
-      // Abort only the first operation
-      controller1.abort()
-
-      // First should fail
-      await expect(client.stamp(hash1, { signal: controller1.signal })).rejects.toThrow()
-
-      // Second should succeed
-      const result = await client.stamp(hash2, { signal: controller2.signal })
-      expect(result).toBeDefined()
-    })
+    )
+    const controller = new AbortController()
+    const upgrading = client()
+      .upgrade(Buffer.from(FAKE_INCOMPLETE_OTS), { signal: controller.signal })
+      .catch((e: unknown) => e)
+    await bobEntered
+    controller.abort()
+    expect(await upgrading).toMatchObject(ABORTED)
   })
 
-  describe('edge cases', () => {
-    it('should handle abort during retry backoff', async () => {
-      const client = localClient({
-        calendars: ['https://flaky-calendar.example.com'],
-        minimumSuccessfulSubmissions: 1,
-        resilience: {
-          retries: {
-            enabled: true,
-            maxAttempts: 10,
-            backoff: {
-              strategy: 'constant',
-              initialDelayMs: 200,
-              maxDelayMs: 5000,
-              jitter: 'none',
-            },
-          },
-        },
-      })
-
-      let attemptCount = 0
-      server.use(
-        http.post('*/digest', () => {
-          attemptCount++
-          return HttpResponse.error() // Always fail to trigger retries
-        })
-      )
-
-      const controller = new AbortController()
-      const hash = '5'.repeat(64)
-
-      // Abort after 500ms (should allow 2-3 attempts with 200ms delay)
-      setTimeout(() => controller.abort(), 500)
-
-      await expect(client.stamp(hash, { signal: controller.signal })).rejects.toThrow()
-
-      // Should have attempted less than max attempts due to abort
-      expect(attemptCount).toBeLessThan(10)
-      expect(attemptCount).toBeGreaterThan(0)
+  it('the same proof upgrades when the signal never fires', async () => {
+    confirmingCalendars()
+    const { proof } = await client().upgrade(Buffer.from(FAKE_INCOMPLETE_OTS), {
+      signal: new AbortController().signal,
     })
+    expect(pendingUris(proof)).toContain('bitcoin')
+  })
+})
 
-    it('should clean up resources when aborted', async () => {
-      const client = localClient({
-        calendars: ['https://calendar.example.com'],
-        minimumSuccessfulSubmissions: 1,
+describe('verify() cancellation', () => {
+  const proof = () => Buffer.from(FAKE_COMPLETE_OTS)
+
+  it('a signal given to the call, aborted beforehand, rejects instead of giving a result', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const error: unknown = await new OpenTimestampsClient()
+      .verify(proof(), 'aa'.repeat(32), { signal: controller.signal })
+      .catch((e: unknown) => e)
+    expect(error).toMatchObject(ABORTED)
+  })
+
+  it('a signal given to the constructor, aborted beforehand, rejects too', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    await expect(
+      new OpenTimestampsClient({ signal: controller.signal }).verify(proof(), 'aa'.repeat(32))
+    ).rejects.toMatchObject(ABORTED)
+  })
+
+  it('an abort while the explorer is answering rejects, and no other block is asked for', async () => {
+    const seen: string[] = []
+    let arrived!: () => void
+    const entered = new Promise<void>((r) => (arrived = r))
+    server.use(
+      http.get('https://blockstream.info/api/block-height/:height', async ({ params }) => {
+        seen.push(String(params.height))
+        arrived()
+        await new Promise(() => {})
+        return HttpResponse.text('')
       })
-
-      server.use(
-        http.post('*/digest', async () => {
-          await delay(2000)
-          return HttpResponse.arrayBuffer(new ArrayBuffer(100))
-        })
-      )
-
-      const controller = new AbortController()
-      const hash = '3'.repeat(64)
-
-      setTimeout(() => controller.abort(), 100)
-
-      await expect(client.stamp(hash, { signal: controller.signal })).rejects.toThrow()
-
-      // Subsequent operations should work normally (no resource leaks)
-      const controller2 = new AbortController()
-      const hash2 = '4'.repeat(64)
-
-      server.use(
-        http.post('*/digest', async ({ request }) => {
-          return HttpResponse.arrayBuffer(pendingOtsResponse(await request.arrayBuffer()))
-        })
-      )
-
-      const result = await client.stamp(hash2, { signal: controller2.signal })
-      expect(result).toBeDefined()
+    )
+    const controller = new AbortController()
+    const pending = new OpenTimestampsClient().verify(proof(), undefined, {
+      signal: controller.signal,
     })
+    await entered
+    controller.abort()
+    await expect(pending).rejects.toMatchObject(ABORTED)
+    expect(seen).toEqual([String(BITCOIN_HEIGHT)])
+  })
+
+  it('the signal of the client still cancels a call that brings its own', async () => {
+    const global = new AbortController()
+    global.abort()
+    await expect(
+      new OpenTimestampsClient({ signal: global.signal }).verify(proof(), undefined, {
+        signal: new AbortController().signal,
+      })
+    ).rejects.toMatchObject(ABORTED)
+  })
+
+  it('rejects a signal that is not one, before reading the proof', async () => {
+    const error: unknown = await new OpenTimestampsClient()
+      .verify(Buffer.from([1, 2, 3]), undefined, { signal: {} as AbortSignal })
+      .catch((e: unknown) => e)
+    expect(error).toHaveProperty('code', 'OTS_CLIENT_INVALID_ARGUMENT')
+  })
+
+  it('the same proof verifies when the signal never fires', async () => {
+    const result = await new OpenTimestampsClient({
+      signal: new AbortController().signal,
+    }).verify(Buffer.from(FAKE_COMPLETE_OTS), 'aa'.repeat(32))
+    expect(result).toMatchObject({ status: 'verified', blockHeight: BITCOIN_HEIGHT })
+  })
+})
+
+describe('what a cancelled call rejects with', () => {
+  const url = 'https://one.example.com'
+  const one = (options: ClientOptions = {}) =>
+    localClient({ calendars: [url], minimumSuccessfulSubmissions: 1, ...options })
+
+  it.each([
+    ['an Error', new Error('user gave up')],
+    ['a string', 'bye'],
+    ['null', null],
+  ])('keeps the reason given to abort() as the cause: %s', async (_kind, reason) => {
+    const calendar = heldCalendar(url)
+    const controller = new AbortController()
+    const stamping = one()
+      .stamp(HASH, { signal: controller.signal })
+      .catch((e: unknown) => e)
+    await calendar.entered
+    controller.abort(reason)
+
+    const error = (await stamping) as Error
+    expect(error).toMatchObject(ABORTED)
+    expect(error.cause).toBe(reason)
+  })
+
+  it('a time limit the caller sets with AbortSignal.timeout() is the caller aborting', async () => {
+    heldCalendar(url)
+    const error = (await one()
+      .stamp(HASH, { signal: AbortSignal.timeout(20) })
+      .catch((e: unknown) => e)) as Error
+    expect(error).toMatchObject(ABORTED)
+    expect(error.cause).toMatchObject({ name: 'TimeoutError' }) // the DOMException of the platform
+  })
+
+  it('an abort while waiting to retry is the abort, not the failure before it', async () => {
+    let asked!: () => void
+    const entered = new Promise<void>((r) => (asked = r))
+    let requests = 0
+    server.use(
+      http.get(`${ALICE}/timestamp/:hex`, () => {
+        requests++
+        asked()
+        return new HttpResponse(null, { status: 503 })
+      })
+    )
+    const controller = new AbortController()
+    // The line that announces the wait is the moment to abort: no guess about how long it takes.
+    const logger = recordingLogger()
+    const debug = logger.debug
+    logger.debug = (message) => {
+      debug(message)
+      if (message.includes('before next attempt')) controller.abort()
+    }
+    const upgrading = new OpenTimestampsClient({
+      logger,
+      resilience: { retries: { backoff: { initialDelayMs: 60_000, jitter: 'none' } } },
+    })
+      .upgrade(Buffer.from(FAKE_INCOMPLETE_OTS), { signal: controller.signal })
+      .catch((e: unknown) => e)
+    await entered
+    expect(await upgrading).toMatchObject(ABORTED)
+    expect(requests).toBe(1)
+  })
+})
+
+describe('a signal aborted before the call', () => {
+  const aborted = () => AbortSignal.abort()
+
+  it('rejects upgrade() of a proof that is already complete', async () => {
+    await expect(
+      new OpenTimestampsClient().upgrade(Buffer.from(FAKE_COMPLETE_OTS), { signal: aborted() })
+    ).rejects.toMatchObject(ABORTED)
+  })
+
+  it('rejects verify() of a proof that would need no request', async () => {
+    await expect(
+      new OpenTimestampsClient().verify(Buffer.from(FAKE_INCOMPLETE_OTS), undefined, {
+        signal: aborted(),
+      })
+    ).rejects.toMatchObject(ABORTED)
+    await expect(
+      new OpenTimestampsClient().verify(Buffer.from([1, 2, 3]), undefined, { signal: aborted() })
+    ).rejects.toMatchObject(ABORTED)
+  })
+
+  it('still rejects a wrong argument as a wrong argument', async () => {
+    await expect(
+      new OpenTimestampsClient().stamp('not a hash', { signal: aborted() })
+    ).rejects.toHaveProperty('code', 'OTS_CLIENT_INVALID_ARGUMENT')
+  })
+})
+
+describe('a failure that arrives together with the abort', () => {
+  // Retries are off, so nothing below the client turns the 500 into the abort.
+  const resilience = { retries: { enabled: false } }
+  const failingAs = (controller: AbortController) => {
+    server.use(
+      http.all('*', () => {
+        controller.abort()
+        return new HttpResponse(null, { status: 500 })
+      })
+    )
+  }
+
+  it('upgrade() rejects with the abort, not with the calendar failure', async () => {
+    const controller = new AbortController()
+    failingAs(controller)
+    await expect(
+      new OpenTimestampsClient({ resilience }).upgrade(Buffer.from(FAKE_INCOMPLETE_OTS), {
+        signal: controller.signal,
+      })
+    ).rejects.toMatchObject(ABORTED)
+  })
+
+  it('verify() rejects with the abort, not with an indeterminate result', async () => {
+    const controller = new AbortController()
+    failingAs(controller)
+    await expect(
+      new OpenTimestampsClient({ resilience }).verify(Buffer.from(FAKE_COMPLETE_OTS), undefined, {
+        signal: controller.signal,
+      })
+    ).rejects.toMatchObject(ABORTED)
   })
 })

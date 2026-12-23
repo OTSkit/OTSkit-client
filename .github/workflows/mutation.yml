@@ -1,0 +1,31 @@
+name: Mutation testing
+
+# How much of the code the tests really hold: Stryker changes the source one place at a time and
+# counts the changes no test notices. It takes minutes, so it runs once a week and on request
+# instead of on every push, and it fails below the floor in stryker.config.json.
+on:
+  schedule:
+    - cron: '40 6 * * 3'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  mutation:
+    name: Mutation score
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.x'
+      - run: npm ci
+      - run: npm run mutation
