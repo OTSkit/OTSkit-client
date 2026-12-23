@@ -391,7 +391,7 @@ describe('CircuitBreaker — which server a key names, and how many are remember
     expect(cb.getState('not a url')).toBe(CircuitState.OPEN)
   })
 
-  it('remembers 256 servers: the next one takes the place of the one seen first', async () => {
+  it('remembers 256 servers: the next one takes the place of the first of them when none was used again', async () => {
     const cb = breaker()
     const server = (i: number) => `https://s${i}.example.com`
     for (let i = 0; i < 256; i++) await failTimes(cb, 3, server(i))
@@ -400,5 +400,17 @@ describe('CircuitBreaker — which server a key names, and how many are remember
     expect(cb.getState(server(0))).toBeUndefined()
     expect(cb.getState(server(1))).toBe(CircuitState.OPEN)
     expect(cb.getState(server(256))).toBe(CircuitState.CLOSED)
+  })
+
+  it('the server used longest ago makes room, not the one seen first', async () => {
+    const cb = breaker()
+    const server = (i: number) => `https://s${i}.example.com`
+    for (let i = 0; i < 256; i++) await failTimes(cb, 3, server(i))
+    // A request the open circuit refuses is still a use of that server.
+    await expect(cb.execute(server(0), succeed)).rejects.toBeInstanceOf(CircuitBreakerError)
+    await failTimes(cb, 1, server(256))
+    expect(cb.getState(server(0))).toBe(CircuitState.OPEN)
+    expect(cb.getState(server(1))).toBeUndefined()
+    expect(cb.getState(server(2))).toBe(CircuitState.OPEN)
   })
 })

@@ -45,7 +45,9 @@ function outcomeOf(error: unknown): Outcome {
 
 /**
  * How many servers are remembered. Whoever names servers (a list of calendars, the proofs given
- * to `upgrade`) cannot make the state grow past this: the one seen first makes room.
+ * to `upgrade`) cannot make the state grow past this: the one used longest ago makes room, and
+ * its circuit starts closed again. A server that goes unused while 256 others are asked is
+ * still forgotten.
  */
 const MAX_CIRCUITS = 256
 
@@ -81,9 +83,13 @@ export class CircuitBreaker {
 
     const server = serverOf(key)
     let circuit = this.circuits.get(server)
-    if (!circuit) {
+    if (circuit) {
+      // A Map keeps the order of insertion: inserted again, this server is the last to go.
+      this.circuits.delete(server)
+      this.circuits.set(server, circuit)
+    } else {
       if (this.circuits.size >= MAX_CIRCUITS) {
-        // A Map keeps the order of insertion: the first key is the oldest circuit.
+        // The first key is the server used longest ago.
         this.circuits.delete(this.circuits.keys().next().value!)
       }
       circuit = {
