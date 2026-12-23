@@ -74,7 +74,8 @@ export class ResilientNetworkLayer {
     parentSignal?: AbortSignal,
     read?: (response: FetchResponse) => T
   ): Promise<T | FetchResponse> {
-    const startTime = Date.now()
+    // Not the wall clock: a clock that is set must not move the deadline of the retries.
+    const startTime = performance.now()
     const maxBytes = Math.min(
       this.options.maxResponseBytes ?? 100_000,
       request.maxResponseBytes ?? Infinity
@@ -119,7 +120,9 @@ export class ResilientNetworkLayer {
             ...(retryable && retryAfterMs !== undefined ? { retryAfterMs } : {}),
           })
         }
-        this.logger?.debug(`Request to ${calendarUrl} succeeded in ${Date.now() - startTime}ms`)
+        this.logger?.debug(
+          `Request to ${calendarUrl} succeeded in ${Math.round(performance.now() - startTime)}ms`
+        )
         return response
       } finally {
         attemptController.abort(new Error('Attempt complete'))
@@ -142,7 +145,7 @@ export class ResilientNetworkLayer {
       // that asked to say, and the error itself goes to the caller, not to the log.
       const code = error instanceof OpenTimestampsClientError ? error.code : 'unknown error'
       this.logger?.debug(
-        `Request to ${calendarUrl} failed after ${Date.now() - startTime}ms (${code})`
+        `Request to ${calendarUrl} failed after ${Math.round(performance.now() - startTime)}ms (${code})`
       )
       throw error
     } finally {

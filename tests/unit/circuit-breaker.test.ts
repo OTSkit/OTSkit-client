@@ -183,6 +183,28 @@ describe('CircuitBreaker — open', () => {
   })
 })
 
+describe('CircuitBreaker — the wall clock is set while the circuit is open', () => {
+  it('set back two seconds: the recovery wait is still the one configured', async () => {
+    const cb = breaker({ recoveryTimeoutMs: 200 })
+    await failTimes(cb, 3)
+    vi.setSystemTime(Date.now() - 2000)
+    await vi.advanceTimersByTimeAsync(200)
+    await expect(cb.execute(KEY, succeed)).resolves.toBe('ok')
+    expect(cb.getState(KEY)).toBe(CircuitState.CLOSED)
+  })
+
+  it('set forward two seconds: the recovery wait is not skipped', async () => {
+    const cb = breaker({ recoveryTimeoutMs: 200 })
+    await failTimes(cb, 3)
+    vi.setSystemTime(Date.now() + 2000)
+    await expect(cb.execute(KEY, succeed)).rejects.toBeInstanceOf(CircuitBreakerError)
+    await vi.advanceTimersByTimeAsync(199)
+    await expect(cb.execute(KEY, succeed)).rejects.toBeInstanceOf(CircuitBreakerError)
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(cb.execute(KEY, succeed)).resolves.toBe('ok')
+  })
+})
+
 describe('CircuitBreaker — half-open', () => {
   async function opened(logger = silent(), overrides: Partial<CircuitBreakerOptions> = {}) {
     const cb = breaker(overrides, logger)

@@ -215,7 +215,7 @@ describe('withRetry — the wait the server asks for (Retry-After)', () => {
     const error = asked(1000)
     const op = once(error)
     const outcome = await settle(
-      withRetry(op.fn, options(), undefined, undefined, Date.now() + 1000)
+      withRetry(op.fn, options(), undefined, undefined, performance.now() + 1000)
     )
     expect(outcome.error).toBe(error)
     expect(op.fn).toHaveBeenCalledTimes(1)
@@ -225,7 +225,7 @@ describe('withRetry — the wait the server asks for (Retry-After)', () => {
   it('a wait that ends before the deadline is taken', async () => {
     const op = once(asked(1000))
     const outcome = await settle(
-      withRetry(op.fn, options(), undefined, undefined, Date.now() + 1001)
+      withRetry(op.fn, options(), undefined, undefined, performance.now() + 1001)
     )
     expect(outcome).toEqual({ value: 'ok' })
   })

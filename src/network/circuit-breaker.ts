@@ -21,6 +21,7 @@ Object.freeze(CircuitState)
 interface Circuit {
   state: CircuitState
   consecutiveFailures: number
+  /** A `performance.now()` value: setting the wall clock neither stretches nor skips the wait. */
   openedAt: number
   /** The one request allowed through in HALF_OPEN is in flight. */
   probing: boolean
@@ -96,7 +97,7 @@ export class CircuitBreaker {
     }
 
     if (circuit.state === CircuitState.OPEN) {
-      if (Date.now() - circuit.openedAt < this.options.recoveryTimeoutMs) {
+      if (performance.now() - circuit.openedAt < this.options.recoveryTimeoutMs) {
         throw new CircuitBreakerError(key)
       }
       this.logger?.info(`Circuit breaker for ${key} entering HALF_OPEN state`)
@@ -137,7 +138,7 @@ export class CircuitBreaker {
       } else if (outcome === 'failed') {
         this.logger?.warn(`Circuit breaker for ${key} reopening after failed HALF_OPEN attempt`)
         circuit.state = CircuitState.OPEN
-        circuit.openedAt = Date.now()
+        circuit.openedAt = performance.now()
       }
       return
     }
@@ -151,7 +152,7 @@ export class CircuitBreaker {
           `Circuit breaker for ${key} opening after ${circuit.consecutiveFailures} consecutive failures`
         )
         circuit.state = CircuitState.OPEN
-        circuit.openedAt = Date.now()
+        circuit.openedAt = performance.now()
       }
     }
   }

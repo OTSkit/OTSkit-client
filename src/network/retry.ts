@@ -78,7 +78,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
  * Runs `fn`, and runs it again after a failure that may pass (`retryable: true`) while attempts
  * remain. Any other failure ends it at once, untouched. A wait the server asked for
  * (`retryAfterMs`) is taken when it is longer than the backoff, unless it would not be over
- * before `deadline` (a `Date.now()` value): then the failure is the answer.
+ * before `deadline` (a `performance.now()` value): then the failure is the answer.
  */
 export async function withRetry<T>(
   fn: () => Promise<T>,
@@ -113,7 +113,7 @@ export async function withRetry<T>(
 
       const asked = error.retryAfterMs ?? 0
       const delay = Math.max(calculateDelay(attempt, options), asked)
-      if (asked > 0 && deadline !== undefined && Date.now() + delay >= deadline) {
+      if (asked > 0 && deadline !== undefined && performance.now() + delay >= deadline) {
         logger?.debug(`The server asks to wait ${asked}ms, longer than the time left`)
         throw error
       }
