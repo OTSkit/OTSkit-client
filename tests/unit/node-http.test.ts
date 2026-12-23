@@ -457,6 +457,25 @@ describe('nodeTransport — failures', () => {
     })
   })
 
+  it('a name with two addresses, none of which answers, says why in the message', async () => {
+    const closed = http.createServer()
+    await new Promise<void>((done) => closed.listen(0, '127.0.0.1', done))
+    const free = (closed.address() as AddressInfo).port
+    await new Promise((done) => closed.close(done))
+    // Node tries one address after the other and reports them together, in an error
+    // whose message is empty.
+    const both = nodeTransport(undefined, resolver('127.0.0.1', '::1'))
+    await expect(
+      both({ url: `http://calendar.test:${free}/`, method: 'GET' }, 100)
+    ).rejects.toMatchObject({
+      name: 'NetworkError',
+      code: 'OTS_CLIENT_NETWORK_ERROR',
+      retryable: true,
+      message: 'Network request failed: ECONNREFUSED',
+      cause: { name: 'AggregateError', message: '' },
+    })
+  })
+
   it('a server that hangs up mid-body is a network failure', async () => {
     handler = (_req, res) => {
       res.writeHead(200, { 'Content-Length': 50 })

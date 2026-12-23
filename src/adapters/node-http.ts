@@ -111,7 +111,10 @@ export function nodeTransport(
         if (error instanceof NetworkError) return fail(error)
         // Whoever aborted the signal says why the request ended.
         if (request.signal?.aborted) return fail(interruption(request.signal))
-        const detail = error instanceof Error ? error.message : String(error)
+        // Several addresses that all fail come as one error with no message, only a code.
+        const { code } = error as { code?: unknown }
+        const named = error instanceof Error ? error.message : String(error)
+        const detail = named === '' && typeof code === 'string' ? code : named
         // No answer came, so nothing says the same request would fail again.
         fail(
           new NetworkError(`Network request failed: ${detail}`, { cause: error, retryable: true })
