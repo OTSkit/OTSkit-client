@@ -189,7 +189,9 @@ describe('stamp() - Integration', () => {
     const result = await client.upgrade(error.partialProof!)
     expect(result).toMatchObject({ complete: false, changed: false })
     expect(requests).toHaveLength(1)
-    expect(requests[0]).toMatch(new RegExp(`^GET ${ALICE}/timestamp/[0-9a-f]+$`))
+    const start = `GET ${ALICE}/timestamp/`
+    expect(requests[0]?.slice(0, start.length)).toBe(start)
+    expect(requests[0]?.slice(start.length)).toMatch(/^[0-9a-f]+$/)
   })
 
   it('minimumSuccessfulSubmissions 3 is met by exactly 3 successes', async () => {
