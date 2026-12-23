@@ -239,7 +239,7 @@ describe('verifyTimestampAttestation', () => {
     wireRaw(PUBLIC_ESPLORA_URL, hash, header)
     await expect(
       verifyTimestampAttestation(DIGEST, makeBitcoin(HEIGHT), newClient())
-    ).rejects.toThrow(/does not match/)
+    ).rejects.toMatchObject({ code: 'OTS_VERIFICATION_FAILED' })
   })
 
   // Bitcoin block 358391, as blockstream.info serves it. Its merkle root is not a palindrome,
@@ -275,7 +275,7 @@ describe('verifyTimestampAttestation', () => {
       const displayed = Uint8Array.from(COMMITMENT).reverse()
       await expect(
         verifyTimestampAttestation(displayed, makeBitcoin(REAL_HEIGHT), newClient())
-      ).rejects.toThrow(/does not match/)
+      ).rejects.toMatchObject({ code: 'OTS_VERIFICATION_FAILED' })
     })
   })
 

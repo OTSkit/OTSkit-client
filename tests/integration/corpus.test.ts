@@ -12,6 +12,11 @@ import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { OpenTimestampsClient } from '../../src/client.js'
+import {
+  DetachedTimestampFile,
+  EsploraClient,
+  verifyTimestampAttestation,
+} from '../../src/index.js'
 import { listen, server as msw } from '../mocks/server.js'
 
 const FIXTURES = new URL('../fixtures/ots/', import.meta.url)
@@ -198,4 +203,42 @@ describe('the example files of the OpenTimestamps projects', () => {
       expect(requests).toEqual(sent)
     }
   )
+})
+
+// What a consumer does when it decides the attestation and the explorer itself: the recipe of
+// the README, "Checking one attestation yourself", run on a published file.
+describe('one attestation of a published file, against an explorer the caller chose', () => {
+  const bitcoinRows = (file: string) =>
+    DetachedTimestampFile.deserialize(readFileSync(new URL(file, FIXTURES)))
+      .timestamp.allAttestations()
+      .filter(({ attestation }) => attestation.kind === 'bitcoin')
+  const own = () =>
+    new EsploraClient({
+      url: `http://127.0.0.1:${(explorer.address() as AddressInfo).port}`,
+      allowPrivate: true,
+      resilience: { retries: { enabled: false } },
+    })
+
+  it('the attestation chosen by its height gives the time of that block, asking that explorer alone', async () => {
+    const rows = bitcoinRows('opentimestamps-client/hello-world.txt.ots')
+    const chosen = rows.filter(
+      ({ attestation }) => attestation.kind === 'bitcoin' && attestation.height === 358391
+    )
+    expect(chosen).toHaveLength(1)
+    requests = []
+
+    const time = await verifyTimestampAttestation(chosen[0]!.msg, chosen[0]!.attestation, own())
+
+    expect(time).toBe(1432827678)
+    expect(requests).toEqual(asked(358391))
+  })
+
+  it('a commitment the block does not hold is told by the code of core, not by the text', async () => {
+    const [other] = bitcoinRows('opentimestamps-client/empty.ots')
+    const [row] = bitcoinRows('opentimestamps-client/hello-world.txt.ots')
+
+    await expect(
+      verifyTimestampAttestation(other!.msg, row!.attestation, own())
+    ).rejects.toMatchObject({ name: 'VerificationError', code: 'OTS_VERIFICATION_FAILED' })
+  })
 })
