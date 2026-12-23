@@ -43,6 +43,13 @@ const onNode = {
     export const upgraded: Promise<UpgradeResult<Buffer>> = same.upgrade(new Uint8Array(1));
     // @ts-expect-error upgrade resolves to a result object, not to the bytes of the proof
     export const bytes: Promise<Buffer> = same.upgrade(new Uint8Array(1));
+    export async function old(proof: Uint8Array): Promise<void> {
+      const result = await same.verify(proof);
+      // @ts-expect-error a result never had "valid": status, or isVerified(), says what it is
+      void result.valid;
+      // @ts-expect-error the 0.7 status network_error is now indeterminate
+      if (result.status === 'network_error') return;
+    }
   `,
   // CommonJS because the consumer's package.json has no "type".
   'plain.ts': `
@@ -67,6 +74,8 @@ const onPage = {
     export const refused = (e: unknown): boolean => e instanceof ValidationError;
     // @ts-expect-error a page cannot choose its calendars
     new OpenTimestampsBrowserClient({ calendars: ['https://example.com'] });
+    // @ts-expect-error upgrade resolves to a result object, not to the bytes of the proof
+    export const bytes: Promise<Uint8Array> = client.upgrade(new Uint8Array(1));
     // @ts-expect-error a page does not verify against the chain
     client.verify(new Uint8Array(1));
   `,
