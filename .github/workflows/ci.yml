@@ -151,6 +151,19 @@ jobs:
           node-version: '22.12.0'
       - name: Verify import and require() load one copy on Node.js 22.12.0
         run: node scripts/runtime-smoke.mjs
+      # Keep this version equal to the minimum Deno the README names.
+      - name: Use minimum supported Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: '2.7.13'
+      - name: Verify the root entry stamps, upgrades and verifies on Deno 2.7.13
+        run: deno run --no-prompt --allow-net=127.0.0.1 --allow-read scripts/deno-smoke.mjs
+      - name: Use current Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - name: Verify the root entry stamps, upgrades and verifies on current Deno
+        run: deno run --no-prompt --allow-net=127.0.0.1 --allow-read scripts/deno-smoke.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist

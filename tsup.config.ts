@@ -11,6 +11,8 @@ export default defineConfig([
     clean: true,
     platform: 'node',
     target: 'node22',
+    // Deno runs a file outside node_modules only if its built-ins are spelled `node:fs`.
+    removeNodeProtocol: false,
   },
   { entry: ['src/index.ts'], format: ['esm'], dts: { only: true } },
   {
