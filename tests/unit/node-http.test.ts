@@ -15,7 +15,7 @@ import {
 } from 'vitest'
 import http from 'node:http'
 import https from 'node:https'
-import type { AddressInfo, Socket } from 'node:net'
+import net, { type AddressInfo, type Socket } from 'node:net'
 import { nodeTransport, type Lookup } from '../../src/adapters/node-http.js'
 import { AbortError, NetworkError, SizeLimitExceededError } from '../../src/errors.js'
 import { listen, server as msw } from '../mocks/server.js'
@@ -138,6 +138,19 @@ describe('nodeTransport — the address the socket gets', () => {
       send({ url: `http://calendar.test:${port}/b`, method: 'GET' }, 100)
     ).rejects.toMatchObject({ code: 'OTS_CLIENT_ADDRESS_REFUSED' })
     expect(received.map((r) => r.url)).toEqual(['/a'])
+  })
+
+  it('connects when Node is told not to try the addresses one by one', async () => {
+    // With `--no-network-family-autoselection` Node asks for one address, not for the list.
+    const before = net.getDefaultAutoSelectFamily()
+    net.setDefaultAutoSelectFamily(false)
+    try {
+      const send = nodeTransport(onlyLoopback, resolver('127.0.0.1'))
+      const url = `http://calendar.test:${port}/digest`
+      expect(text((await send({ url, method: 'GET' }, 100)).data)).toBe('ok')
+    } finally {
+      net.setDefaultAutoSelectFamily(before)
+    }
   })
 
   it('a name with no address is a network failure that may pass', async () => {

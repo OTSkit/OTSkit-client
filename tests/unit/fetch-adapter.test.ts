@@ -309,6 +309,18 @@ describe('executeRequest — bounded body', () => {
     const response = await executeRequest({ url: URL, method: 'GET' }, 10)
     expect(response).toMatchObject({ status: 204, data: new Uint8Array(0) })
   })
+
+  it('bytes that come without a stream are held to the limit too', async () => {
+    // A fetch of its own may leave `body` null and still hand bytes over.
+    const answer = (size: number) =>
+      Object.defineProperty(new Response(new Uint8Array(size)), 'body', { value: null })
+    stubFetch(() => Promise.resolve(answer(10)))
+    expect((await executeRequest({ url: URL, method: 'GET' }, 10)).data).toHaveLength(10)
+    stubFetch(() => Promise.resolve(answer(11)))
+    await expect(executeRequest({ url: URL, method: 'GET' }, 10)).rejects.toBeInstanceOf(
+      SizeLimitExceededError
+    )
+  })
 })
 
 describe('executeRequest — failures become NetworkError', () => {

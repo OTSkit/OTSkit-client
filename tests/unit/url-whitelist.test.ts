@@ -100,8 +100,12 @@ describe('UrlWhitelist', () => {
     expect(() => new UrlWhitelist([123])).toThrow(ValidationError)
   })
 
-  it('rejects a structurally invalid pattern', () => {
-    expect(() => new UrlWhitelist(['https://not-*-valid.example.com'])).toThrow(ValidationError)
+  it.each([
+    ['a wildcard inside a label', 'https://not-*-valid.example.com'],
+    ['a port that does not exist', 'https://calendar.example.com:99999'],
+    ['no host', 'https://'],
+  ])('rejects a structurally invalid pattern: %s', (_what, pattern) => {
+    expect(() => new UrlWhitelist([pattern])).toThrow(ValidationError)
   })
 
   it('toString lists the entries', () => {
