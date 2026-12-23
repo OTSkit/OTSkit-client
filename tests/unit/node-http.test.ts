@@ -14,6 +14,7 @@ import {
   type MockInstance,
 } from 'vitest'
 import http from 'node:http'
+import https from 'node:https'
 import type { AddressInfo, Socket } from 'node:net'
 import { nodeTransport, type Lookup } from '../../src/adapters/node-http.js'
 import { AbortError, NetworkError, SizeLimitExceededError } from '../../src/errors.js'
@@ -394,6 +395,24 @@ describe('nodeTransport — a connection nobody is using', () => {
     const send = nodeTransport(undefined, resolver('127.0.0.1'), IDLE)
     const response = await send({ url: at('/'), method: 'GET' }, 100)
     expect(text(response.data)).toBe('ok')
+  })
+})
+
+// Node gives each address of a name 250 ms to connect before it tries the next one. A
+// calendar that takes longer than that from here, and has two addresses, was never reached.
+describe('nodeTransport — a name with more than one address', () => {
+  it.each([
+    ['http:', http],
+    ['https:', https],
+  ])('each address of an %s name is given 2.5 seconds to connect', async (protocol, module) => {
+    const spy = vi.spyOn(module, 'request')
+    const send = nodeTransport(undefined, resolver('127.0.0.1'))
+    // The local server speaks no TLS: how the request ends is not what is looked at.
+    await send({ url: `${protocol}//calendar.test:${port}/`, method: 'GET' }, 100).catch(() => {})
+    const [options] = spy.mock.calls[0]!
+    // The types of Node leave out the options an agent keeps.
+    const { agent } = options as unknown as { agent: { options: object } }
+    expect(agent.options).toMatchObject({ autoSelectFamilyAttemptTimeout: 2500 })
   })
 })
 

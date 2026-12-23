@@ -94,9 +94,15 @@ export function nodeTransport(
   // until the server closes them, over a minute on the public calendars. `timeout` closes the
   // ones no request is using; nothing listens for it on a request, so an answer that is slow
   // to come is not cut by it (the time limits of the requests are set elsewhere).
+  //
+  // When a name has more than one address, Node gives each 250 ms to connect before it tries
+  // the next, and one that takes longer is never reached however long the request may wait.
+  // 2.5 seconds reach a far server and leave time for a second address within the 5 seconds
+  // an attempt has by default (`attemptTimeoutMs`).
+  const pool = { keepAlive: true, timeout: idleMs, autoSelectFamilyAttemptTimeout: 2_500 }
   const agents = {
-    'http:': new http.Agent({ keepAlive: true, timeout: idleMs }),
-    'https:': new https.Agent({ keepAlive: true, timeout: idleMs }),
+    'http:': new http.Agent(pool),
+    'https:': new https.Agent(pool),
   }
 
   return (request: FetchRequest, maxBytes: number): Promise<FetchResponse> =>
