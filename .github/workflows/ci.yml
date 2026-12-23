@@ -157,13 +157,20 @@ jobs:
         with:
           deno-version: '2.7.13'
       - name: Verify the root entry stamps, upgrades and verifies on Deno 2.7.13
-        run: deno run --no-prompt --allow-net=127.0.0.1 --allow-read scripts/deno-smoke.mjs
+        run: deno run --no-prompt --allow-net=127.0.0.1,localhost --allow-read scripts/deno-smoke.mjs
+      # The Deno of Supabase Edge Functions: no address check, so only with private addresses allowed.
+      - name: Use the Deno of Supabase Edge Functions
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: '2.1.4'
+      - name: Verify the root entry works without an address check on Deno 2.1.4
+        run: deno run --no-prompt --allow-net=127.0.0.1,localhost --allow-read scripts/deno-smoke.mjs --no-address-check
       - name: Use current Deno
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
       - name: Verify the root entry stamps, upgrades and verifies on current Deno
-        run: deno run --no-prompt --allow-net=127.0.0.1 --allow-read scripts/deno-smoke.mjs
+        run: deno run --no-prompt --allow-net=127.0.0.1,localhost --allow-read scripts/deno-smoke.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist

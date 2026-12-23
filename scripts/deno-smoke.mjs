@@ -1,12 +1,16 @@
 // Runs the built package on Deno, the way a Deno program uses it: the root entry, whose
-// transport is node:http and node:https. CI calls it on the minimum Deno the README names and
-// on the current one:
+// transport is node:http and node:https. CI calls it on the minimum Deno the README names, on
+// the current one, and on the Deno of Supabase Edge Functions:
 //
-//   deno run --allow-net=127.0.0.1 --allow-read scripts/deno-smoke.mjs
+//   deno run --allow-net=127.0.0.1,localhost --allow-read scripts/deno-smoke.mjs
+//   deno run --allow-net=127.0.0.1,localhost --allow-read scripts/deno-smoke.mjs --no-address-check
 //
 // The transport checks the address where the socket is opened, with the `lookup` option of
-// the request. Deno before 2.7.13 does not implement that option and every request fails
-// there: this file is what notices if a Deno release loses it again.
+// the request. Deno before 2.7.13 does not implement that option. There (--no-address-check)
+// a client that was told to allow private addresses works, because it asks for no check, and
+// any other one sends nothing and says so with a code. From 2.7.13 the check has to run: a
+// name that resolves to loopback is refused by it. A Deno that took the option and ignored it
+// would fail here.
 //
 // Nothing leaves the machine: one server on loopback plays the calendar and the explorer.
 // It runs on Node.js too, which is how it is linted and tried locally.
@@ -74,6 +78,27 @@ try {
     blockTime: 1432827678,
   })
   log(`The built package stamps, upgrades and verifies on ${runtime()}`)
+
+  // Without leave for private addresses the name is checked, or nothing is sent.
+  const checks = !process.argv.includes('--no-address-check')
+  const guarded = new OpenTimestampsClient({
+    calendars: [`https://localhost:${server.address().port}`],
+    minimumSuccessfulSubmissions: 1,
+    resilience: { retries: { enabled: false } },
+  })
+  const refusal = await guarded.stamp(new Uint8Array(32).fill(1)).then(
+    () => assert.fail('a calendar on loopback was asked'),
+    (error) => error
+  )
+  assert.deepEqual(
+    refusal.failedSubmissions.map(({ error }) => error.code),
+    [checks ? 'OTS_CLIENT_ADDRESS_REFUSED' : 'OTS_CLIENT_ADDRESS_CHECK_UNAVAILABLE']
+  )
+  log(
+    checks
+      ? `A name that resolves to loopback is refused on ${runtime()}`
+      : `Nothing is sent to a name whose address cannot be checked on ${runtime()}`
+  )
 } finally {
   server.close()
   server.closeAllConnections()

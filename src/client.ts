@@ -2,6 +2,9 @@
  * Main OpenTimestamps Client SDK
  */
 
+// Named, not the global, which Deno gives only to code installed as a package. The types
+// stay the global Buffer, the one a caller's code names.
+import { Buffer as NodeBuffer } from 'node:buffer'
 import {
   ClientOptions,
   OperationOptions,
@@ -164,7 +167,7 @@ export class OpenTimestampsClient {
       signal,
       this.#minimumSuccessfulSubmissions
     )
-    return Buffer.from(bytes)
+    return NodeBuffer.from(bytes)
   }
 
   /**

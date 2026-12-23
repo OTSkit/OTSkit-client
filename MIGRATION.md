@@ -22,9 +22,11 @@ against the package on every change.
 - Jest in CommonJS mode needs Node.js ≥ 24.9 and `NODE_OPTIONS=--experimental-vm-modules`.
 - A class from `import` and the same class from `require()` are now one class, so
   `instanceof` works across the two.
-- Deno runs the root entry from 2.7.13 (`npm:@otskit/client`). 0.x also ran on earlier Deno and
-  on Supabase Edge Functions, because it sent with `fetch`; 2.0 does not: every request fails
-  there with `Not implemented: ClientRequest.options.lookup`.
+- Deno runs the root entry from 2.7.13 (`npm:@otskit/client`). 0.x also ran on earlier Deno,
+  on Supabase Edge Functions and on Cloudflare Workers, because it sent with `fetch`. Those
+  cannot check the address of a server, so 2.0 sends nothing there
+  (`OTS_CLIENT_ADDRESS_CHECK_UNAVAILABLE`) unless the client is built with both
+  `allowPrivateCalendars: true` and `allowPrivateEsplora: true`, without the address check.
 - In Node the client sends through `node:http` and `node:https`, not `fetch`: a test that
   replaces `globalThis.fetch` no longer sees its requests. Point the client at a local server
   instead (`allowPrivateCalendars`, `allowPrivateEsplora`).

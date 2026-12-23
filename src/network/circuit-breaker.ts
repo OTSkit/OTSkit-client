@@ -34,6 +34,8 @@ type Outcome = 'alive' | 'failed' | 'nothing'
 function outcomeOf(error: unknown): Outcome {
   // The caller's abort and errors from outside this SDK say nothing about the server.
   if (!(error instanceof NetworkError)) return 'nothing'
+  // Nothing was sent: it is this runtime that cannot check the address, whatever the server.
+  if (error.code === 'OTS_CLIENT_ADDRESS_CHECK_UNAVAILABLE') return 'nothing'
   // A 4xx that will not pass ("no such commitment yet") is an answer: the server is there.
   const { status } = error
   const answered = status !== undefined && status >= 400 && status < 500 && !isRetryable(error)

@@ -36,6 +36,12 @@ export type ClientErrorCode =
    */
   | 'OTS_CLIENT_ADDRESS_REFUSED'
   /**
+   * The runtime gives the client no way to check the address of a server before connecting
+   * (Deno before 2.7.13, Supabase Edge Functions, Cloudflare Workers), and the client was not
+   * told to allow private addresses. Nothing was sent, and asking again changes nothing.
+   */
+  | 'OTS_CLIENT_ADDRESS_CHECK_UNAVAILABLE'
+  /**
    * Browser only: a GET gave no answer the page may read. The server is down, or it answered
    * without CORS permission, as a public calendar does while a timestamp is not confirmed yet;
    * a browser does not let a page tell the two apart.

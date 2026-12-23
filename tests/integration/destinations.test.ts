@@ -4,8 +4,9 @@
  * address or a name that resolves to it (`localhost`, resolved by the system like any other).
  * Nothing leaves the machine.
  */
-import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest'
 import http from 'node:http'
+import https from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { OpenTimestampsClient } from '../../src/client.js'
 import { EsploraClient } from '../../src/network/esplora.js'
@@ -59,6 +60,7 @@ afterAll(async () => {
   listen()
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   connections = 0
   requests.length = 0
 })
@@ -197,5 +199,75 @@ describe('each permission opens its own destinations and no others', () => {
     const own = new EsploraClient({ ...quiet, url: explorer(), allowPrivate: true })
     await expect(own.blockHash(BITCOIN_HEIGHT)).resolves.toBe(COMPLETE_BLOCK_HASH)
     expect(requests).toEqual([`GET /api/block-height/${BITCOIN_HEIGHT}`])
+  })
+})
+
+// Deno before 2.7.13, Supabase Edge Functions and Cloudflare Workers offer node:http and
+// node:https without the option the address is checked with.
+describe('a runtime that cannot check the address', () => {
+  const UNAVAILABLE = {
+    name: 'NetworkError',
+    code: 'OTS_CLIENT_ADDRESS_CHECK_UNAVAILABLE',
+    retryable: false,
+  }
+  /** node:http and node:https as such a runtime gives them: an asked `lookup` is refused. */
+  function withoutLookup(): void {
+    for (const module of [http, https]) {
+      const request = module.request.bind(module)
+      vi.spyOn(module, 'request').mockImplementation(((options: object, ...rest: unknown[]) => {
+        if ('lookup' in options) {
+          throw Object.assign(new Error('Not implemented: ClientRequest.options.lookup'), {
+            code: 'ERR_NOT_IMPLEMENTED',
+          })
+        }
+        return (request as (...all: unknown[]) => http.ClientRequest)(options, ...rest)
+      }) as typeof module.request)
+    }
+  }
+
+  it('stamp: every calendar fails with the code that says so, and none is asked', async () => {
+    withoutLookup()
+    const calendars = [`https://calendar.test:${port}/base`]
+    const error: unknown = await new OpenTimestampsClient({
+      ...quiet,
+      calendars,
+      minimumSuccessfulSubmissions: 1,
+    })
+      .stamp(HASH)
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(StampError)
+    expect((error as StampError).failedSubmissions.map((failed) => failed.error)).toEqual([
+      expect.objectContaining(UNAVAILABLE),
+    ])
+    expect(connections).toBe(0)
+  })
+
+  it('verify: the block could not be checked and the result says why', async () => {
+    withoutLookup()
+    const client = new OpenTimestampsClient({ ...quiet, esploraUrl: `https://explorer.test/api` })
+    const result = await client.verify(Buffer.from(FAKE_COMPLETE_OTS))
+    expect(result).toMatchObject({
+      status: 'indeterminate',
+      code: 'OTS_CLIENT_ADDRESS_CHECK_UNAVAILABLE',
+    })
+  })
+
+  it('a client told to allow private addresses stamps and verifies there', async () => {
+    withoutLookup()
+    const client = new OpenTimestampsClient({
+      ...quiet,
+      calendars: [`http://localhost:${port}/base`],
+      upgradeCalendars: [`http://localhost:${port}/base`],
+      allowPrivateCalendars: true,
+      minimumSuccessfulSubmissions: 1,
+      esploraUrl: `http://localhost:${port}/api`,
+      allowPrivateEsplora: true,
+    })
+    expect((await client.stamp(HASH)).length).toBeGreaterThan(0)
+    expect(await client.verify(Buffer.from(FAKE_COMPLETE_OTS))).toMatchObject({
+      status: 'verified',
+      blockHeight: BITCOIN_HEIGHT,
+      blockTime: BLOCK_TIME,
+    })
   })
 })

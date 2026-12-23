@@ -2,7 +2,7 @@
  * The Node transport against a real server on loopback, with the resolver replaced by a
  * double: what matters is which address the socket is given. Nothing leaves the machine.
  */
-import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi, type MockInstance } from 'vitest'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { nodeTransport, type Lookup } from '../../src/adapters/node-http.js'
@@ -47,6 +47,7 @@ afterAll(async () => {
   listen()
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   received.length = 0
   handler = (_req, res) => res.end('ok')
 })
@@ -380,5 +381,75 @@ describe('nodeTransport — failures', () => {
     ).rejects.toMatchObject({
       code: 'OTS_CLIENT_NETWORK_ERROR',
     })
+  })
+})
+
+// Some runtimes that offer node:http cannot let the caller choose the address of the socket:
+// they refuse the `lookup` option (Deno before 2.7.13, Supabase Edge Functions, Cloudflare
+// Workers). The option is only sent when a rule needs it, and its refusal has its own code.
+describe('nodeTransport — a runtime that cannot check the address', () => {
+  /** The options each request handed to node:http, which still sends it. */
+  const sent = (spy: MockInstance<typeof http.request>): Array<Record<string, unknown>> =>
+    spy.mock.calls.map(([options]) => options as unknown as Record<string, unknown>)
+
+  it('without a rule the request asks for no address check', async () => {
+    const spy = vi.spyOn(http, 'request')
+    const send = nodeTransport()
+    await send({ url: `http://localhost:${port}/`, method: 'GET' }, 100)
+    expect(sent(spy)).toHaveLength(1)
+    expect(sent(spy)[0]).not.toHaveProperty('lookup')
+  })
+
+  it('a literal address the rule allows asks for no address check', async () => {
+    const spy = vi.spyOn(http, 'request')
+    const send = nodeTransport(onlyLoopback, resolver('10.0.0.1'))
+    const response = await send({ url: `http://127.0.0.1:${port}/`, method: 'GET' }, 100)
+    expect(response.status).toBe(200)
+    expect(sent(spy)[0]).not.toHaveProperty('lookup')
+  })
+
+  it('a name under a rule asks for the address check', async () => {
+    const spy = vi.spyOn(http, 'request')
+    const send = nodeTransport(onlyLoopback, resolver('127.0.0.1'))
+    await send({ url: `http://calendar.test:${port}/`, method: 'GET' }, 100)
+    expect(sent(spy)[0]).toHaveProperty('lookup', expect.any(Function))
+  })
+
+  it.each([
+    ['Deno before 2.7.13', 'ERR_NOT_IMPLEMENTED', 'Not implemented: ClientRequest.options.lookup'],
+    ['workerd', 'ERR_OPTION_NOT_IMPLEMENTED', 'The options.lookup option is not implemented'],
+  ])(
+    'a name under a rule on %s is refused with its own code, for good, and nothing is sent',
+    async (_runtime, code, message) => {
+      const refusal = Object.assign(new Error(message), { code })
+      vi.spyOn(http, 'request').mockImplementation(() => {
+        throw refusal
+      })
+      const send = nodeTransport(onlyLoopback, resolver('127.0.0.1'))
+      const error: unknown = await send(
+        { url: `http://calendar.test:${port}/`, method: 'GET' },
+        100
+      ).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(NetworkError)
+      expect(error).toMatchObject({
+        code: 'OTS_CLIENT_ADDRESS_CHECK_UNAVAILABLE',
+        retryable: false,
+        cause: refusal,
+        message:
+          'This runtime cannot check the address of calendar.test before connecting; nothing was sent',
+      })
+      expect(received).toEqual([])
+    }
+  )
+
+  it('any other refusal of the request is passed on as it came', async () => {
+    const other = new TypeError('Invalid character in header content')
+    vi.spyOn(http, 'request').mockImplementation(() => {
+      throw other
+    })
+    const send = nodeTransport(onlyLoopback, resolver('127.0.0.1'))
+    await expect(send({ url: `http://calendar.test:${port}/`, method: 'GET' }, 100)).rejects.toBe(
+      other
+    )
   })
 })

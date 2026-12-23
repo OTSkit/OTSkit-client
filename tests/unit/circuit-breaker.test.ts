@@ -87,6 +87,13 @@ describe('CircuitBreaker — closed', () => {
   it.each<[string, unknown]>([
     ["the caller's abort", new AbortError('gave up')],
     ['an error that is not of this SDK', new TypeError('logger broke')],
+    [
+      'a runtime that cannot check the address',
+      new NetworkError('nothing was sent', {
+        code: 'OTS_CLIENT_ADDRESS_CHECK_UNAVAILABLE',
+        retryable: false,
+      }),
+    ],
   ])(
     '%s says nothing about the server: it neither opens the circuit nor resets the count',
     async (_n, error) => {

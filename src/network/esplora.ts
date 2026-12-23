@@ -1,6 +1,8 @@
 /**
  * Esplora/Blockstream explorer client for on-chain verification.
  */
+// Named, not the global: Deno gives the global only to code installed as a package.
+import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { verifyAgainstRawHeader, VerificationError } from '@otskit/core'
 import type { Attestation } from '@otskit/core'
