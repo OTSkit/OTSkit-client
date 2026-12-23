@@ -20,6 +20,8 @@ against the package on every change.
 - TypeScript compiling to CommonJS needs `module: "nodenext"` (TypeScript ≥ 5.8) or
   `module: "node20"` (≥ 5.9). With `node16`, use `await import('@otskit/client')`.
 - Jest in CommonJS mode needs Node.js ≥ 24.9 and `NODE_OPTIONS=--experimental-vm-modules`.
+- A bundler needs a target of `es2020` or later: `@otskit/core` 1.0 uses BigInt, which a
+  bundler cannot rewrite for older browsers.
 - A class from `import` and the same class from `require()` are now one class, so
   `instanceof` works across the two.
 - Deno runs the root entry from 2.7.13 (`npm:@otskit/client`). 0.x also ran on earlier Deno,

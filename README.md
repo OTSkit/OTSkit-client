@@ -652,7 +652,8 @@ The package is ESM only, and CommonJS code can still `require()` it:
 
 | Consumer                         | Needs                                                                                                             |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| ES modules, bundlers             | Nothing                                                                                                           |
+| ES modules                       | Nothing                                                                                                           |
+| Bundlers                         | A target of `es2020` or later: `@otskit/core` uses BigInt, which a bundler cannot rewrite for older browsers      |
 | CommonJS on Node.js              | Nothing (Node.js 22.12 can print an experimental warning; 22.13 and later do not)                                 |
 | TypeScript compiling to CommonJS | `module: "nodenext"` with TypeScript ≥ 5.8, or `module: "node20"` with ≥ 5.9. With `node16`, use `await import()` |
 | Jest in CommonJS mode            | Node.js ≥ 24.9 and `NODE_OPTIONS=--experimental-vm-modules`                                                       |
