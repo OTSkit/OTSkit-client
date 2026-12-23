@@ -51,6 +51,8 @@ jobs:
         with:
           node-version: '24.x'
       - run: npm ci
+      # The browser tests import the built entry, so its types must exist.
+      - run: npm run build
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
