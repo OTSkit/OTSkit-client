@@ -22,6 +22,8 @@
 
 Coming from 0.7? See [MIGRATION.md](https://github.com/OTSkit/OTSkit-client/blob/main/MIGRATION.md), which is also in the package.
 
+**Building OpenTimestamps into your product?** I maintain OTSkit and take on paid work: integration, migration from 0.x, and design of proof storage and verification. Write to [alex@alexalves87.dev](mailto:alex@alexalves87.dev?subject=OTSkit%20integration). Bugs and questions about the packages stay free, in the [issue tracker](https://github.com/OTSkit/OTSkit-client/issues).
+
 ## Contents
 
 - [What it does, and what it leaves to you](#what-it-does-and-what-it-leaves-to-you)
