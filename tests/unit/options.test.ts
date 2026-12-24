@@ -452,3 +452,41 @@ describe('browser client options', () => {
     expect(build({ logger: {} })).toThrow(/^logger must be an object with/)
   })
 })
+
+describe('the stamp threshold when it is not a number', () => {
+  const notAnInteger = new ValidationError('minimumSuccessfulSubmissions must be an integer >= 1')
+  const clients = [
+    ['OpenTimestampsClient', (o: object) => new OpenTimestampsClient({ calendars: [A, B], ...o })],
+    ['OpenTimestampsBrowserClient', (o: object) => new OpenTimestampsBrowserClient(o)],
+  ] as const
+
+  it.each(clients)('%s rejects null instead of taking it as the default', (_name, build) => {
+    expect(() => build({ minimumSuccessfulSubmissions: null })).toThrow(notAnInteger)
+  })
+
+  it.each(clients)('%s takes the default when it is left out or undefined', (_name, build) => {
+    expect(() => build({})).not.toThrow()
+    expect(() => build({ minimumSuccessfulSubmissions: undefined })).not.toThrow()
+  })
+
+  it('the default is 2: one calendar is too few for it, left out or undefined', () => {
+    const tooFew = new ValidationError(
+      'minimumSuccessfulSubmissions (2) cannot exceed the number of calendars (1)'
+    )
+    expect(() => new OpenTimestampsClient({ calendars: [A] })).toThrow(tooFew)
+    expect(
+      () =>
+        new OpenTimestampsClient({
+          calendars: [A],
+          minimumSuccessfulSubmissions: undefined as never,
+        })
+    ).toThrow(tooFew)
+  })
+
+  it('null with one calendar is reported as null, not as a 2 nobody gave', () => {
+    expect(
+      () =>
+        new OpenTimestampsClient({ calendars: [A], minimumSuccessfulSubmissions: null as never })
+    ).toThrow(notAnInteger)
+  })
+})

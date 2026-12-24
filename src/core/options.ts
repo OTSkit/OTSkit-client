@@ -270,9 +270,12 @@ export function resolveUpgradeCalendars(value: unknown, allowHttp: boolean): rea
   })
 }
 
-/** The stamp threshold: an integer from 1 to the number of calendars. */
+/**
+ * The stamp threshold: an integer from 1 to the number of calendars. `undefined` selects 2;
+ * `null` is a wrong value like any other, as it is for every other option.
+ */
 export function resolveMinimumSubmissions(value: unknown, calendarCount: number): number {
-  const minimum = value ?? 2
+  const minimum = value === undefined ? 2 : value
   if (!Number.isInteger(minimum) || (minimum as number) < 1) {
     throw new ValidationError('minimumSuccessfulSubmissions must be an integer >= 1')
   }
