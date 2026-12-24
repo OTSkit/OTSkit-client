@@ -16,7 +16,7 @@
 [![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=OTSkit_OTSkit-client&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=OTSkit_OTSkit-client)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-`@otskit/client` talks to the servers of [OpenTimestamps](https://opentimestamps.org): it submits a digest to the public calendars, asks them later for the Bitcoin attestation, and checks a proof against the block a block explorer reports. It sits on top of [@otskit/core](https://github.com/OTSkit/OTSkit-core), which reads and writes the `.ots` format and does no network access.
+`@otskit/client` talks to the servers of [OpenTimestamps](https://opentimestamps.org): it submits a commitment to your digest to the public calendars, asks them later for the Bitcoin attestation, and checks a proof against the block a block explorer reports. It sits on top of [@otskit/core](https://github.com/OTSkit/OTSkit-core), which reads and writes the `.ots` format and does no network access.
 
 > This is an independent implementation of the OpenTimestamps protocol. It is not affiliated with, endorsed by, or maintained by the OpenTimestamps project.
 
@@ -39,7 +39,7 @@ Coming from 0.7? See [MIGRATION.md](https://github.com/OTSkit/OTSkit-client/blob
 
 ## What it does, and what it leaves to you
 
-- **`stamp(digest)`** submits the SHA-256 digest of your data to several calendars and returns a pending `.ots` proof. It needs answers that name at least two different calendars (configurable).
+- **`stamp(digest)`** takes the SHA-256 digest of your data, submits a commitment to it to several calendars and returns a pending `.ots` proof. It needs answers that name at least two different calendars (configurable).
 - **`upgrade(proof)`** asks, once, the calendars a pending proof names and merges what they have. Until Bitcoin mines the commitment, typically an hour or more after stamping, the answer is "not yet", which is a result and not an error.
 - **`verify(proof)`** compares the Bitcoin attestation of a proof with the block two public explorers report, and answers `verified`, `pending`, `invalid` or `indeterminate`.
 - **Failures you can act on.** Every error and every result that is not `verified` carries a `code` that keeps its meaning within a major version.
@@ -71,7 +71,7 @@ import { OpenTimestampsClient, hashFile } from '@otskit/client'
 
 const client = new OpenTimestampsClient()
 
-// 1. Hash the file. Only this digest is sent to the calendars.
+// 1. Hash the file. The calendars never see the file or this digest.
 const digest = await hashFile('contract.pdf')
 
 // 2. Submit it: a pending proof comes back. Save it next to the file.
