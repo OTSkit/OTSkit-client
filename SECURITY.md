@@ -41,8 +41,8 @@ untrusted. A report is in scope when a proof or a server answer alone:
 - makes `stamp()` or `upgrade()` return a proof for another digest than the one they were given
 - makes the client follow a redirect, or open a connection to a private, loopback or otherwise
   reserved address without the option that allows it
-- makes the client send the digest of your document anywhere else than to the configured
-  calendars, or write it to the logger
+- makes the client send the digest of your document anywhere, the configured calendars
+  included, or write it to the logger
 - costs time, memory or requests far out of proportion to the documented limits
 - runs arbitrary code or pollutes `Object.prototype`
 
