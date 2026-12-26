@@ -82,6 +82,20 @@ describe('error contract', () => {
     expect(new NetworkError('m', { retryable: false }).retryable).toBe(false)
     expect(Object.hasOwn(new NetworkError('m'), 'retryable')).toBe(false)
   })
+
+  it('the failures of an UpgradeError are its own and cannot be changed', () => {
+    const cause = new Error('original')
+    const given = [{ calendar: 'A', error: cause }]
+    const error = new UpgradeError('m', given)
+
+    given[0]!.calendar = 'B'
+    given.length = 0
+
+    expect(error.failures).toEqual([{ calendar: 'A', error: cause }])
+    expect(error.failures[0]!.error).toBe(cause)
+    expect(() => (error.failures as unknown[]).push({})).toThrow(TypeError)
+    expect(() => Object.assign(error.failures[0]!, { calendar: 'C' })).toThrow(TypeError)
+  })
 })
 
 const caught = async (fn: () => unknown): Promise<unknown> => {

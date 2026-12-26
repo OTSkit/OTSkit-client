@@ -198,7 +198,10 @@ export class UpgradeError extends OpenTimestampsClientError {
     options?: ClientErrorOptions
   ) {
     super(message, 'OTS_CLIENT_UPGRADE_FAILED', options)
-    this.failures = failures
+    // Own frozen copies, as in `StampError`.
+    this.failures = Object.freeze(
+      failures.map(({ calendar, error }) => Object.freeze({ calendar, error }))
+    )
   }
 }
 
