@@ -6,8 +6,12 @@ import { sha256Stream } from './sha256.js'
  */
 const WHOLE_FILE_LIMIT = 64 * 1024 * 1024
 
-/** The platform digest, where there is one: only a secure context (https, localhost) has it. */
-const platformDigest = (): SubtleCrypto | undefined => globalThis.crypto.subtle
+/**
+ * The platform digest, where there is one: only a secure context (https, localhost) has it, and
+ * some runtimes have no `crypto` at all.
+ */
+const platformDigest = (): SubtleCrypto | undefined =>
+  (globalThis.crypto as Crypto | undefined)?.subtle
 
 function hashInPieces(data: Uint8Array): Uint8Array {
   const state = sha256Stream()

@@ -58,6 +58,12 @@ describe('where the platform digest cannot be used', () => {
     expect(bytesToHex(await hashBlob(new Blob([data])))).toBe(expected)
   })
 
+  it('hashBytes and hashBlob still hash where there is no crypto at all', async () => {
+    vi.stubGlobal('crypto', undefined)
+    expect(bytesToHex(await hashBytes(data))).toBe(expected)
+    expect(bytesToHex(await hashBlob(new Blob([data])))).toBe(expected)
+  })
+
   it('hashBlob reads a file over 64 MiB piece by piece, never whole', async () => {
     const pieces = [data.subarray(0, 2), data.subarray(2)]
     const reader = {
