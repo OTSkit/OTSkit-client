@@ -160,11 +160,14 @@ declare class StampError extends OpenTimestampsClientError {
 }
 /**
  * The round could not say anything about the proof: nothing new came and at least one calendar
- * failed (`failures` names each), or the proof names no calendar that can be asked.
+ * failed (see `failures`), or the proof names no calendar that can be asked.
  */
 declare class UpgradeError extends OpenTimestampsClientError {
     readonly name = "UpgradeError";
-    /** The calendars that failed or were not asked, each with its error. */
+    /**
+     * The calendars that failed or were not asked, each with its error. Of those not asked it holds
+     * the first 16: when the proof names more, the message of the last of them says how many.
+     */
     readonly failures: ReadonlyArray<{
         calendar: string;
         error: Error;
@@ -516,6 +519,8 @@ interface UpgradeResult<Bytes extends Uint8Array = Uint8Array> {
     /**
      * Calendars the proof names that failed or were not asked, in a round that did not reject.
      * Not empty does not mean something went wrong: see the codes in `UpgradeFailure`.
+     * Of the calendars that were not asked it holds the first 16: when the proof names more, the
+     * message of the last of them says how many.
      */
     failures: readonly UpgradeFailure[];
 }

@@ -344,6 +344,8 @@ export interface UpgradeResult<Bytes extends Uint8Array = Uint8Array> {
   /**
    * Calendars the proof names that failed or were not asked, in a round that did not reject.
    * Not empty does not mean something went wrong: see the codes in `UpgradeFailure`.
+   * Of the calendars that were not asked it holds the first 16: when the proof names more, the
+   * message of the last of them says how many.
    */
   failures: readonly UpgradeFailure[]
 }

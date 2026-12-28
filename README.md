@@ -169,7 +169,7 @@ try {
 - `complete` says the proof holds a Bitcoin attestation. Nothing was checked against the chain: only `verify()` does that. A proof that is already complete is returned as it is, with no request.
 - `askPending: true` asks the calendars of a proof that already holds a Bitcoin attestation. It is for a proof that `verify()` found `invalid` with `OTS_CLIENT_ATTESTATION_MISMATCH` and that still names a calendar: the calendar may hold the attestation that does verify. `await client.upgrade(proof, { askPending: true })` runs the usual round, with the same errors (`OTS_CLIENT_NO_CALENDAR_TO_ASK` when the proof names none), and `complete` still says only that there is a Bitcoin attestation: verify what it returns.
 - `changed` says this round added something. Save the proof then; it can be `true` without `complete`.
-- `failures` lists calendars that failed or were not asked, in a round that did not reject. It can hold entries when nothing went wrong: a calendar outside the client's list (`OTS_CLIENT_CALENDAR_NOT_ALLOWED`) or one past the limit of a call (`OTS_CLIENT_TOO_MANY_CALENDARS`). The limit takes the first 16 questions of the proof in every call, so calling again does not reach the ones left out. That is why `calendars` takes 16 at most.
+- `failures` lists calendars that failed or were not asked, in a round that did not reject. It can hold entries when nothing went wrong: a calendar outside the client's list (`OTS_CLIENT_CALENDAR_NOT_ALLOWED`) or one past the limit of a call (`OTS_CLIENT_TOO_MANY_CALENDARS`). The limit takes the first 16 questions of the proof in every call, so calling again does not reach the ones left out. That is why `calendars` takes 16 at most. Of the calendars that were not asked, `failures` holds the first 16: when the proof names more, the message of the last of them says how many, and the logger gets one warning for all of them.
 
 The calendars asked are the ones the proof names, not the ones in `calendars`. A proof may send the client to the public calendars and to those listed in `upgradeCalendars`, nowhere else: a calendar of your own goes in both options, or `stamp()` does not count it.
 
@@ -283,7 +283,7 @@ What the log lines hold: the servers contacted, HTTP statuses, error codes, bloc
 
 ### Limits
 
-A proof given to `upgrade` or `verify` is read up to 1 MiB (`OTS_CLIENT_PROOF_TOO_LARGE`: `upgrade` throws it, `verify` returns it as `indeterminate`), and so is one that would take more work to read than `@otskit/core` lets a read cost (`OTS_CLIENT_PROOF_TOO_COSTLY`, the same way). What `stamp` and `upgrade` return is within both limits: a calendar answer that would take the proof past them, or make it too deep to read back, is left out as that calendar's failure (`OTS_CLIENT_INVALID_CALENDAR_RESPONSE`) and the other answers are kept. One `upgrade` call asks 16 questions at most, all at the same time: a question is one calendar and one commitment, and each is asked once. A calendar left out, or one outside the client's list, is in `failures` with `OTS_CLIENT_TOO_MANY_CALENDARS` or `OTS_CLIENT_CALENDAR_NOT_ALLOWED`, and does not make the call fail. `verify` checks the ten lowest Bitcoin attestations of a proof. A calendar answer is read up to 10 000 bytes and an explorer answer up to 100 000. No operation has a time limit of its own beyond the per-request ones: pass `AbortSignal.timeout(ms)` as `signal` to bound a whole call.
+A proof given to `upgrade` or `verify` is read up to 1 MiB (`OTS_CLIENT_PROOF_TOO_LARGE`: `upgrade` throws it, `verify` returns it as `indeterminate`), and so is one that would take more work to read than `@otskit/core` lets a read cost (`OTS_CLIENT_PROOF_TOO_COSTLY`, the same way). What `stamp` and `upgrade` return is within both limits: a calendar answer that would take the proof past them, or make it too deep to read back, is left out as that calendar's failure (`OTS_CLIENT_INVALID_CALENDAR_RESPONSE`) and the other answers are kept. One `upgrade` call asks 16 questions at most, all at the same time: a question is one calendar and one commitment, and each is asked once. A calendar left out, or one outside the client's list, is in `failures` with `OTS_CLIENT_TOO_MANY_CALENDARS` or `OTS_CLIENT_CALENDAR_NOT_ALLOWED`, and does not make the call fail. `failures` holds 16 such calendars at most, whatever the proof names: the message of the last one says how many more were not asked. `verify` checks the ten lowest Bitcoin attestations of a proof. A calendar answer is read up to 10 000 bytes and an explorer answer up to 100 000. No operation has a time limit of its own beyond the per-request ones: pass `AbortSignal.timeout(ms)` as `signal` to bound a whole call.
 
 ### Monitoring circuit breakers
 
@@ -506,12 +506,12 @@ resetAllCircuits(): void
 
 ### Result of `upgrade()`
 
-| Field      | Meaning                                                                                              |
-| ---------- | ---------------------------------------------------------------------------------------------------- |
-| `proof`    | The proof to keep: the merged one when `changed`, otherwise a copy of the one given                  |
-| `complete` | The proof holds a Bitcoin attestation. Not a verification                                            |
-| `changed`  | This round added something to the proof                                                              |
-| `failures` | `{ calendar, error }` for each calendar that failed or was not asked, in a round that did not reject |
+| Field      | Meaning                                                                                                                      |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `proof`    | The proof to keep: the merged one when `changed`, otherwise a copy of the one given                                          |
+| `complete` | The proof holds a Bitcoin attestation. Not a verification                                                                    |
+| `changed`  | This round added something to the proof                                                                                      |
+| `failures` | `{ calendar, error }` for each calendar that failed and for the first 16 that were not asked, in a round that did not reject |
 
 ### Result of `verify()`
 

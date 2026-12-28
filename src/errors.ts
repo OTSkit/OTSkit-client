@@ -185,11 +185,14 @@ export class StampError extends OpenTimestampsClientError {
 
 /**
  * The round could not say anything about the proof: nothing new came and at least one calendar
- * failed (`failures` names each), or the proof names no calendar that can be asked.
+ * failed (see `failures`), or the proof names no calendar that can be asked.
  */
 export class UpgradeError extends OpenTimestampsClientError {
   override readonly name = 'UpgradeError'
-  /** The calendars that failed or were not asked, each with its error. */
+  /**
+   * The calendars that failed or were not asked, each with its error. Of those not asked it holds
+   * the first 16: when the proof names more, the message of the last of them says how many.
+   */
   public readonly failures: ReadonlyArray<{ calendar: string; error: Error }>
 
   constructor(
