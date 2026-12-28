@@ -835,6 +835,32 @@ describe('upgrade() - Integration', () => {
       expect(requests).toEqual([])
     })
 
+    it('under a path is asked once, however many slashes end its name in the proof', async () => {
+      const BASE = `${MINE}/ots`
+      const { proof, commitment } = namedBy(0x65, BASE, `${BASE}/`, `${BASE}//`)
+      server.use(answers(BASE, 404))
+      const requests = recordRequests()
+      const result = await new OpenTimestampsClient({
+        ...quiet,
+        upgradeCalendars: [`${BASE}/`],
+      }).upgrade(proof)
+      expect(requests).toEqual([queryOf(BASE, hexOf(commitment))])
+      expect(result).toMatchObject({ complete: false, changed: false, failures: [] })
+    })
+
+    it('is not asked at a path with a slash more inside, which a dot segment leaves', async () => {
+      const { proof } = namedBy(0x66, `${MINE}/ots//.`)
+      const requests = recordRequests()
+      const error = await new OpenTimestampsClient({
+        ...quiet,
+        upgradeCalendars: [`${MINE}/ots//`],
+      })
+        .upgrade(proof)
+        .catch((e: unknown) => e)
+      expect(error).toMatchObject({ code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK' })
+      expect(requests).toEqual([])
+    })
+
     it('belongs to the client that listed it, as it was when the client was built', async () => {
       const { proof, commitment } = namedBy(0x64, MINE)
       server.use(answers(MINE, 404))

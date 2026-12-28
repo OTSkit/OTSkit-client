@@ -10,7 +10,12 @@ import { sha256Stream } from '../../src/utils/sha256.js'
 import { bytesToHex, hexToBytes } from '../../src/utils/hex.js'
 import { isPublicAddress } from '../../src/security/addresses.js'
 import { parseRetryAfter } from '../../src/adapters/fetch-adapter.js'
-import { DEFAULT_CALENDAR_PATTERNS, UrlWhitelist } from '../../src/network/calendar.js'
+import {
+  CalendarClient,
+  DEFAULT_CALENDAR_PATTERNS,
+  UrlWhitelist,
+} from '../../src/network/calendar.js'
+import type { ResilientNetworkLayer } from '../../src/network/resilience.js'
 import { baseUrl, resolveCalendars, resolveResilience } from '../../src/core/options.js'
 import { copyBytes, validateHash } from '../../src/core/shared.js'
 import { ValidationError } from '../../src/errors.js'
@@ -184,6 +189,38 @@ describe('the default calendar whitelist', () => {
       }),
       // Few of the generated URLs are taken: let the ones that are not go by.
       { maxSkipsPerRun: 1000 }
+    )
+  })
+})
+
+describe('a calendar under a path', () => {
+  const HOST = 'https://cal.example'
+  // Paths in the letters a pending attestation may hold, with what the parser and the join
+  // treat apart: empty segments, dot segments and letter case.
+  const path = fc
+    .array(fc.constantFrom('', '.', '..', 'ots', 'OTS', 'a'), { maxLength: 5 })
+    .map((segments) => segments.map((segment) => `/${segment}`).join(''))
+
+  /** Where the client asks a calendar named `base` about a commitment, as its transport gets it. */
+  const asked = async (base: string): Promise<string> => {
+    let url = ''
+    const transport = {
+      request: (_key: string, request: { url: string }) => {
+        url = new URL(request.url).href
+        return Promise.reject(new Error('not sent'))
+      },
+    } as unknown as ResilientNetworkLayer
+    await new CalendarClient(base, transport).getTimestamp(new Uint8Array([0xaa])).catch(() => {})
+    return url
+  }
+
+  it('is taken by the list exactly when the client would ask where it asks the listed one', async () => {
+    await fc.assert(
+      fc.asyncProperty(path, path, async (listed, named) => {
+        const taken = new UrlWhitelist([HOST + listed]).contains(HOST + named)
+        expect(taken).toBe((await asked(HOST + listed)) === (await asked(HOST + named)))
+      }),
+      { numRuns: 2000 }
     )
   })
 })

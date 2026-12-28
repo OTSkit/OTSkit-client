@@ -40,6 +40,11 @@ function joinUrl(base: string, path: string): string {
   return base.replace(/\/+$/, '') + path
 }
 
+/** Where a digest is sent under `base`. Throws when that is not a URL. */
+function digestUrl(base: string): URL {
+  return new URL(joinUrl(base, '/digest'))
+}
+
 /**
  * The calendar a base URL names: where the client would send for it, as the URL parser writes
  * it. The spellings of one base (letter case of scheme and host, default port, slashes at the
@@ -48,7 +53,7 @@ function joinUrl(base: string, path: string): string {
  */
 export function calendarNamed(base: string): string {
   try {
-    return new URL(joinUrl(base, '/digest')).href
+    return digestUrl(base).href
   } catch {
     return base
   }
@@ -139,14 +144,17 @@ type WhitelistPattern = {
   readonly protocol: 'http:' | 'https:'
   readonly hostname: string
   readonly port: string
-  readonly pathname: string
+  /** The path of a request under the pattern, not the path as written: see `contains`. */
+  readonly digestPath: string
   readonly wildcardSuffix?: string
 }
 
 function parseWhitelistPattern(raw: string): WhitelistPattern | undefined {
   let parsed: URL
+  let digestPath: string
   try {
     parsed = new URL(raw)
+    digestPath = digestUrl(raw).pathname
   } catch {
     return undefined
   }
@@ -167,7 +175,7 @@ function parseWhitelistPattern(raw: string): WhitelistPattern | undefined {
     protocol: parsed.protocol,
     hostname,
     port: parsed.port,
-    pathname: parsed.pathname,
+    digestPath,
     ...(wildcardSuffix !== undefined ? { wildcardSuffix } : {}),
   }
 }
@@ -213,8 +221,13 @@ export class UrlWhitelist {
   /** Returns true if `url` matches any pattern in the allowlist. */
   contains(url: string): boolean {
     let parsed: URL
+    let digestPath: string
     try {
       parsed = new URL(url)
+      // The path is compared as the client would ask it, so the list and the request cannot
+      // differ: slashes at the end of a base are dropped before the request path is added, and
+      // a dot segment is resolved after. "/ots" and "/ots/" are one calendar; "/ots//." is not.
+      digestPath = digestUrl(url).pathname
     } catch {
       return false
     }
@@ -231,7 +244,7 @@ export class UrlWhitelist {
     for (const pattern of this.#patterns.values()) {
       // Scheme and port are part of the authority boundary, so they must be explicitly allowed.
       if (parsed.protocol !== pattern.protocol || parsed.port !== pattern.port) continue
-      if (parsed.pathname !== pattern.pathname) continue
+      if (digestPath !== pattern.digestPath) continue
       if (hostnameMatchesPattern(hostname, pattern)) return true
     }
     return false
