@@ -548,7 +548,7 @@ Every error the SDK creates extends `OpenTimestampsClientError` and has a `code`
 | `SizeLimitExceededError extends NetworkError`  | An answer exceeded its size limit. Has `.maxBytes`, `.actualBytes?` and `.status?`                                                                                                                        |
 | `EsploraResponseError extends NetworkError`    | The explorer answered something that is not what was asked for, or the two explorers disagree                                                                                                             |
 
-The codes, exported as the type `ClientErrorCode`. A minor version may add codes, so keep a default branch when you switch on one.
+The codes, exported as the type `ClientErrorCode`. A minor version may add codes, so keep a default branch when you switch on one; a table typed with every code will ask for the new one.
 
 | `code`                                 | Class                     | Meaning                                                                                                                                                              | Worth another try                       |
 | -------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |

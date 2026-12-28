@@ -3,15 +3,22 @@
  */
 /**
  * Stable identifier of a failure. It is the contract: a code keeps its meaning within a major
- * version, while `message` is a diagnostic for people and may change in any release. New codes
- * may be added in a minor version, so keep a default branch.
+ * version, while `message` is a diagnostic for people and may change in any release.
+ *
+ * A minor version may add codes, and the type says so: besides the codes of this version it
+ * admits any other `OTS_CLIENT_…` string, so a `switch` over `code` needs a `default` branch.
+ * A table typed with every code will ask for the new one.
  *
  * The code says what failed for the caller of this SDK. When the failure started somewhere else
  * (the proof parser of `@otskit/core`, `fetch`, DNS), that error is in `cause`, with its own
  * code if it has one. `error.code` also works where `instanceof` does not: between two
  * installed copies of the package and after a bundler renames the classes.
  */
-type ClientErrorCode = 
+type ClientErrorCode = KnownClientCode | LaterCode;
+/** A code a later version may add. The `& {}` keeps the listed codes in an editor's suggestions. */
+type LaterCode = `OTS_CLIENT_${string}` & {};
+/** The codes of the errors this version raises. */
+type KnownClientCode = 
 /** An argument or option of the call is wrong. */
 'OTS_CLIENT_INVALID_ARGUMENT'
 /** The bytes given as a proof are not a readable .ots file. `cause` is the parser's error. */

@@ -9,7 +9,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { log } from 'node:console'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execPath } from 'node:process'
@@ -17,6 +25,36 @@ import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc')
+
+// The codes this version lists, as its source declares them.
+const listed = [
+  ...readFileSync(join(root, 'src', 'errors.ts'), 'utf8').matchAll(
+    /^ {2}\| ('OTS_CLIENT_[A-Z_]+')$/gm
+  ),
+].map(([, code]) => code)
+assert.ok(listed.length > 0, 'src/errors.ts lists the codes of this version')
+
+// What both entries promise about codes: a minor version may add one.
+const codes = (entry) => `
+    import { NetworkError, type ClientErrorCode, type OpenTimestampsClientError } from '${entry}';
+    // A later version may add codes: one this version does not list is still a code.
+    export const later: ClientErrorCode = 'OTS_CLIENT_ADDED_LATER';
+    // @ts-expect-error every code starts with OTS_CLIENT_
+    export const foreign: ClientErrorCode = 'ENOENT';
+    // The code read from one error can be given to another.
+    export const again = (e: NetworkError): NetworkError => new NetworkError('again', { code: e.code }, e.code);
+    export function known(error: OpenTimestampsClientError): boolean {
+      switch (error.code) {
+${listed.map((code) => `        case ${code}:`).join('\n')}
+          return true;
+        default:
+          // @ts-expect-error the codes of this version are not the whole list: keep a default branch
+          return error.code satisfies never;
+      }
+    }
+    // @ts-expect-error a table typed with every code asks for each one this version lists
+    export const table: Record<ClientErrorCode, string> = { OTS_CLIENT_TIMEOUT: 'again later' };
+`
 
 // A Node.js application: the root entry, whose results are Buffers, so it has the Node types.
 const onNode = {
@@ -51,6 +89,29 @@ const onNode = {
       if (result.status === 'network_error') return;
     }
   `,
+  'codes.mts': `${codes('@otskit/client')}
+    import type { VerificationResult } from '@otskit/client';
+    // The four statuses are the whole list; the codes under three of them are not.
+    export function told(result: VerificationResult): ClientErrorCode | undefined {
+      switch (result.status) {
+        case 'verified':
+          // @ts-expect-error a verified result has no code
+          return result.code;
+        case 'pending':
+        case 'invalid':
+        case 'indeterminate':
+          return result.code;
+        default:
+          return result satisfies never;
+      }
+    }
+    type CodeOf<S extends VerificationResult['status']> = Extract<VerificationResult, { status: S; code: string }>['code'];
+    export const pending: CodeOf<'pending'> = 'OTS_CLIENT_ADDED_LATER';
+    export const invalid: CodeOf<'invalid'> = 'OTS_CLIENT_ADDED_LATER';
+    export const indeterminate: CodeOf<'indeterminate'> = 'OTS_CLIENT_ADDED_LATER';
+    // @ts-expect-error a code of a result starts with OTS_CLIENT_ too
+    export const elsewhere: CodeOf<'invalid'> = 'OTS_BAD_MAGIC';
+  `,
   // CommonJS because the consumer's package.json has no "type".
   'plain.ts': `
     import { DEFAULT_CALENDARS, DetachedTimestampFile, NetworkError, OpenTimestampsClient } from '@otskit/client';
@@ -79,6 +140,7 @@ const onPage = {
     // @ts-expect-error a page does not verify against the chain
     client.verify(new Uint8Array(1));
   `,
+  'codes.mts': codes('@otskit/client/browser'),
 }
 
 const modes = [

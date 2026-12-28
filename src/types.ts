@@ -2,7 +2,7 @@
  * Type definitions for the OpenTimestamps Client SDK
  */
 
-import type { ClientErrorCode } from './errors.js'
+import type { ClientErrorCode, LaterCode } from './errors.js'
 
 /** Logger interface for observability. */
 export interface Logger {
@@ -217,11 +217,12 @@ export interface VerificationSuccess {
  * `upgrade()` later. This is the normal state of a fresh timestamp.
  *
  * In the three results that are not `verified`, `code` is the contract and `reason` a diagnostic
- * for people that may change in any release. New codes may come in a minor version.
+ * for people that may change in any release. New codes may come in a minor version, and the
+ * types say so: each `code` admits any other `OTS_CLIENT_…` string besides the ones listed.
  */
 export interface VerificationPending {
   readonly status: 'pending'
-  readonly code: 'OTS_CLIENT_NOT_CONFIRMED_YET'
+  readonly code: 'OTS_CLIENT_NOT_CONFIRMED_YET' | LaterCode
   readonly reason: string
 }
 
@@ -234,7 +235,10 @@ export interface VerificationPending {
 export interface VerificationInvalid {
   readonly status: 'invalid'
   readonly code:
-    'OTS_CLIENT_INVALID_PROOF' | 'OTS_CLIENT_FILE_HASH_MISMATCH' | 'OTS_CLIENT_ATTESTATION_MISMATCH'
+    | 'OTS_CLIENT_INVALID_PROOF'
+    | 'OTS_CLIENT_FILE_HASH_MISMATCH'
+    | 'OTS_CLIENT_ATTESTATION_MISMATCH'
+    | LaterCode
   readonly reason: string
 }
 

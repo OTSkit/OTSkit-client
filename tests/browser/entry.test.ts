@@ -119,7 +119,9 @@ describe('browser bundle', () => {
     const typed = (options: BrowserClientOptions) => {
       const logger: Logger | undefined = options.logger
       const code: ClientErrorCode = 'OTS_CLIENT_STAMP_FAILED'
-      return [logger, code]
+      // A later version may add codes: one this version does not list is still a code.
+      const later: ClientErrorCode = 'OTS_CLIENT_ADDED_LATER'
+      return [logger, code, later]
     }
     // Compiles only while the type is a list: a tuple of three has no index 3.
     const beyond: string | undefined = mod.BROWSER_CALENDARS[3]
