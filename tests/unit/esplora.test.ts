@@ -130,6 +130,7 @@ describe('EsploraClient.blockHash', () => {
 })
 
 import { createHash } from 'node:crypto'
+import { runInNewContext } from 'node:vm'
 import { verifyTimestampAttestation } from '../../src/network/esplora.js'
 import { makeBitcoin, makeLitecoin, makePending } from '@otskit/core'
 
@@ -504,4 +505,82 @@ describe('EsploraClient — what the circuit breaker of the explorer learns', ()
       expect(error).toMatchObject({ code: 'OTS_CLIENT_HTTP_ERROR', status: 206, retryable: false })
     }
   )
+})
+
+describe('EsploraClient — the signal of a call', () => {
+  const rejected = new ValidationError('signal must be an AbortSignal')
+  const notSignals: [string, unknown][] = [
+    ['an empty object', {}],
+    ['a string', 'x'],
+    ['null', null],
+    ['false', false],
+    ['zero', 0],
+    ['missing addEventListener', { aborted: false, removeEventListener() {} }],
+    ['missing removeEventListener', { aborted: false, addEventListener() {} }],
+    [
+      'aborted that is not a boolean',
+      { aborted: 'no', addEventListener() {}, removeEventListener() {} },
+    ],
+  ]
+
+  it.each(notSignals)(
+    'blockHash and rawBlockHeader reject a signal that is %s before logging or asking',
+    async (_label, value) => {
+      const logger = recordingLogger()
+      const requests = recordRequests()
+      const client = esploraOver(newLayer(), { logger })
+      await expect(client.blockHash(HEIGHT, value as never)).rejects.toThrow(rejected)
+      await expect(client.rawBlockHeader(BLOCKHASH, value as never)).rejects.toThrow(rejected)
+      expect(logger.lines).toEqual([])
+      expect(requests).toEqual([])
+    }
+  )
+
+  it.each(notSignals)(
+    'verifyTimestampAttestation rejects a signal that is %s before asking the explorer',
+    async (_label, value) => {
+      // Not an EsploraClient: the function must refuse the signal itself.
+      const asked: string[] = []
+      const explorer = {
+        blockHash: () => Promise.resolve(void asked.push('blockHash')),
+        rawBlockHeader: () => Promise.resolve(void asked.push('rawBlockHeader')),
+      } as unknown as EsploraClient
+      await expect(
+        verifyTimestampAttestation(DIGEST, makeBitcoin(HEIGHT), explorer, value as never)
+      ).rejects.toThrow(rejected)
+      expect(asked).toEqual([])
+    }
+  )
+
+  it('an invalid signal is reported before a pending attestation', async () => {
+    await expect(
+      verifyTimestampAttestation(
+        DIGEST,
+        makePending('https://a.pool.opentimestamps.org'),
+        newClient(),
+        {} as never
+      )
+    ).rejects.toThrow(rejected)
+  })
+
+  it('a signal created in another realm is accepted', async () => {
+    // Its prototype belongs to the other realm: instanceof fails here, the shape does not.
+    const foreign = Object.create(runInNewContext('Object.prototype') as object, {
+      aborted: { value: false },
+      addEventListener: { value: () => {} },
+      removeEventListener: { value: () => {} },
+    }) as AbortSignal
+    server.use(
+      http.get(`${PUBLIC_ESPLORA_URL}/block-height/${HEIGHT}`, () => HttpResponse.text(BLOCKHASH))
+    )
+    expect(await newClient().blockHash(HEIGHT, foreign)).toBe(BLOCKHASH)
+  })
+
+  it('a signal already aborted is an abort, not an invalid argument', async () => {
+    const requests = recordRequests()
+    await expect(newClient().blockHash(HEIGHT, AbortSignal.abort())).rejects.toMatchObject({
+      code: 'OTS_CLIENT_ABORTED',
+    })
+    expect(requests).toEqual([])
+  })
 })

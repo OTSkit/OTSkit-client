@@ -8,7 +8,7 @@ import { verifyAgainstRawHeader, VerificationError } from '@otskit/core'
 import type { Attestation } from '@otskit/core'
 import { nodeTransport } from '../adapters/node-http.js'
 import { isPublicAddress } from '../security/addresses.js'
-import { baseUrl, boolean } from '../core/options.js'
+import { baseUrl, boolean, checkLogger, checkSignal, optionsBag } from '../core/options.js'
 import { ResilientNetworkLayer, USER_AGENT } from './resilience.js'
 import type { FetchResponse } from '../adapters/fetch-adapter.js'
 import { hexToBytes } from '../utils/hex.js'
@@ -106,11 +106,16 @@ export class EsploraClient {
         'EsploraClient takes one options object: new EsploraClient({ url, resilience, logger })'
       )
     }
-    const allowPrivate = boolean(options.allowPrivate, 'allowPrivate', false)
+    // Checked before anything is read: a string given as the options has no `url`, and would
+    // ask the default explorer whatever URL was meant.
+    const bag = optionsBag(options, 'options')
+    const logger = checkLogger(bag.logger)
+    const allowPrivate = boolean(bag.allowPrivate, 'allowPrivate', false)
     const given = (options as WithLayer)[LAYER]
     // The client that hands over its layer has already checked the URL under its own options.
+    // Only a URL left out selects the default: any other value is checked as a URL.
     const raw = baseUrl(
-      options.url ?? PUBLIC_ESPLORA_URL,
+      bag.url === undefined ? PUBLIC_ESPLORA_URL : bag.url,
       'url',
       allowPrivate || given !== undefined
     )
@@ -118,12 +123,12 @@ export class EsploraClient {
       given ??
       new ResilientNetworkLayer(
         options.resilience,
-        options.logger,
+        logger,
         USER_AGENT,
         nodeTransport(allowPrivate ? undefined : isPublicAddress)
       )
     this.#url = raw.replace(/\/+$/, '')
-    this.#logger = options.logger
+    this.#logger = logger
   }
 
   /**
@@ -134,6 +139,7 @@ export class EsploraClient {
    *   or the code of whatever kept it from answering
    */
   async blockHash(height: number, signal?: AbortSignal): Promise<string> {
+    checkSignal(signal)
     if (!Number.isSafeInteger(height) || height < 0) {
       throw new ValidationError(`block height must be a non-negative safe integer; got ${height}`)
     }
@@ -175,6 +181,7 @@ export class EsploraClient {
    * asked for; that the hash is a block of the Bitcoin chain is still the explorer's word.
    */
   async rawBlockHeader(hash: string, signal?: AbortSignal): Promise<Uint8Array> {
+    checkSignal(signal)
     if (typeof hash !== 'string' || !HEX64_RE.test(hash)) {
       throw new ValidationError('block hash must be a 64-char hex string')
     }
@@ -261,6 +268,8 @@ export async function verifyTimestampAttestation(
   explorer: EsploraClient,
   signal?: AbortSignal
 ): Promise<number> {
+  // Checked here too: an explorer that is not an EsploraClient would be handed it as it came.
+  checkSignal(signal)
   return (await checkAttestation(digest, attestation, explorer, undefined, signal)).blockTime
 }
 

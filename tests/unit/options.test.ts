@@ -5,6 +5,7 @@ import { ValidationError } from '../../src/errors.js'
 import { DEFAULT_RESILIENCE } from '../../src/types.js'
 import { OpenTimestampsClient } from '../../src/client.js'
 import { OpenTimestampsBrowserClient } from '../../src/browser.js'
+import { EsploraClient } from '../../src/network/esplora.js'
 import { runInNewContext } from 'node:vm'
 
 /** Builds `{ a: { b: value } }` from the path `a.b`. */
@@ -450,6 +451,47 @@ describe('browser client options', () => {
 
   it('a logger without its four methods is rejected', () => {
     expect(build({ logger: {} })).toThrow(/^logger must be an object with/)
+  })
+})
+
+describe('EsploraClient options', () => {
+  const build = (options: unknown) => () => new EsploraClient(options as never)
+
+  it.each([
+    ['null', null],
+    ['a URL string', 'https://explorer.example/api'],
+    ['an array', []],
+    ['a number', 5],
+    ['a function', () => {}],
+  ])('the options cannot be %s', (_label, value) => {
+    expect(build(value)).toThrow(new ValidationError('options must be an object'))
+  })
+
+  it('leaving the options out selects the defaults', () => {
+    expect(build(undefined)).not.toThrow()
+    expect(build({})).not.toThrow()
+    expect(build({ url: undefined })).not.toThrow()
+  })
+
+  it.each([
+    ['an empty object', {}],
+    ['a number', 5],
+    ['null', null],
+    ['missing error()', { debug() {}, info() {}, warn() {} }],
+  ])('a logger cannot be %s', (_label, value) => {
+    expect(build({ logger: value })).toThrow(/^logger must be an object with/)
+  })
+
+  it('a url of null is rejected, not replaced by the default explorer', () => {
+    expect(build({ url: null })).toThrow(/^url must be an http\(s\) URL/)
+  })
+
+  it('nothing is logged when the options are invalid', () => {
+    const lines: string[] = []
+    const log = (m: string) => void lines.push(m)
+    const logger = { debug: log, info: log, warn: log, error: log }
+    expect(build({ logger, url: 'not a url' })).toThrow(ValidationError)
+    expect(lines).toEqual([])
   })
 })
 
