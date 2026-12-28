@@ -11,7 +11,7 @@ import { isPublicAddress } from '../security/addresses.js'
 import { baseUrl, boolean, checkLogger, checkSignal, optionsBag } from '../core/options.js'
 import { ResilientNetworkLayer, USER_AGENT } from './resilience.js'
 import type { FetchResponse } from '../adapters/fetch-adapter.js'
-import { hexToBytes } from '../utils/hex.js'
+import { byteCount, hexToBytes, isBytes } from '../utils/hex.js'
 import type { Logger, ResilienceInput } from '../types.js'
 import {
   EsploraResponseError,
@@ -35,6 +35,12 @@ export const MAX_ESPLORA_RESPONSE_SIZE = 100_000
 
 /** Raw Bitcoin block header is always exactly 80 bytes. */
 const RAW_HEADER_SIZE = 80
+
+/** The commitment an attestation is checked with: the merkle root of a block. */
+const MERKLE_ROOT_SIZE = 32
+
+/** The kinds of attestation there are. Only the first two name a block. */
+const KINDS: readonly string[] = ['bitcoin', 'litecoin', 'pending', 'unknown']
 
 /** Block hash / merkle root: 64-character hex string. */
 const HEX64_RE = /^[0-9a-f]{64}$/i
@@ -141,7 +147,8 @@ export class EsploraClient {
   async blockHash(height: number, signal?: AbortSignal): Promise<string> {
     checkSignal(signal)
     if (!Number.isSafeInteger(height) || height < 0) {
-      throw new ValidationError(`block height must be a non-negative safe integer; got ${height}`)
+      // The height is not quoted: writing a symbol as text throws.
+      throw new ValidationError('block height must be a non-negative safe integer')
     }
     this.#logger?.debug(`Esplora block-height ${height}`)
     return this.#networkLayer
@@ -270,7 +277,21 @@ export async function verifyTimestampAttestation(
 ): Promise<number> {
   // Checked here too: an explorer that is not an EsploraClient would be handed it as it came.
   checkSignal(signal)
-  return (await checkAttestation(digest, attestation, explorer, undefined, signal)).blockTime
+  // A wrong argument is the caller's, and is told apart from a commitment that does not match.
+  if (!isBytes(digest) || byteCount(digest) !== MERKLE_ROOT_SIZE) {
+    throw new ValidationError(`digest must be a Uint8Array of ${MERKLE_ROOT_SIZE} bytes`)
+  }
+  if (!KINDS.includes((attestation as { kind?: unknown } | null | undefined)?.kind as string)) {
+    throw new ValidationError('attestation must be an attestation')
+  }
+  // By its methods, not its class: one from another copy of this package is an explorer too.
+  const asked = explorer as Partial<EsploraClient> | null | undefined
+  if (typeof asked?.blockHash !== 'function' || typeof asked.rawBlockHeader !== 'function') {
+    throw new ValidationError('explorer must be an EsploraClient')
+  }
+  // A copy: the caller's bytes may change while the explorer is asked.
+  const commitment = new Uint8Array(digest)
+  return (await checkAttestation(commitment, attestation, explorer, undefined, signal)).blockTime
 }
 
 /**
@@ -287,6 +308,12 @@ export async function checkAttestation(
   if (attestation.kind !== 'bitcoin' && attestation.kind !== 'litecoin') {
     throw new VerificationError(
       `cannot verify a '${attestation.kind}' attestation against the chain`
+    )
+  }
+  // No block has a merkle root of another size: there is nothing to ask an explorer.
+  if (byteCount(digest) !== MERKLE_ROOT_SIZE) {
+    throw new VerificationError(
+      `expected digest of ${MERKLE_ROOT_SIZE} bytes; got ${byteCount(digest)}`
     )
   }
   const { height } = attestation

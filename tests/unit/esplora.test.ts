@@ -50,6 +50,23 @@ describe('EsploraClient.blockHash', () => {
     }
   )
 
+  it.each([
+    ['a symbol', Symbol('height')],
+    ['an object with no prototype', Object.create(null) as unknown],
+    ['an object whose conversion throws', { toString: () => { throw new Error('mine') } }], // prettier-ignore
+    ['a numeric string', '5'],
+    ['a bigint', 5n],
+    ['null', null],
+  ])('rejects a height that is %s without writing it as text', async (_label, h) => {
+    const requests = recordRequests()
+    await expect(newClient().blockHash(h as never)).rejects.toMatchObject({
+      name: 'ValidationError',
+      code: 'OTS_CLIENT_INVALID_ARGUMENT',
+      message: 'block height must be a non-negative safe integer',
+    })
+    expect(requests).toEqual([])
+  })
+
   it('response that is not a 64-char hash → EsploraResponseError', async () => {
     server.use(
       http.get(`${PUBLIC_ESPLORA_URL}/block-height/${HEIGHT}`, () => HttpResponse.text('nope'))
@@ -132,7 +149,7 @@ describe('EsploraClient.blockHash', () => {
 import { createHash } from 'node:crypto'
 import { runInNewContext } from 'node:vm'
 import { verifyTimestampAttestation } from '../../src/network/esplora.js'
-import { makeBitcoin, makeLitecoin, makePending } from '@otskit/core'
+import { makeBitcoin, makeLitecoin, makePending, makeUnknown } from '@otskit/core'
 
 /**
  * Builds a syntactically valid 80-byte block header whose merkle root (bytes 36..68)
@@ -583,4 +600,144 @@ describe('EsploraClient — the signal of a call', () => {
     })
     expect(requests).toEqual([])
   })
+})
+
+describe('verifyTimestampAttestation — its arguments', () => {
+  const invalid = { name: 'ValidationError', code: 'OTS_CLIENT_INVALID_ARGUMENT' }
+  /** An explorer that records what it is asked and answers with the block of `root`. */
+  const spy = (root: Uint8Array = DIGEST) => {
+    const asked: string[] = []
+    const { header, hash } = makeRawHeader(root, TIME)
+    const explorer = {
+      blockHash: () => (asked.push('blockHash'), Promise.resolve(hash)),
+      rawBlockHeader: () => (asked.push('rawBlockHeader'), Promise.resolve(header)),
+    } as unknown as EsploraClient
+    return { asked, explorer }
+  }
+
+  it.each([
+    ['null', null],
+    ['undefined', undefined],
+    ['a hex string of 32 bytes', 'aa'.repeat(32)],
+    ['an array of 32 numbers', Array.from(DIGEST)],
+    ['a Uint16Array', new Uint16Array(32)],
+    ['an object that borrows the prototype', Object.setPrototypeOf({ length: 32 }, Uint8Array.prototype) as unknown], // prettier-ignore
+  ])('rejects a digest that is %s before asking the explorer', async (_label, digest) => {
+    const { asked, explorer } = spy()
+    await expect(
+      verifyTimestampAttestation(digest as never, makeBitcoin(HEIGHT), explorer)
+    ).rejects.toMatchObject({ ...invalid, message: 'digest must be a Uint8Array of 32 bytes' })
+    expect(asked).toEqual([])
+  })
+
+  it.each([0, 20, 31, 33, 64])(
+    'rejects a digest of %d bytes before asking the explorer',
+    async (size) => {
+      const { asked, explorer } = spy()
+      await expect(
+        verifyTimestampAttestation(new Uint8Array(size), makeBitcoin(HEIGHT), explorer)
+      ).rejects.toMatchObject(invalid)
+      expect(asked).toEqual([])
+    }
+  )
+
+  it('counts the bytes the digest holds, not its length property', async () => {
+    const { asked, explorer } = spy()
+    const digest = new Uint8Array(33).fill(0xaa)
+    Object.defineProperty(digest, 'length', { value: 32 })
+    await expect(
+      verifyTimestampAttestation(digest, makeBitcoin(HEIGHT), explorer)
+    ).rejects.toMatchObject(invalid)
+    expect(asked).toEqual([])
+  })
+
+  it('verifies the digest given when the call started', async () => {
+    const digest = Uint8Array.from(DIGEST)
+    const { header, hash } = makeRawHeader(DIGEST, TIME)
+    const explorer = {
+      blockHash: () => Promise.resolve(hash),
+      // The caller's bytes change while the explorer is being asked.
+      rawBlockHeader: () => (digest.fill(0), Promise.resolve(header)),
+    } as unknown as EsploraClient
+    expect(await verifyTimestampAttestation(digest, makeBitcoin(HEIGHT), explorer)).toBe(TIME)
+  })
+
+  it('accepts a Buffer as the digest', async () => {
+    const { explorer } = spy()
+    expect(
+      await verifyTimestampAttestation(Buffer.from(DIGEST), makeBitcoin(HEIGHT), explorer)
+    ).toBe(TIME)
+  })
+
+  it.each([
+    ['null', null],
+    ['undefined', undefined],
+    ['a string', 'bitcoin'],
+    ['an empty object', {}],
+    ['of a kind that does not exist', { kind: 'ethereum', height: HEIGHT }],
+    ['of a kind that is a symbol', { kind: Symbol('bitcoin'), height: HEIGHT }],
+  ])('rejects an attestation that is %s before asking the explorer', async (_label, value) => {
+    const { asked, explorer } = spy()
+    await expect(
+      verifyTimestampAttestation(DIGEST, value as never, explorer)
+    ).rejects.toMatchObject({ ...invalid, message: 'attestation must be an attestation' })
+    expect(asked).toEqual([])
+  })
+
+  it.each([
+    ['pending', makePending('https://a.pool.opentimestamps.org')],
+    ['unknown', makeUnknown(new Uint8Array(8).fill(1), new Uint8Array(0))],
+  ])('a %s attestation is a VerificationError and asks nothing', async (kind, attestation) => {
+    const { asked, explorer } = spy()
+    await expect(verifyTimestampAttestation(DIGEST, attestation, explorer)).rejects.toMatchObject({
+      name: 'VerificationError',
+      code: 'OTS_VERIFICATION_FAILED',
+      message: `cannot verify a '${kind}' attestation against the chain`,
+    })
+    expect(asked).toEqual([])
+  })
+
+  it.each([
+    ['null', null],
+    ['undefined', undefined],
+    ['an empty object', {}],
+    ['a URL', PUBLIC_ESPLORA_URL],
+    ['without blockHash', { rawBlockHeader() {} }],
+  ])('rejects an explorer that is %s', async (_label, explorer) => {
+    await expect(
+      verifyTimestampAttestation(DIGEST, makeBitcoin(HEIGHT), explorer as never)
+    ).rejects.toMatchObject({ ...invalid, message: 'explorer must be an EsploraClient' })
+  })
+
+  it('rejects an explorer without rawBlockHeader before calling blockHash', async () => {
+    const asked: string[] = []
+    const explorer = { blockHash: () => Promise.resolve(void asked.push('blockHash')) }
+    await expect(
+      verifyTimestampAttestation(DIGEST, makeBitcoin(HEIGHT), explorer as never)
+    ).rejects.toMatchObject(invalid)
+    expect(asked).toEqual([])
+  })
+
+  it('reports an invalid signal before any other argument', async () => {
+    await expect(
+      verifyTimestampAttestation(null as never, null as never, null as never, {} as never)
+    ).rejects.toThrow('signal must be an AbortSignal')
+  })
+})
+
+describe('checkAttestation — a commitment that cannot be a merkle root', () => {
+  it.each([20, 33])(
+    'a commitment of %d bytes is a VerificationError and asks no explorer',
+    async (size) => {
+      const requests = recordRequests()
+      await expect(
+        checkAttestation(new Uint8Array(size), makeBitcoin(HEIGHT), newClient(), newClient())
+      ).rejects.toMatchObject({
+        name: 'VerificationError',
+        code: 'OTS_VERIFICATION_FAILED',
+        message: `expected digest of 32 bytes; got ${size}`,
+      })
+      expect(requests).toEqual([])
+    }
+  )
 })

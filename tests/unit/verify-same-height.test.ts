@@ -79,15 +79,17 @@ describe('orchestrateVerify — two commitments at the same block height', () =>
   })
 
   it('checks once an attestation that two paths of the proof reach', async () => {
-    // Appending 41 then 42, and appending 4142 at once, end in the same message: the same
+    // Appending 41 then 42, and appending 4142 at once, hash to the same message: the same
     // attestation, at the same height, twice in the proof.
     const detached = DetachedTimestampFile.fromHash(new OpSHA256(), FILE_DIGEST)
     const inTwoSteps = detached.timestamp
       .add(new OpAppend(new Uint8Array([0x41])))
       .add(new OpAppend(new Uint8Array([0x42])))
+      .add(new OpSHA256())
     inTwoSteps.addAttestation(makeBitcoin(HEIGHT))
     detached.timestamp
       .add(new OpAppend(new Uint8Array([0x41, 0x42])))
+      .add(new OpSHA256())
       .addAttestation(makeBitcoin(HEIGHT))
 
     // A block that commits to something else: nothing stops at a first match.
