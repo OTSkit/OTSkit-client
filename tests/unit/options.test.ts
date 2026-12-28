@@ -314,6 +314,16 @@ describe('client options', () => {
     )
   })
 
+  it.each([
+    ['in capitals', 'https://%2A.example.com/ots'],
+    ['in small letters', 'https://%2a.example.com'],
+    ['inside a label', 'https://a%2Ab.example.com'],
+  ])('nor a wildcard written percent-encoded %s in the host', (_what, url) => {
+    expect(build({ upgradeCalendars: [url] })).toThrow(
+      new ValidationError('upgradeCalendars[0] must be an exact URL, without a wildcard')
+    )
+  })
+
   it('a calendar for upgrade may have a port and a base path', () => {
     expect(build({ upgradeCalendars: ['https://localhost:8080/ots'] })).not.toThrow()
   })

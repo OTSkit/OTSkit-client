@@ -266,7 +266,13 @@ export function resolveUpgradeCalendars(value: unknown, allowHttp: boolean): rea
     if (typeof url === 'string' && url.includes('*')) {
       reject(`upgradeCalendars[${i}]`, 'an exact URL, without a wildcard')
     }
-    return baseUrl(url, `upgradeCalendars[${i}]`, allowHttp)
+    const base = baseUrl(url, `upgradeCalendars[${i}]`, allowHttp)
+    // The parser reads "%2A" in a host as "*" or keeps it as written, depending on the runtime,
+    // and the list takes either as a wildcard: the host is checked as the parser wrote it.
+    if (/\*|%2a/i.test(new URL(base).hostname)) {
+      reject(`upgradeCalendars[${i}]`, 'an exact URL, without a wildcard')
+    }
+    return base
   })
 }
 
