@@ -181,7 +181,9 @@ export async function upgradeProofBytes(
 
   if (asked === 0) {
     throw new UpgradeError(
-      'The proof has no Bitcoin attestation and names no calendar that can be asked',
+      notAsked.size === 0
+        ? 'The proof names no calendar to ask'
+        : 'The proof names no calendar in the list this client may ask',
       failures,
       { code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK' }
     )
@@ -193,9 +195,12 @@ export async function upgradeProofBytes(
   // A calendar that could not be heard may be the one that knows: without anything new, the
   // round says nothing about the proof. A GET a page got no readable answer to is listed but
   // does not reject: it is how a public calendar says "not yet" to a page.
-  if (!changed && failures.some((failure) => !isQuiet(failure.error))) {
+  // Counted in questions, the unit of the round: a calendar asked about two commitments that
+  // fails both is two. An answer that did not fit brought something, so "nothing new" is not said.
+  const failed = changed ? 0 : failures.filter((failure) => !isQuiet(failure.error)).length
+  if (failed > 0) {
     throw new UpgradeError(
-      `${failures.length} calendar(s) failed and none gave anything new`,
+      `${failed} calendar ${failed === 1 ? 'query' : 'queries'} failed and the proof is unchanged`,
       failures
     )
   }

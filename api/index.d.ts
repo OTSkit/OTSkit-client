@@ -81,8 +81,8 @@ type ClientErrorCode =
 /** The answers name too few calendars, or no calendar could be used. */
  | 'OTS_CLIENT_STAMP_FAILED'
 /**
- * The proof has no Bitcoin attestation and names no calendar this client may ask: asking
- * again with the same proof cannot help.
+ * The proof names no calendar this client may ask: it has no pending attestation, or none
+ * names a calendar in the client's list. Asking again with the same proof cannot help.
  */
  | 'OTS_CLIENT_NO_CALENDAR_TO_ASK'
 /**

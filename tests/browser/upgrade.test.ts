@@ -158,13 +158,14 @@ describe('OpenTimestampsBrowserClient.upgrade() — calendars a page gets no rea
     expect(fetch.mock.calls.map(([, init]) => init.mode)).toEqual([undefined, undefined])
   })
 
-  it('still rejects when a calendar answered with an error next to an unreadable one', async () => {
+  it('still rejects when a calendar answered with an error next to an unreadable one, which is not counted as a failed query', async () => {
     pageFetch({ [ALICE]: 'unreadable', [BOB]: new Response(null, { status: 500 }) })
     const error: unknown = await new OpenTimestampsBrowserClient()
       .upgrade(new Uint8Array(FAKE_INCOMPLETE_OTS))
       .catch((e: unknown) => e)
     expect(error).toMatchObject({
       code: 'OTS_CLIENT_UPGRADE_FAILED',
+      message: '1 calendar query failed and the proof is unchanged',
       failures: [
         { calendar: ALICE, error: { code: 'OTS_CLIENT_ANSWER_UNREADABLE' } },
         { calendar: BOB, error: { code: 'OTS_CLIENT_HTTP_ERROR' } },

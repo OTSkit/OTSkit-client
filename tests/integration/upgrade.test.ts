@@ -508,6 +508,75 @@ describe('upgrade() - Integration', () => {
       expect(requests).toEqual([])
     })
 
+    describe('the message says why the round could say nothing', () => {
+      const OUTSIDE = 'https://outside.example.com'
+      const messageOf = async (dtf: DetachedTimestampFile, options?: { askPending: boolean }) => {
+        const error = await client()
+          .upgrade(bytesOf(dtf), options)
+          .catch((e: unknown) => e)
+        expect(error).toBeInstanceOf(UpgradeError)
+        return (error as UpgradeError).message
+      }
+
+      it('askPending on a proof with Bitcoin and no pending calendar does not say Bitcoin is missing', async () => {
+        const dtf = proofOver(0x50)
+        dtf.timestamp.add(new OpSHA256()).addAttestation(makeBitcoin(100))
+        expect(await messageOf(dtf, { askPending: true })).toBe(
+          'The proof names no calendar to ask'
+        )
+      })
+
+      it('a proof with no pending attestation says it names no calendar to ask', async () => {
+        const dtf = proofOver(0x51)
+        dtf.timestamp.add(new OpSHA256()).addAttestation(makeLitecoin(100))
+        expect(await messageOf(dtf)).toBe('The proof names no calendar to ask')
+      })
+
+      it.each([
+        ['without Bitcoin', false],
+        ['with Bitcoin and askPending', true],
+      ])(
+        'a proof whose pending calendars are all outside the list says so, %s',
+        async (_label, bitcoin) => {
+          const dtf = proofOver(0x52)
+          dtf.timestamp.add(new OpSHA256()).addAttestation(makePending(OUTSIDE))
+          if (bitcoin) {
+            dtf.timestamp.add(new OpAppend(new Uint8Array([1]))).addAttestation(makeBitcoin(100))
+          }
+          expect(await messageOf(dtf, { askPending: bitcoin })).toBe(
+            'The proof names no calendar in the list this client may ask'
+          )
+        }
+      )
+
+      it('a calendar that was not asked is not counted as a failed query', async () => {
+        const dtf = proofOver(0x53)
+        const leaf = dtf.timestamp.add(new OpSHA256())
+        leaf.addAttestation(makePending(ALICE))
+        leaf.addAttestation(makePending(OUTSIDE))
+        server.use(answers(ALICE, 503))
+        expect(await messageOf(dtf)).toBe('1 calendar query failed and the proof is unchanged')
+      })
+
+      it('two commitments that fail at the same calendar are two failed queries', async () => {
+        const dtf = proofOver(0x54)
+        for (const step of [1, 2]) {
+          dtf.timestamp.add(new OpAppend(new Uint8Array([step]))).addAttestation(makePending(ALICE))
+        }
+        server.use(answers(ALICE, 503))
+        expect(await messageOf(dtf)).toBe('2 calendar queries failed and the proof is unchanged')
+      })
+
+      it('a commitment left out by the limit of 16 is not counted as a failed query', async () => {
+        const dtf = proofOver(0x55)
+        for (let step = 1; step <= 18; step++) {
+          dtf.timestamp.add(new OpAppend(new Uint8Array([step]))).addAttestation(makePending(ALICE))
+        }
+        server.use(answers(ALICE, 503))
+        expect(await messageOf(dtf)).toBe('16 calendar queries failed and the proof is unchanged')
+      })
+    })
+
     it('askPending must be a boolean', async () => {
       const error = await client()
         .upgrade(incomplete(), { askPending: 'yes' as unknown as boolean })
@@ -898,13 +967,14 @@ describe('upgrade() - an answer that does not fit in the proof', () => {
     expect(result.proof).toHaveLength(MIB)
   })
 
-  it('one byte more and the answer is refused: the round gave nothing new', async () => {
+  it('one byte more and the answer is refused: a failed query, and the proof is unchanged', async () => {
     const detached = upgradingTo(MIB + 1)
     server.use(confirmsFor(ALICE, detached.timestamp.getDigest()))
     const error = (await client()
       .upgrade(detached.serializeToBytes())
       .catch((e: unknown) => e)) as UpgradeError
     expect(error).toBeInstanceOf(UpgradeError)
+    expect(error.message).toBe('1 calendar query failed and the proof is unchanged')
     expect(error.failures).toMatchObject([
       {
         calendar: ALICE,
