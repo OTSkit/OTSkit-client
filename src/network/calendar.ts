@@ -70,11 +70,12 @@ export class CalendarClient {
   /** Submits a digest to the calendar and returns the Timestamp that commits to it. */
   async submit(digest: Uint8Array, signal?: AbortSignal): Promise<Timestamp> {
     assertCommitment(digest, MAX_DIGEST_LENGTH)
-    this.logger?.debug(`Submitting digest to ${this.url}/digest`)
+    const url = joinUrl(this.url, '/digest')
+    this.logger?.debug(`Submitting digest to ${url}`)
     return this.networkLayer.request(
       this.url,
       {
-        url: joinUrl(this.url, '/digest'),
+        url,
         method: 'POST',
         headers: { Accept: ACCEPT, 'Content-Type': DIGEST_CONTENT_TYPE },
         body: digest,

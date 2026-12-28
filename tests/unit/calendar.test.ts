@@ -87,6 +87,13 @@ describe('CalendarClient.submit', () => {
     expect(requests).toEqual([`POST ${CAL}/digest`])
   })
 
+  it('the log names the URL the digest is sent to, not the base as written', async () => {
+    server.use(submitEndpoint())
+    const logger = recordingLogger()
+    await newClient(`${CAL}//`, logger).submit(DIGEST)
+    expect(logger.lines).toContain(`debug: Submitting digest to ${CAL}/digest`)
+  })
+
   it('reads at most 10 000 bytes: one more is refused with the status and both sizes', async () => {
     const respondWith = (size: number) =>
       server.use(http.post(`${CAL}/digest`, () => bytes(new Uint8Array(size))))
