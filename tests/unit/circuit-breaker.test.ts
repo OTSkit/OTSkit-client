@@ -379,6 +379,24 @@ describe('CircuitBreaker — which server a key names, and how many are remember
     }
   )
 
+  it.each([`${KEY}/ots?x=1`, `${KEY}/ots#f`, 'https://user:secret@calendar.example.com/ots'])(
+    'a key with a query, a fragment or credentials is not the circuit of the base without them: %s',
+    async (key) => {
+      const cb = breaker()
+      await failTimes(cb, 3, `${KEY}/ots`)
+      expect(cb.getState(key)).toBeUndefined()
+      cb.reset(key)
+      expect(cb.getState(`${KEY}/ots`)).toBe(CircuitState.OPEN)
+    }
+  )
+
+  it('a base written with dot segments is the circuit of the base the client asks under', async () => {
+    const cb = breaker()
+    await failTimes(cb, 3, `${KEY}/ots`)
+    expect(cb.getState(`${KEY}/ots//.`)).toBe(CircuitState.OPEN)
+    expect(cb.getState(`${KEY}/ots/x/..`)).toBe(CircuitState.OPEN)
+  })
+
   it('another path on the same host is another server', async () => {
     const cb = breaker()
     await failTimes(cb, 3, `${KEY}/a`)
