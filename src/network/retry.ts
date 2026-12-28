@@ -15,7 +15,8 @@ function calculateDelay(attempt: number, options: RetryOptions): number {
 
   switch (strategy) {
     case 'exponential':
-      delay = initialDelayMs * Math.pow(2, attempt - 1)
+      // Zero stays zero: past attempt 1024 the power is Infinity, and 0 * Infinity is NaN.
+      delay = initialDelayMs === 0 ? 0 : initialDelayMs * Math.pow(2, attempt - 1)
       break
     case 'linear':
       delay = initialDelayMs * attempt

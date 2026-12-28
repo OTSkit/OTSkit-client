@@ -229,6 +229,42 @@ describe('withRetry — the wait the server asks for (Retry-After)', () => {
     )
     expect(outcome).toEqual({ value: 'ok' })
   })
+
+  // 2 ** 1024 is Infinity, and zero times it is not a number.
+  describe('with no backoff of its own (initialDelayMs 0, exponential) past attempt 1024', () => {
+    const noBackoff = (jitter: Backoff['jitter'] = 'none') =>
+      options({ strategy: 'exponential', initialDelayMs: 0, jitter }, 1026)
+
+    it.each<Backoff['jitter']>(['none', 'full', 'equal'])(
+      'waits what the server asks (jitter %s)',
+      async (jitter) => {
+        const op = flaky(1025)
+        op.errors[1024] = asked(1000)
+        expect(await settle(withRetry(op.fn, noBackoff(jitter)))).toEqual({ value: 'ok' })
+        expect(op.delays()[1024]).toBe(1000)
+      }
+    )
+
+    it('a wait that does not fit before the deadline is not started', async () => {
+      const op = flaky(1025)
+      const error = asked(1000)
+      op.errors[1024] = error
+      const outcome = await settle(
+        withRetry(op.fn, noBackoff(), undefined, undefined, performance.now() + 1000)
+      )
+      expect(outcome.error).toBe(error)
+      expect(op.fn).toHaveBeenCalledTimes(1025)
+    })
+
+    it('waits 0 ms when the server asks for nothing', async () => {
+      const log = logger()
+      const op = flaky(1025)
+      expect(await settle(withRetry(op.fn, noBackoff(), log))).toEqual({ value: 'ok' })
+      expect(log.debug).toHaveBeenCalledWith(
+        'Retry attempt 1025 failed, waiting 0ms before next attempt'
+      )
+    })
+  })
 })
 
 describe('withRetry — cancellation', () => {
