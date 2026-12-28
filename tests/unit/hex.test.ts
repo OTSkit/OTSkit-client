@@ -39,4 +39,27 @@ describe('bytesToHex', () => {
     const bytes = Uint8Array.from(Array.from({ length: 256 }, (_, i) => i))
     expect(bytesToHex(bytes)).toBe(Buffer.from(bytes).toString('hex'))
   })
+
+  it('prints the bytes it holds, not what its iterator or its length say', () => {
+    class Lying extends Uint8Array {
+      override *[Symbol.iterator](): ArrayIterator<number> {
+        yield 999
+      }
+    }
+    expect(bytesToHex(new Lying([1, 2]))).toBe('0102')
+    const short = Object.defineProperty(new Uint8Array([1, 2]), 'length', { value: 1 })
+    expect(bytesToHex(short)).toBe('0102')
+    expect(bytesToHex(Object.setPrototypeOf(new Uint8Array([1, 2]), null) as Uint8Array)).toBe(
+      '0102'
+    )
+  })
+
+  it('a Uint16Array that names itself Uint8Array is rejected, not printed', () => {
+    const disguised = Object.defineProperty(new Uint16Array([0x1234]), Symbol.toStringTag, {
+      value: 'Uint8Array',
+    })
+    expect(() => bytesToHex(disguised as unknown as Uint8Array)).toThrow(
+      'bytes must be a Uint8Array'
+    )
+  })
 })

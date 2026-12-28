@@ -35,6 +35,10 @@ describe('hashBuffer — input', () => {
     ['a string', 'abc'],
     ['an array', [1, 2, 3]],
     ['nothing', undefined],
+    [
+      'a Float64Array with the prototype of Uint8Array',
+      Object.setPrototypeOf(new Float64Array([1.5, 300]), Uint8Array.prototype),
+    ],
   ])('rejects %s instead of hashing something else', (_what, value) => {
     expect(() => hashBuffer(value as unknown as Uint8Array)).toThrow(
       expect.objectContaining({ name: 'ValidationError', code: 'OTS_CLIENT_INVALID_ARGUMENT' })

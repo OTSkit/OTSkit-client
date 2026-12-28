@@ -586,6 +586,9 @@ describe('verify() — arguments and logging', () => {
       code: 'OTS_CLIENT_PROOF_TOO_LARGE',
       reason: 'Proof of 1048577 bytes is over the limit of 1048576',
     })
+    // The size is the one the bytes have, not the one a property of their own says.
+    const disguised = Object.defineProperty(new Uint8Array(1024 * 1024 + 1), 'length', { value: 1 })
+    expect(await client().verify(disguised)).toMatchObject({ code: 'OTS_CLIENT_PROOF_TOO_LARGE' })
     expect(await client().verify(new Uint8Array(1024 * 1024))).toMatchObject({
       status: 'invalid',
       code: 'OTS_CLIENT_INVALID_PROOF',

@@ -347,6 +347,11 @@ describe('upgrade() - Integration', () => {
       code: 'OTS_CLIENT_PROOF_TOO_LARGE',
       message: 'Proof of 1048577 bytes is over the limit of 1048576',
     })
+    // The size is the one the bytes have, not the one a property of their own says.
+    const disguised = Object.defineProperty(new Uint8Array(1024 * 1024 + 1), 'length', { value: 1 })
+    await expect(client().upgrade(disguised)).rejects.toMatchObject({
+      code: 'OTS_CLIENT_PROOF_TOO_LARGE',
+    })
     // At the limit the bytes reach the parser, which says they are not a proof.
     await expect(client().upgrade(new Uint8Array(1024 * 1024))).rejects.toMatchObject({
       code: 'OTS_CLIENT_INVALID_PROOF',

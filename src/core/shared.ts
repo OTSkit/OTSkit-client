@@ -1,6 +1,6 @@
 import { DetachedTimestampFile } from '@otskit/core'
 import { ValidationError } from '../errors.js'
-import { hexToBytes, isBytes } from '../utils/hex.js'
+import { byteCount, hexToBytes, isBytes } from '../utils/hex.js'
 
 /**
  * Returns a private copy of `value`, which must be a Uint8Array. Arrays, array-likes and other
@@ -20,8 +20,8 @@ export const MAX_PROOF_BYTES = 1024 * 1024
 
 /** Why `proof` is too large to be read, if it is. Asked before copying it. */
 export function oversize(proof: unknown): string | undefined {
-  return isBytes(proof) && proof.length > MAX_PROOF_BYTES
-    ? `Proof of ${proof.length} bytes is over the limit of ${MAX_PROOF_BYTES}`
+  return isBytes(proof) && byteCount(proof) > MAX_PROOF_BYTES
+    ? `Proof of ${byteCount(proof)} bytes is over the limit of ${MAX_PROOF_BYTES}`
     : undefined
 }
 
@@ -55,7 +55,7 @@ export function validateHash(hash: Uint8Array | string): Uint8Array {
   if (!isBytes(hash)) {
     throw new ValidationError('Hash must be a 32-byte Uint8Array or a 64-character hex string')
   }
-  if (hash.length !== 32) {
+  if (byteCount(hash) !== 32) {
     throw new ValidationError('Hash must be exactly 32 bytes (SHA-256)')
   }
   return new Uint8Array(hash)

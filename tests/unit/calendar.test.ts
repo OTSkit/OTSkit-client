@@ -3,6 +3,7 @@
  * defines; any other method, path, header or body gets a 400.
  */
 import { createHash } from 'node:crypto'
+import { runInNewContext } from 'node:vm'
 import { describe, it, expect, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from '../mocks/server.js'
@@ -152,6 +153,16 @@ describe('CalendarClient.submit', () => {
 
   it.each([
     ['an array', [1, 2, 3], 'commitment must be a Uint8Array'],
+    [
+      'an object with the prototype of Uint8Array',
+      Object.create(Uint8Array.prototype, { length: { value: 32 } }),
+      'commitment must be a Uint8Array',
+    ],
+    [
+      '65 bytes that say they are 32',
+      Object.defineProperty(new Uint8Array(65), 'length', { value: 32 }),
+      'commitment length 65 is out of range (1..64)',
+    ],
     ['empty', new Uint8Array(0), 'commitment length 0 is out of range (1..64)'],
     ['65 bytes', new Uint8Array(65), 'commitment length 65 is out of range (1..64)'],
   ])('rejects a commitment that is %s without any request', async (_w, value, message) => {
@@ -170,6 +181,14 @@ describe('CalendarClient.submit', () => {
     const commitment = new Uint8Array(length).fill(3)
     const ts = await newClient().submit(commitment)
     expect(Array.from(ts.getDigest())).toEqual(Array.from(commitment))
+  })
+
+  it('accepts a digest created in another realm', async () => {
+    server.use(submitEndpoint())
+    const foreign = runInNewContext('new Uint8Array(32).fill(3)') as Uint8Array
+    expect(foreign instanceof Uint8Array).toBe(false)
+    const ts = await newClient().submit(foreign)
+    expect(Array.from(ts.getDigest())).toEqual(Array(32).fill(3))
   })
 
   it('logs the endpoint at debug', async () => {

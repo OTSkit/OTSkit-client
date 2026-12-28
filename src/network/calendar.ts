@@ -2,7 +2,7 @@
  * Remote OpenTimestamps calendar client (real OTS protocol).
  */
 import { Timestamp } from '@otskit/core'
-import { bytesToHex } from '../utils/hex.js'
+import { byteCount, bytesToHex, isBytes } from '../utils/hex.js'
 import { ResilientNetworkLayer } from './resilience.js'
 import { Logger } from '../types.js'
 import type { FetchResponse } from '../adapters/fetch-adapter.js'
@@ -19,11 +19,12 @@ const MAX_COMMITMENT_LENGTH = 4096
 
 /** Validates a commitment at the boundary (fail-closed): Uint8Array of 1..`max` bytes. */
 function assertCommitment(bytes: Uint8Array, max: number): void {
-  if (!(bytes instanceof Uint8Array)) {
+  if (!isBytes(bytes)) {
     throw new ValidationError('commitment must be a Uint8Array')
   }
-  if (bytes.length === 0 || bytes.length > max) {
-    throw new ValidationError(`commitment length ${bytes.length} is out of range (1..${max})`)
+  const length = byteCount(bytes)
+  if (length === 0 || length > max) {
+    throw new ValidationError(`commitment length ${length} is out of range (1..${max})`)
   }
 }
 

@@ -11,6 +11,19 @@ const notBytes: Array<[string, unknown]> = [
   ['a Uint16Array', new Uint16Array(4)],
   ['null', null],
   ['undefined', undefined],
+  // Values that look like a Uint8Array to `instanceof` or to `Object.prototype.toString`.
+  ['an object with the prototype of Uint8Array', Object.create(Uint8Array.prototype)],
+  [
+    'a Float64Array with the prototype of Uint8Array',
+    Object.setPrototypeOf(new Float64Array(4), Uint8Array.prototype),
+  ],
+  [
+    'a DataView that names itself Uint8Array',
+    Object.defineProperty(new DataView(new ArrayBuffer(4)), Symbol.toStringTag, {
+      value: 'Uint8Array',
+    }),
+  ],
+  ['a Proxy of a Uint8Array', new Proxy(new Uint8Array(4), {})],
 ]
 
 describe('a proof is a Uint8Array', () => {

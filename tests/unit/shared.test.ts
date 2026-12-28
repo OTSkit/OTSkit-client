@@ -48,6 +48,20 @@ describe('what counts as bytes', () => {
     ['a Uint16Array', new Uint16Array(32)],
     ['an ArrayBuffer', new ArrayBuffer(32)],
     ['a DataView', new DataView(new ArrayBuffer(32))],
+    ['an object with the prototype of Uint8Array', Object.create(Uint8Array.prototype)],
+    [
+      'an object with the prototype of Uint8Array and a length',
+      Object.create(Uint8Array.prototype, { length: { value: 32 } }),
+    ],
+    [
+      'a Float64Array with the prototype of Uint8Array',
+      Object.setPrototypeOf(new Float64Array(32), Uint8Array.prototype),
+    ],
+    [
+      'a Uint16Array that names itself Uint8Array',
+      Object.defineProperty(new Uint16Array(32), Symbol.toStringTag, { value: 'Uint8Array' }),
+    ],
+    ['a Proxy of a Uint8Array', new Proxy(new Uint8Array(32), {})],
     ['a String object', new String('a'.repeat(64))],
     ['a number', 32],
     ['null', null],
@@ -71,6 +85,18 @@ describe('what counts as bytes', () => {
     const foreign = runInNewContext('new Uint8Array(32).fill(5)') as Uint8Array
     expect(foreign instanceof Uint8Array).toBe(false)
     expect(validateHash(foreign)).toEqual(new Uint8Array(32).fill(5))
+  })
+
+  it('a Uint8Array that lost its prototype is still a hash', () => {
+    const bare = Object.setPrototypeOf(new Uint8Array(32).fill(5), null) as Uint8Array
+    expect(validateHash(bare)).toEqual(new Uint8Array(32).fill(5))
+  })
+
+  it('the length of a hash is the one it has, not the one a property of its own says', () => {
+    const short = Object.defineProperty(new Uint8Array(31), 'length', { value: 32 })
+    expect(() => validateHash(short)).toThrow(/exactly 32 bytes/)
+    const long = Object.defineProperty(new Uint8Array(32).fill(5), 'length', { value: 1 })
+    expect(validateHash(long)).toEqual(new Uint8Array(32).fill(5))
   })
 
   it.each([
