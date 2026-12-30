@@ -7,6 +7,7 @@ import { DetachedTimestampFile, OpSHA1, OpRIPEMD160, VerificationError } from '@
 import { timingSafeEqual } from 'node:crypto'
 import { ResilientNetworkLayer } from '../network/resilience.js'
 import { WITNESS_ESPLORA_URL, checkAttestation, esploraOver } from '../network/esplora.js'
+import type { BlockMemory } from '../network/esplora.js'
 import { NetworkError, interruption } from '../errors.js'
 import { Logger, VerificationResult } from '../types.js'
 import { copyBytes, oversize, tooCostly, validateHash } from './shared.js'
@@ -141,6 +142,7 @@ export async function orchestrateVerify(
   /** The lowest attestation that could not be compared with its block, and why. */
   let unchecked: { height: number; error: NetworkError } | undefined
   let mismatch: string | undefined
+  const memory: BlockMemory = {}
 
   // One attestation that verifies is enough. The raw block header stores the merkle root in
   // the same internal byte order as the OTS tree digest, so the digest is compared against
@@ -150,9 +152,11 @@ export async function orchestrateVerify(
     // A higher block is no answer while a lower one is unchecked: the same proof would show
     // one date today and an earlier one tomorrow. Another branch at that same height still is.
     if (unchecked !== undefined && height > unchecked.height) break
+    // A block already fetched is compared with no request, so no request would notice.
+    if (signal?.aborted) throw interruption(signal)
     let block: { blockHash: string; blockTime: number }
     try {
-      block = await checkAttestation(msg, attestation, explorer, witness, signal)
+      block = await checkAttestation(msg, attestation, explorer, witness, signal, memory)
     } catch (err) {
       // The caller gave up: no result, the same rejection `upgrade` gives.
       if (signal?.aborted) throw interruption(signal)

@@ -294,6 +294,23 @@ export async function verifyTimestampAttestation(
   return (await checkAttestation(commitment, attestation, explorer, undefined, signal)).blockTime
 }
 
+/** A block as the explorers reported it: the hash they agree on and its checked header. */
+interface FetchedBlock {
+  height: number
+  blockHash: string
+  rawHeader: Uint8Array
+}
+
+/**
+ * The block one `verify` call fetched last. Its attestations come lowest height first, so the
+ * other commitments at that height are compared with it and nothing is asked twice. Only a
+ * block is kept, never a failure, and it does not outlive the call: which block sits at a
+ * height can change.
+ */
+export interface BlockMemory {
+  last?: FetchedBlock
+}
+
 /**
  * The block an attestation is verified against. With a `witness`, it must report the same
  * block hash for the height, so one explorer alone cannot make up a block. Not exported.
@@ -303,7 +320,8 @@ export async function checkAttestation(
   attestation: Attestation,
   explorer: EsploraClient,
   witness: EsploraClient | undefined,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  memory?: BlockMemory
 ): Promise<{ blockHash: string; blockTime: number }> {
   if (attestation.kind !== 'bitcoin' && attestation.kind !== 'litecoin') {
     throw new VerificationError(
@@ -317,6 +335,25 @@ export async function checkAttestation(
     )
   }
   const { height } = attestation
+  let block = memory?.last
+  if (block?.height !== height) {
+    block = await fetchBlock(height, explorer, witness, signal)
+    // Kept before the commitment is compared: one that does not match says nothing of the block.
+    if (memory !== undefined) memory.last = block
+  }
+  return {
+    blockHash: block.blockHash,
+    blockTime: verifyAgainstRawHeader(digest, block.rawHeader),
+  }
+}
+
+/** Asks which block sits at a height, has the witness confirm it, and fetches its header. */
+async function fetchBlock(
+  height: number,
+  explorer: EsploraClient,
+  witness: EsploraClient | undefined,
+  signal: AbortSignal | undefined
+): Promise<FetchedBlock> {
   const blockHash = await explorer.blockHash(height, signal)
   if (witness !== undefined) {
     const confirmed = await witness.blockHash(height, signal).catch((cause: unknown) => {
@@ -337,6 +374,5 @@ export async function checkAttestation(
     }
   }
   // The header is bound to the hash: sha256d(header) == block hash.
-  const rawHeader = await explorer.rawBlockHeader(blockHash, signal)
-  return { blockHash, blockTime: verifyAgainstRawHeader(digest, rawHeader) }
+  return { height, blockHash, rawHeader: await explorer.rawBlockHeader(blockHash, signal) }
 }

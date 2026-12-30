@@ -14,6 +14,7 @@ import { bytesToHex } from '../../src/utils/hex.js'
 import { orchestrateVerify } from '../../src/core/orchestration.js'
 import { ResilientNetworkLayer } from '../../src/network/resilience.js'
 import { DEFAULT_RESILIENCE } from '../../src/types.js'
+import { EsploraClient, verifyTimestampAttestation } from '../../src/network/esplora.js'
 
 const HEIGHT = 700000
 const BLOCK_TIME = 1630000000
@@ -117,5 +118,180 @@ describe('orchestrateVerify — two commitments at the same block height', () =>
       `GET https://mempool.space/api/block-height/${HEIGHT}`,
       `GET https://blockstream.info/api/block/${blockHash}/header`,
     ])
+  })
+})
+
+describe('orchestrateVerify: the block of a height is fetched once in a call', () => {
+  const BLOCKSTREAM = 'https://blockstream.info/api'
+  const MEMPOOL = 'https://mempool.space/api'
+  const noRetries = () =>
+    new ResilientNetworkLayer({
+      ...DEFAULT_RESILIENCE,
+      retries: { ...DEFAULT_RESILIENCE.retries, enabled: false },
+    })
+
+  /** A proof with one Bitcoin attestation per height given, each on its own commitment. */
+  function proofAt(heights: number[]) {
+    const detached = DetachedTimestampFile.fromHash(new OpSHA256(), FILE_DIGEST)
+    const roots = heights.map((height, i) => {
+      const leaf = detached.timestamp.add(new OpAppend(new Uint8Array([i]))).add(new OpSHA256())
+      leaf.addAttestation(makeBitcoin(height))
+      return Uint8Array.from(leaf.getDigest())
+    })
+    return { proof: Buffer.from(detached.serializeToBytes()), roots }
+  }
+
+  /** Serves a block with that merkle root at that height, from the explorers given. */
+  function serveBlock(height: number, merkleRoot: Uint8Array, explorers = [BLOCKSTREAM, MEMPOOL]) {
+    const header = headerFor(merkleRoot)
+    const blockHash = Buffer.from(sha256d(header)).reverse().toString('hex')
+    server.use(
+      ...explorers.map((explorer) =>
+        http.get(`${explorer}/block-height/${height}`, () => HttpResponse.text(blockHash))
+      ),
+      http.get(`${explorers[0]}/block/${blockHash}/header`, () =>
+        HttpResponse.text(bytesToHex(header))
+      )
+    )
+    return blockHash
+  }
+
+  const fetched = (height: number, blockHash: string) => [
+    `GET ${BLOCKSTREAM}/block-height/${height}`,
+    `GET ${MEMPOOL}/block-height/${height}`,
+    `GET ${BLOCKSTREAM}/block/${blockHash}/header`,
+  ]
+
+  it('fetches the block once when the second commitment at the same height verifies', async () => {
+    const { proof, roots } = proofAt([HEIGHT, HEIGHT])
+    const blockHash = serveBlock(HEIGHT, roots[1]!)
+    const requests = recordRequests()
+
+    const result = await orchestrateVerify(proof, noRetries())
+
+    expect(result).toMatchObject({ status: 'verified', blockHeight: HEIGHT, blockHash })
+    expect(requests).toEqual(fetched(HEIGHT, blockHash))
+  })
+
+  it('fetches the block once when no commitment at the same height matches', async () => {
+    const { proof } = proofAt(Array.from({ length: 10 }, () => HEIGHT))
+    const blockHash = serveBlock(HEIGHT, new Uint8Array(32).fill(0x55))
+    const requests = recordRequests()
+
+    const result = await orchestrateVerify(proof, noRetries())
+
+    expect(result).toMatchObject({ status: 'invalid', code: 'OTS_CLIENT_ATTESTATION_MISMATCH' })
+    expect(requests).toEqual(fetched(HEIGHT, blockHash))
+  })
+
+  it('fetches a different block for each distinct height', async () => {
+    const { proof, roots } = proofAt([HEIGHT, HEIGHT, HEIGHT + 1, HEIGHT + 1])
+    const lower = serveBlock(HEIGHT, new Uint8Array(32).fill(0x55))
+    const higher = serveBlock(HEIGHT + 1, roots[3]!)
+    const requests = recordRequests()
+
+    const result = await orchestrateVerify(proof, noRetries())
+
+    expect(result).toMatchObject({ status: 'verified', blockHeight: HEIGHT + 1 })
+    expect(requests).toEqual([...fetched(HEIGHT, lower), ...fetched(HEIGHT + 1, higher)])
+  })
+
+  it('reuses the block without a witness when esploraUrl is supplied', async () => {
+    const own = 'https://explorer.example/api'
+    const { proof, roots } = proofAt([HEIGHT, HEIGHT])
+    const blockHash = serveBlock(HEIGHT, roots[1]!, [own])
+    const requests = recordRequests()
+
+    const result = await orchestrateVerify(proof, noRetries(), undefined, undefined, undefined, own)
+
+    expect(result).toMatchObject({ status: 'verified', blockHeight: HEIGHT })
+    expect(requests).toEqual([
+      `GET ${own}/block-height/${HEIGHT}`,
+      `GET ${own}/block/${blockHash}/header`,
+    ])
+  })
+
+  it('asks the explorers again after a failure at the same height', async () => {
+    const { proof } = proofAt([HEIGHT, HEIGHT, HEIGHT])
+    const blockHash = serveBlock(HEIGHT, new Uint8Array(32).fill(0x55))
+    server.use(
+      http.get(
+        `${BLOCKSTREAM}/block-height/${HEIGHT}`,
+        () => new HttpResponse(null, { status: 500 }),
+        { once: true }
+      )
+    )
+    const requests = recordRequests()
+
+    const result = await orchestrateVerify(proof, noRetries())
+
+    // The failure is not remembered; the block fetched after it is.
+    expect(result).toMatchObject({ status: 'indeterminate', code: 'OTS_CLIENT_HTTP_ERROR' })
+    expect(requests).toEqual([
+      `GET ${BLOCKSTREAM}/block-height/${HEIGHT}`,
+      ...fetched(HEIGHT, blockHash),
+    ])
+  })
+
+  it('does not remember a disagreement between explorers', async () => {
+    const { proof, roots } = proofAt([HEIGHT, HEIGHT])
+    const blockHash = serveBlock(HEIGHT, roots[1]!)
+    server.use(
+      http.get(`${MEMPOOL}/block-height/${HEIGHT}`, () => HttpResponse.text('f'.repeat(64)), {
+        once: true,
+      })
+    )
+    const requests = recordRequests()
+
+    const result = await orchestrateVerify(proof, noRetries())
+
+    expect(result).toMatchObject({ status: 'verified', blockHeight: HEIGHT })
+    expect(requests).toEqual([
+      `GET ${BLOCKSTREAM}/block-height/${HEIGHT}`,
+      `GET ${MEMPOOL}/block-height/${HEIGHT}`,
+      ...fetched(HEIGHT, blockHash),
+    ])
+  })
+
+  it('fetches the same height again on a new verify call', async () => {
+    const { proof } = proofAt([HEIGHT, HEIGHT])
+    const blockHash = serveBlock(HEIGHT, new Uint8Array(32).fill(0x55))
+    const layer = noRetries()
+    const requests = recordRequests()
+
+    await orchestrateVerify(proof, layer)
+    const second = await orchestrateVerify(proof, layer)
+
+    expect(second).toMatchObject({ status: 'invalid' })
+    expect(requests).toEqual([...fetched(HEIGHT, blockHash), ...fetched(HEIGHT, blockHash)])
+  })
+
+  it('rejects an abort before checking a remembered block', async () => {
+    const { proof, roots } = proofAt([HEIGHT, HEIGHT])
+    // The second commitment would verify against the block already fetched, with no request.
+    serveBlock(HEIGHT, roots[1]!)
+    const controller = new AbortController()
+    const silent = () => undefined
+    const logger = { debug: silent, info: silent, error: silent, warn: () => controller.abort() }
+
+    await expect(
+      orchestrateVerify(proof, noRetries(), undefined, logger, controller.signal)
+    ).rejects.toMatchObject({ code: 'OTS_CLIENT_ABORTED' })
+  })
+
+  it('does not remember blocks between verifyTimestampAttestation calls', async () => {
+    const root = new Uint8Array(32).fill(0x55)
+    const blockHash = serveBlock(HEIGHT, root)
+    const explorer = new EsploraClient()
+    const requests = recordRequests()
+
+    await verifyTimestampAttestation(root, makeBitcoin(HEIGHT), explorer)
+    await verifyTimestampAttestation(root, makeBitcoin(HEIGHT), explorer)
+
+    const once = [
+      `GET ${BLOCKSTREAM}/block-height/${HEIGHT}`,
+      `GET ${BLOCKSTREAM}/block/${blockHash}/header`,
+    ]
+    expect(requests).toEqual([...once, ...once])
   })
 })
