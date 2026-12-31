@@ -66,7 +66,7 @@ describe.each([
     ['a borrowed prototype', Object.create(Uint8Array.prototype)],
     ['a forged tag', { [Symbol.toStringTag]: 'Uint8Array' }],
   ])('rejects %s instead of hashing something else', async (_what, value) => {
-    await expect(hashBytes(value as unknown as Uint8Array)).rejects.toMatchObject({
+    await expect(hashBytes(value)).rejects.toMatchObject({
       name: 'ValidationError',
       code: 'OTS_CLIENT_INVALID_ARGUMENT',
       message: 'data must be a Uint8Array',
