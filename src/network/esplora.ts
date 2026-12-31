@@ -40,7 +40,7 @@ const RAW_HEADER_SIZE = 80
 const MERKLE_ROOT_SIZE = 32
 
 /** The kinds of attestation there are. Only the first two name a block. */
-const KINDS: readonly string[] = ['bitcoin', 'litecoin', 'pending', 'unknown']
+const KINDS: ReadonlySet<unknown> = new Set(['bitcoin', 'litecoin', 'pending', 'unknown'])
 
 /** Block hash / merkle root: 64-character hex string. */
 const HEX64_RE = /^[0-9a-f]{64}$/i
@@ -281,7 +281,7 @@ export async function verifyTimestampAttestation(
   if (!isBytes(digest) || byteCount(digest) !== MERKLE_ROOT_SIZE) {
     throw new ValidationError(`digest must be a Uint8Array of ${MERKLE_ROOT_SIZE} bytes`)
   }
-  if (!KINDS.includes((attestation as { kind?: unknown } | null | undefined)?.kind as string)) {
+  if (!KINDS.has((attestation as { kind?: unknown } | null | undefined)?.kind)) {
     throw new ValidationError('attestation must be an attestation')
   }
   // By its methods, not its class: one from another copy of this package is an explorer too.

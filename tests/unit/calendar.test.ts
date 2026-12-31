@@ -193,7 +193,7 @@ describe('CalendarClient.submit', () => {
   it('accepts a digest created in another realm', async () => {
     server.use(submitEndpoint())
     const foreign = runInNewContext('new Uint8Array(32).fill(3)') as Uint8Array
-    expect(foreign instanceof Uint8Array).toBe(false)
+    expect(foreign).not.toBeInstanceOf(Uint8Array)
     const ts = await newClient().submit(foreign)
     expect(Array.from(ts.getDigest())).toEqual(Array(32).fill(3))
   })
