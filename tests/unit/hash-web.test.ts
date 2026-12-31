@@ -101,6 +101,19 @@ describe.each([
     expect(bytesToHex(await hashBytes(fenced(make())))).toBe(sha256('abc'))
   })
 
+  it.each([
+    ['fixed memory', () => new ArrayBuffer(5)],
+    ['shared memory', () => new SharedArrayBuffer(5)],
+  ])('hashes the bytes a view of %s holds where no buffer can be resized', async (_what, make) => {
+    const getter = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'resizable')!
+    Reflect.deleteProperty(ArrayBuffer.prototype, 'resizable')
+    try {
+      expect(bytesToHex(await hashBytes(fenced(make())))).toBe(sha256('abc'))
+    } finally {
+      Object.defineProperty(ArrayBuffer.prototype, 'resizable', getter)
+    }
+  })
+
   it('hashes the bytes a view that tracks a resizable buffer holds now', async () => {
     const buffer = resizable(5, 8)
     const bytes = new Uint8Array(buffer)
