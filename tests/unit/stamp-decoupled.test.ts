@@ -491,7 +491,8 @@ describe('orchestrateStamp — one calendar cannot sink the others', () => {
         calendar: B,
         error: {
           code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE',
-          cause: { code: 'OTS_READ_BUDGET_EXCEEDED' },
+          // core 1.0 writes the proof and refuses to read it back; from 1.1 it refuses to write it.
+          cause: { code: expect.stringMatching(/^OTS_(READ|EXPANSION)_BUDGET_EXCEEDED$/) },
         },
       },
     ])
