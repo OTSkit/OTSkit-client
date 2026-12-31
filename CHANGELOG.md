@@ -1,3 +1,28 @@
+## [2.0.1](https://github.com/OTSkit/OTSkit-client/compare/v2.0.0...v2.0.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **bytes:** only a real Uint8Array is bytes, and its size is the one it has ([096b7d1](https://github.com/OTSkit/OTSkit-client/commit/096b7d160430097125cc95af212da6d22ce7232d))
+* **calendar:** a calendar under a path is the same with and without the slash at the end ([d2dd8b2](https://github.com/OTSkit/OTSkit-client/commit/d2dd8b2df85eb00ff436e51bde5852823bc15be3))
+* **calendar:** the log of submit names the URL the digest is sent to ([8870783](https://github.com/OTSkit/OTSkit-client/commit/8870783476cb322f56e0d4394108dc2ccfe74a7c))
+* **circuit-breaker:** a key with a query, a fragment or credentials names no configured server ([4b80b69](https://github.com/OTSkit/OTSkit-client/commit/4b80b6948e6c43db31555c552179f61052ed47a6))
+* **circuit-breaker:** a key with thousands of slashes in its path is read at once ([c920585](https://github.com/OTSkit/OTSkit-client/commit/c92058540c86be67ede1e6214092ee562ab038f3))
+* **errors:** the type of a code admits the ones a later version adds ([3460355](https://github.com/OTSkit/OTSkit-client/commit/3460355ebcfbc7d066317321f76902d8dafaf67a))
+* **errors:** UpgradeError keeps its own frozen copy of failures ([a67e97c](https://github.com/OTSkit/OTSkit-client/commit/a67e97c3ceb4dceb1caa12e7830b0774763aaeff))
+* **esplora:** a wrong digest or attestation is refused before any explorer is asked ([f744b93](https://github.com/OTSkit/OTSkit-client/commit/f744b93d2cd582e78df2d845c10658cece90f0a6))
+* **esplora:** EsploraClient checks its options and the signal of each call ([8d4597a](https://github.com/OTSkit/OTSkit-client/commit/8d4597a0f0d3b2217fabd73ff8f3e69fd7b3f32b))
+* **fetch:** a body that cannot be cancelled does not change the answer ([c142688](https://github.com/OTSkit/OTSkit-client/commit/c14268899acd2c49b10b388344ebebdec76324eb))
+* **hash-web:** hashBytes and hashBlob hash where there is no crypto at all ([4fe5149](https://github.com/OTSkit/OTSkit-client/commit/4fe51497600819e039219845e74c2bbfcc39010a))
+* **hash-web:** hashBytes checks its input and hashes shared memory ([32c5620](https://github.com/OTSkit/OTSkit-client/commit/32c562081079e6c8b7531aa33732a0205a6b04bb))
+* **hash:** hashBuffer hashes the bytes where they are ([5a276cb](https://github.com/OTSkit/OTSkit-client/commit/5a276cb8a015028f0ac52b1c39bab74283ef34c9))
+* **options:** a wildcard written percent-encoded is refused in upgradeCalendars ([abbca08](https://github.com/OTSkit/OTSkit-client/commit/abbca088c82318c69df1b5069bf2060600b4a94d))
+* **options:** minimumSuccessfulSubmissions: null is rejected, not taken as 2 ([c003cef](https://github.com/OTSkit/OTSkit-client/commit/c003cef6304babd03842d6b008e6117ca96447d8))
+* **retry:** a backoff of zero stays zero past attempt 1024 ([e15b8d1](https://github.com/OTSkit/OTSkit-client/commit/e15b8d14f6fccb452295de1e66522c75778ff463))
+* **upgrade:** a proof that names thousands of calendars gets 16 of them listed and one warning for the rest ([409d5d8](https://github.com/OTSkit/OTSkit-client/commit/409d5d8fece650bc7ad40fc256acad3591d9125a))
+* **upgrade:** the error says why no calendar was asked and counts only failed queries ([029f4fb](https://github.com/OTSkit/OTSkit-client/commit/029f4fb1af055eb0a73f60f4d43c13054d6cce61))
+* **verify:** the block of a height is fetched once in a call ([03b89b5](https://github.com/OTSkit/OTSkit-client/commit/03b89b584e6970dc6c2f0955d42fab749cbf303f))
+
 # [2.0.0](https://github.com/OTSkit/OTSkit-client/compare/v1.0.4...v2.0.0) (2026-12-23)
 
 
