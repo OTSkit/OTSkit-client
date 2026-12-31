@@ -101,7 +101,7 @@ export async function orchestrateStamp(
         // Tried first on a proof of its own with the answers already taken, written and read
         // back: an answer can fit alone and still make the whole too deep, too large or too
         // costly to read, and a proof that cannot be read again is no proof.
-        // ponytail: rebuilds the proof per answer, quadratic in calendars; they are a handful.
+        // This rebuilds the proof per answer, quadratic in calendars; they are a handful.
         const bytes = proofWith([...taken, r.value]).detached.serializeToBytes()
         readProof(bytes)
         proof = bytes
@@ -140,7 +140,7 @@ export async function orchestrateStamp(
 
   // An answer is one vote at most, and so is a calendar: the same destination twice, or an
   // aggregator next to the calendar behind it, leave the proof depending on a single calendar.
-  // ponytail: min() overcounts only when aliases and multi-calendar aggregators are mixed; a
+  // min() overcounts only when aliases and multi-calendar aggregators are mixed; a
   // bipartite matching would be exact.
   const counted = Math.min(voters, named.size)
   if (counted < minimumSuccessfulSubmissions) {

@@ -29,6 +29,8 @@ const QUIET: ReadonlySet<unknown> = new Set([
   'OTS_CLIENT_CALENDAR_NOT_ALLOWED',
   'OTS_CLIENT_TOO_MANY_CALENDARS',
 ])
+/** The calendars not asked that one call lists one by one. */
+const MAX_NOT_ASKED_LISTED = 16
 const isQuiet = (error: Error): boolean => QUIET.has((error as { code?: unknown }).code)
 
 /**
@@ -100,13 +102,26 @@ export async function upgradeProofBytes(
   const failures: UpgradeFailure[] = []
   // One question per calendar and commitment, however many nodes of the proof ask it.
   const questions = new Map<string, { uri: string; commitment: Uint8Array }>()
-  // A calendar that is not asked is said once, however many times the proof names it.
+  // A calendar that is not asked is said once, however many times the proof names it, and only
+  // the first ones are listed: a proof can name tens of thousands. The rest are counted.
   const notAsked = new Set<string>()
+  let outside = 0
+  let lastListed: { uri: string; code: ClientErrorCode; why: string } | undefined
   const skip = (uri: string, code: ClientErrorCode, why: string): void => {
     if (notAsked.has(uri)) return
     notAsked.add(uri)
-    logger?.warn(`Not asking ${uri}: ${why}`)
-    failures.push({ calendar: uri, error: new ValidationError(why, { code }) })
+    if (notAsked.size > MAX_NOT_ASKED_LISTED) {
+      if (code === 'OTS_CLIENT_CALENDAR_NOT_ALLOWED') outside++
+      return
+    }
+    logger?.warn(
+      code === 'OTS_CLIENT_CALENDAR_NOT_ALLOWED'
+        ? `Not asking ${uri}: ${why}`
+        : `Left out a question for ${uri}: the proof holds more than the ${MAX_QUESTIONS} questions of one call`
+    )
+    // The last one waits for the count of those that follow it.
+    if (notAsked.size === MAX_NOT_ASKED_LISTED) lastListed = { uri, code, why }
+    else failures.push({ calendar: uri, error: new ValidationError(why, { code }) })
   }
   for (const { node, uri, key } of pendingAttestations(detached.timestamp)) {
     if (!allowed.contains(uri)) {
@@ -124,6 +139,25 @@ export async function upgradeProofBytes(
         uri,
         'OTS_CLIENT_TOO_MANY_CALENDARS',
         `the proof holds more than the ${MAX_QUESTIONS} questions of one call; this calendar has one left out`
+      )
+    }
+  }
+  if (lastListed !== undefined) {
+    const { uri, code, why } = lastListed
+    const more = notAsked.size - MAX_NOT_ASKED_LISTED
+    const rest =
+      more === 1
+        ? '; 1 more calendar the proof names was not asked and is not listed'
+        : `; ${more} more calendars the proof names were not asked and are not listed`
+    failures.push({
+      calendar: uri,
+      error: new ValidationError(more === 0 ? why : why + rest, { code }),
+    })
+    if (more > 0) {
+      // One line for all of them, before the first request.
+      logger?.warn(
+        `Not listing ${more} more ${more === 1 ? 'calendar' : 'calendars'} the proof names: ` +
+          `${outside} outside the list, ${more - outside} with a question left out`
       )
     }
   }
@@ -181,7 +215,9 @@ export async function upgradeProofBytes(
 
   if (asked === 0) {
     throw new UpgradeError(
-      'The proof has no Bitcoin attestation and names no calendar that can be asked',
+      notAsked.size === 0
+        ? 'The proof names no calendar to ask'
+        : 'The proof names no calendar in the list this client may ask',
       failures,
       { code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK' }
     )
@@ -193,9 +229,12 @@ export async function upgradeProofBytes(
   // A calendar that could not be heard may be the one that knows: without anything new, the
   // round says nothing about the proof. A GET a page got no readable answer to is listed but
   // does not reject: it is how a public calendar says "not yet" to a page.
-  if (!changed && failures.some((failure) => !isQuiet(failure.error))) {
+  // Counted in questions, the unit of the round: a calendar asked about two commitments that
+  // fails both is two. An answer that did not fit brought something, so "nothing new" is not said.
+  const failed = changed ? 0 : failures.filter((failure) => !isQuiet(failure.error)).length
+  if (failed > 0) {
     throw new UpgradeError(
-      `${failures.length} calendar(s) failed and none gave anything new`,
+      `${failed} calendar ${failed === 1 ? 'query' : 'queries'} failed and the proof is unchanged`,
       failures
     )
   }

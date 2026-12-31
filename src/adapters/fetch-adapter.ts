@@ -58,6 +58,19 @@ function getDeclaredContentLength(response: Response): number | undefined {
 }
 
 /**
+ * Lets go of a body nobody will read, without waiting for it. What is already known of the
+ * response stands: a body that cannot be cancelled does not change it, and one that never
+ * finishes cancelling does not hold it back.
+ */
+async function discard(body: Pick<ReadableStream<Uint8Array>, 'cancel'> | null): Promise<void> {
+  try {
+    await body?.cancel()
+  } catch {
+    // The connection had already failed: there is nothing left to release.
+  }
+}
+
+/**
  * Reads `body` as a stream and accumulates up to `maxBytes`.
  * Cancels the stream and throws `SizeLimitExceededError` if the limit is exceeded.
  */
@@ -77,7 +90,7 @@ async function readStreamLimited(
 
       const next = received + value.byteLength
       if (next > maxBytes) {
-        await reader.cancel()
+        void discard(reader)
         throw new SizeLimitExceededError(maxBytes, next, { status })
       }
       buffer.set(value, received)
@@ -186,7 +199,7 @@ export async function executeRequest(
 
   try {
     if (response.type === 'opaqueredirect' || REDIRECT_STATUSES.has(response.status)) {
-      await response.body?.cancel()
+      void discard(response.body)
       throw redirectRefused(request.url, response.status, response.headers.get('location'))
     }
 
@@ -194,7 +207,7 @@ export async function executeRequest(
     if (ok) {
       return { ok, status, statusText, data: await readResponseBody(response, maxBytes) }
     }
-    await response.body?.cancel()
+    void discard(response.body)
     const retryAfterMs = parseRetryAfter(response.headers.get('retry-after'))
     return {
       ok,

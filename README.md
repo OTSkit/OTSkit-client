@@ -169,7 +169,7 @@ try {
 - `complete` says the proof holds a Bitcoin attestation. Nothing was checked against the chain: only `verify()` does that. A proof that is already complete is returned as it is, with no request.
 - `askPending: true` asks the calendars of a proof that already holds a Bitcoin attestation. It is for a proof that `verify()` found `invalid` with `OTS_CLIENT_ATTESTATION_MISMATCH` and that still names a calendar: the calendar may hold the attestation that does verify. `await client.upgrade(proof, { askPending: true })` runs the usual round, with the same errors (`OTS_CLIENT_NO_CALENDAR_TO_ASK` when the proof names none), and `complete` still says only that there is a Bitcoin attestation: verify what it returns.
 - `changed` says this round added something. Save the proof then; it can be `true` without `complete`.
-- `failures` lists calendars that failed or were not asked, in a round that did not reject. It can hold entries when nothing went wrong: a calendar outside the client's list (`OTS_CLIENT_CALENDAR_NOT_ALLOWED`) or one past the limit of a call (`OTS_CLIENT_TOO_MANY_CALENDARS`). The limit takes the first 16 questions of the proof in every call, so calling again does not reach the ones left out. That is why `calendars` takes 16 at most.
+- `failures` lists calendars that failed or were not asked, in a round that did not reject. It can hold entries when nothing went wrong: a calendar outside the client's list (`OTS_CLIENT_CALENDAR_NOT_ALLOWED`) or one past the limit of a call (`OTS_CLIENT_TOO_MANY_CALENDARS`). The limit takes the first 16 questions of the proof in every call, so calling again does not reach the ones left out. That is why `calendars` takes 16 at most. Of the calendars that were not asked, `failures` holds the first 16: when the proof names more, the message of the last of them says how many, and the logger gets one warning for all of them.
 
 The calendars asked are the ones the proof names, not the ones in `calendars`. A proof may send the client to the public calendars and to those listed in `upgradeCalendars`, nowhere else: a calendar of your own goes in both options, or `stamp()` does not count it.
 
@@ -179,7 +179,7 @@ The calendars asked are the ones the proof names, not the ones in `calendars`. A
 
 **What `verified` means.** The proof commits to the block that the explorer reports. By default two independent public explorers are asked, blockstream.info and mempool.space, and both must report the same block hash; if they disagree, or the second one cannot be reached, the result is not `verified`. With `esploraUrl`, only that explorer is asked. The SDK does not check proof of work, confirmations or membership in the best chain: that part is the explorers' word. For an independent check, compare `result.blockHash` with a Bitcoin node you run (`bitcoin-cli getblockhash <height>`), or point `esploraUrl` at an explorer backed by your own node. `blockTime` is the time the miner wrote in the header, usually accurate to within a few hours.
 
-**The public explorer limits how much you can ask.** Without an API key, blockstream.info answers 700 requests an hour from one IP address and 500,000 a month (the figures in its own HTTP 429 answer on 23 December 2026). `verify()` sends it two requests for each attestation it checks, and a request that fails is tried again, so a 429 costs more of them. Once the limit is spent the result is `indeterminate` with `OTS_CLIENT_HTTP_ERROR`: the proof is not at fault, and asking again later can verify it. If you verify many proofs, set `esploraUrl` to an explorer of your own. Then only that explorer is asked, and no second one confirms the block.
+**The public explorer limits how much you can ask.** Without an API key, blockstream.info answers 700 requests an hour from one IP address and 500,000 a month (the figures in its own HTTP 429 answer on 23 December 2026). `verify()` sends it two requests for each block height it checks, and a request that fails is tried again, so a 429 costs more of them. Once the limit is spent the result is `indeterminate` with `OTS_CLIENT_HTTP_ERROR`: the proof is not at fault, and asking again later can verify it. If you verify many proofs, set `esploraUrl` to an explorer of your own. Then only that explorer is asked, and no second one confirms the block.
 
 ```ts
 import { readFile } from 'node:fs/promises'
@@ -283,7 +283,7 @@ What the log lines hold: the servers contacted, HTTP statuses, error codes, bloc
 
 ### Limits
 
-A proof given to `upgrade` or `verify` is read up to 1 MiB (`OTS_CLIENT_PROOF_TOO_LARGE`: `upgrade` throws it, `verify` returns it as `indeterminate`), and so is one that would take more work to read than `@otskit/core` lets a read cost (`OTS_CLIENT_PROOF_TOO_COSTLY`, the same way). What `stamp` and `upgrade` return is within both limits: a calendar answer that would take the proof past them, or make it too deep to read back, is left out as that calendar's failure (`OTS_CLIENT_INVALID_CALENDAR_RESPONSE`) and the other answers are kept. One `upgrade` call asks 16 questions at most, all at the same time: a question is one calendar and one commitment, and each is asked once. A calendar left out, or one outside the client's list, is in `failures` with `OTS_CLIENT_TOO_MANY_CALENDARS` or `OTS_CLIENT_CALENDAR_NOT_ALLOWED`, and does not make the call fail. `verify` checks the ten lowest Bitcoin attestations of a proof. A calendar answer is read up to 10 000 bytes and an explorer answer up to 100 000. No operation has a time limit of its own beyond the per-request ones: pass `AbortSignal.timeout(ms)` as `signal` to bound a whole call.
+A proof given to `upgrade` or `verify` is read up to 1 MiB (`OTS_CLIENT_PROOF_TOO_LARGE`: `upgrade` throws it, `verify` returns it as `indeterminate`), and so is one that would take more work to read than `@otskit/core` lets a read cost (`OTS_CLIENT_PROOF_TOO_COSTLY`, the same way). What `stamp` and `upgrade` return is within both limits: a calendar answer that would take the proof past them, or make it too deep to read back, is left out as that calendar's failure (`OTS_CLIENT_INVALID_CALENDAR_RESPONSE`) and the other answers are kept. One `upgrade` call asks 16 questions at most, all at the same time: a question is one calendar and one commitment, and each is asked once. A calendar left out, or one outside the client's list, is in `failures` with `OTS_CLIENT_TOO_MANY_CALENDARS` or `OTS_CLIENT_CALENDAR_NOT_ALLOWED`, and does not make the call fail. `failures` holds 16 such calendars at most, whatever the proof names: the message of the last one says how many more were not asked. `verify` checks the ten lowest Bitcoin attestations of a proof. A calendar answer is read up to 10 000 bytes and an explorer answer up to 100 000. No operation has a time limit of its own beyond the per-request ones: pass `AbortSignal.timeout(ms)` as `signal` to bound a whole call.
 
 ### Monitoring circuit breakers
 
@@ -380,7 +380,7 @@ export const client = new OpenTimestampsClient({
 
 ### Which servers the client connects to
 
-`calendars`, `upgradeCalendars` and `esploraUrl` are base URLs: `https`, with no credentials, query or fragment (a path such as `/api` is kept). Anything else is rejected when the client is built, and so is a `calendars` of more than 16. The client keeps each as the URL parser writes it (`HTTPS://Cal.Example ` is `https://cal.example/`), and that is the name errors and logs give it.
+`calendars`, `upgradeCalendars` and `esploraUrl` are base URLs: `https`, with no credentials, query or fragment (a path such as `/api` is kept). Anything else is rejected when the client is built, and so is a `calendars` of more than 16. Two base URLs that differ only in slashes at the end are the same calendar; a longer path, other letter case in the path or a slash more inside it is another one. The client keeps each as the URL parser writes it (`HTTPS://Cal.Example ` is `https://cal.example/`), and that is the name errors and logs give it.
 
 In Node, a connection is only opened to a public address. Private, loopback, link-local and otherwise reserved addresses ([IANA special-purpose registries](https://www.iana.org/assignments/iana-ipv4-special-registry/)) are refused, whether the URL carries the address or a name that resolves to it. The check is made on the address each connection is opened to, so a name that changes after being checked gains nothing (DNS rebinding), and redirects are never followed. A refused server fails with `NetworkError` `OTS_CLIENT_ADDRESS_REFUSED` and nothing is sent to it; in `stamp()` it is one failed calendar among the others.
 
@@ -506,12 +506,12 @@ resetAllCircuits(): void
 
 ### Result of `upgrade()`
 
-| Field      | Meaning                                                                                              |
-| ---------- | ---------------------------------------------------------------------------------------------------- |
-| `proof`    | The proof to keep: the merged one when `changed`, otherwise a copy of the one given                  |
-| `complete` | The proof holds a Bitcoin attestation. Not a verification                                            |
-| `changed`  | This round added something to the proof                                                              |
-| `failures` | `{ calendar, error }` for each calendar that failed or was not asked, in a round that did not reject |
+| Field      | Meaning                                                                                                                      |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `proof`    | The proof to keep: the merged one when `changed`, otherwise a copy of the one given                                          |
+| `complete` | The proof holds a Bitcoin attestation. Not a verification                                                                    |
+| `changed`  | This round added something to the proof                                                                                      |
+| `failures` | `{ calendar, error }` for each calendar that failed and for the first 16 that were not asked, in a round that did not reject |
 
 ### Result of `verify()`
 
@@ -548,7 +548,7 @@ Every error the SDK creates extends `OpenTimestampsClientError` and has a `code`
 | `SizeLimitExceededError extends NetworkError`  | An answer exceeded its size limit. Has `.maxBytes`, `.actualBytes?` and `.status?`                                                                                                                        |
 | `EsploraResponseError extends NetworkError`    | The explorer answered something that is not what was asked for, or the two explorers disagree                                                                                                             |
 
-The codes, exported as the type `ClientErrorCode`. A minor version may add codes, so keep a default branch when you switch on one.
+The codes, exported as the type `ClientErrorCode`. A minor version may add codes, so keep a default branch when you switch on one; a table typed with every code will ask for the new one.
 
 | `code`                                 | Class                     | Meaning                                                                                                                                                              | Worth another try                       |
 | -------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
@@ -558,7 +558,7 @@ The codes, exported as the type `ClientErrorCode`. A minor version may add codes
 | `OTS_CLIENT_PROOF_TOO_COSTLY`          | `ValidationError`         | Reading the proof would take more work than a read may; the reading was given up                                                                                     | No                                      |
 | `OTS_CLIENT_STAMP_FAILED`              | `StampError`              | The answers name too few calendars                                                                                                                                   | Yes; keep `partialProof`                |
 | `OTS_CLIENT_UPGRADE_FAILED`            | `UpgradeError`            | Nothing new came and at least one calendar failed                                                                                                                    | Yes                                     |
-| `OTS_CLIENT_NO_CALENDAR_TO_ASK`        | `UpgradeError`            | The proof has no Bitcoin attestation and names no calendar this client may ask                                                                                       | No, unless `upgradeCalendars` changes   |
+| `OTS_CLIENT_NO_CALENDAR_TO_ASK`        | `UpgradeError`            | The proof names no calendar this client may ask                                                                                                                      | No, unless `upgradeCalendars` changes   |
 | `OTS_CLIENT_ABORTED`                   | `AbortError`              | The caller's signal aborted the call                                                                                                                                 |                                         |
 | `OTS_CLIENT_TIMEOUT`                   | `TimeoutError`            | No answer within a time limit of the SDK                                                                                                                             | Yes                                     |
 | `OTS_CLIENT_NETWORK_ERROR`             | `NetworkError`            | No response: the name did not resolve or the connection failed                                                                                                       | Yes                                     |

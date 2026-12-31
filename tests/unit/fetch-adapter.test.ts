@@ -474,3 +474,86 @@ describe('parseRetryAfter', () => {
     }
   )
 })
+
+describe('executeRequest — a body that cannot be let go', () => {
+  /** A body left open, so that cancelling it reaches `cancel`. */
+  function openBody(cancel: () => Promise<void>, bytes?: number) {
+    const spy = vi.fn(cancel)
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (bytes !== undefined) controller.enqueue(new Uint8Array(bytes))
+      },
+      cancel: spy,
+    })
+    return { body, cancel: spy }
+  }
+  const rejects = () => Promise.reject(new TypeError('terminated'))
+
+  it.each([301, 302, 303, 307, 308])(
+    'a %i whose body rejects the cancel is still a refused redirect',
+    async (status) => {
+      const { body, cancel } = openBody(rejects)
+      stubFetch(() =>
+        Promise.resolve(
+          new Response(body, { status, headers: { location: 'https://other.example.com/x' } })
+        )
+      )
+      const error = await executeRequest({ url: URL, method: 'POST' }, 10).catch((e: unknown) => e)
+      expect(error).toMatchObject({
+        code: 'OTS_CLIENT_REDIRECT_REFUSED',
+        status,
+        retryable: false,
+      })
+      expect(cancel).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it.each([400, 404, 429, 500, 501, 503])(
+    'a %i whose body rejects the cancel is returned with its status and Retry-After',
+    async (status) => {
+      const { body, cancel } = openBody(rejects)
+      stubFetch(() =>
+        Promise.resolve(
+          new Response(body, { status, statusText: 'Nope', headers: { 'retry-after': '120' } })
+        )
+      )
+      const response = await executeRequest({ url: URL, method: 'GET' }, 10)
+      expect(response).toEqual({
+        ok: false,
+        status,
+        statusText: 'Nope',
+        data: new Uint8Array(0),
+        retryAfterMs: 120_000,
+      })
+      expect(cancel).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('a body over the limit whose reader rejects the cancel is still too large', async () => {
+    const { body, cancel } = openBody(rejects, 11)
+    stubFetch(() => Promise.resolve(new Response(body)))
+    const error = await executeRequest({ url: URL, method: 'GET' }, 10).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(SizeLimitExceededError)
+    expect(error).toMatchObject({ maxBytes: 10, actualBytes: 11, status: 200 })
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(body.locked).toBe(false)
+  })
+
+  it('a cancel that never settles does not hold the answer back', async () => {
+    const { body, cancel } = openBody(() => new Promise<void>(() => {}))
+    stubFetch(() => Promise.resolve(new Response(body, { status: 404 })))
+    const response = await executeRequest({ url: URL, method: 'GET' }, 10)
+    expect(response).toMatchObject({ ok: false, status: 404 })
+    expect(cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('a cancel that throws instead of rejecting changes nothing either', async () => {
+    const answer = new Response(new Uint8Array(5), { status: 404 })
+    vi.spyOn(answer.body!, 'cancel').mockImplementation(() => {
+      throw new TypeError('not a stream')
+    })
+    stubFetch(() => Promise.resolve(answer))
+    const response = await executeRequest({ url: URL, method: 'GET' }, 10)
+    expect(response).toMatchObject({ ok: false, status: 404 })
+  })
+})

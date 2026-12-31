@@ -92,7 +92,8 @@ try {
 - `failures` can hold entries in a round that went well: a calendar the proof names outside
   the client's list (`OTS_CLIENT_CALENDAR_NOT_ALLOWED`), one past the 16 questions of a call
   (`OTS_CLIENT_TOO_MANY_CALENDARS`) and, in a browser, a calendar that gave no answer the page
-  may read (`OTS_CLIENT_ANSWER_UNREADABLE`).
+  may read (`OTS_CLIENT_ANSWER_UNREADABLE`). Of the calendars that were not asked it holds the
+  first 16: when the proof names more, the message of the last of them says how many.
 - A proof that already holds a Bitcoin attestation is returned as a copy, with no request.
 - Every pending calendar of the proof is asked (up to the 16 questions of a call, the first
   16 of the proof every time), at the same time, also the ones below a node

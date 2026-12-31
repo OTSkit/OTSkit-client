@@ -66,12 +66,18 @@ export function heavyResponseFor(commitment: Uint8Array, seed: number): Uint8Arr
 
 /** A proof under 20 kB that takes more to read than core lets one read cost. */
 export const COSTLY_OTS: Uint8Array = (() => {
-  const detached = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0xaa))
-  const root = detached.timestamp
-  for (const seed of [1, 2]) {
-    root.merge(Timestamp.deserialize(heavyResponseFor(root.getDigest(), seed), root.getDigest()))
-  }
-  return detached.serializeToBytes()
+  const digest = new Uint8Array(32).fill(0xaa)
+  // Put together by hand, branch by branch: core does not write what it would not read.
+  const light = DetachedTimestampFile.fromHash(new OpSHA256(), digest)
+  light.timestamp.addAttestation(makeBitcoin(1))
+  const whole = light.serializeToBytes()
+  const header = whole.subarray(0, whole.length - light.timestamp.serializeToBytes().length)
+  return Uint8Array.from([
+    ...header,
+    0xff,
+    ...heavyResponseFor(digest, 1),
+    ...heavyResponseFor(digest, 2),
+  ])
 })()
 
 const arrayBufferOf = (bytes: Uint8Array): ArrayBuffer =>

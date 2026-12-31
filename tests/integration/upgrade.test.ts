@@ -347,6 +347,11 @@ describe('upgrade() - Integration', () => {
       code: 'OTS_CLIENT_PROOF_TOO_LARGE',
       message: 'Proof of 1048577 bytes is over the limit of 1048576',
     })
+    // The size is the one the bytes have, not the one a property of their own says.
+    const disguised = Object.defineProperty(new Uint8Array(1024 * 1024 + 1), 'length', { value: 1 })
+    await expect(client().upgrade(disguised)).rejects.toMatchObject({
+      code: 'OTS_CLIENT_PROOF_TOO_LARGE',
+    })
     // At the limit the bytes reach the parser, which says they are not a proof.
     await expect(client().upgrade(new Uint8Array(1024 * 1024))).rejects.toMatchObject({
       code: 'OTS_CLIENT_INVALID_PROOF',
@@ -501,6 +506,75 @@ describe('upgrade() - Integration', () => {
       expect(error).toBeInstanceOf(UpgradeError)
       expect(error).toMatchObject({ code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK' })
       expect(requests).toEqual([])
+    })
+
+    describe('the message says why the round could say nothing', () => {
+      const OUTSIDE = 'https://outside.example.com'
+      const messageOf = async (dtf: DetachedTimestampFile, options?: { askPending: boolean }) => {
+        const error = await client()
+          .upgrade(bytesOf(dtf), options)
+          .catch((e: unknown) => e)
+        expect(error).toBeInstanceOf(UpgradeError)
+        return (error as UpgradeError).message
+      }
+
+      it('askPending on a proof with Bitcoin and no pending calendar does not say Bitcoin is missing', async () => {
+        const dtf = proofOver(0x50)
+        dtf.timestamp.add(new OpSHA256()).addAttestation(makeBitcoin(100))
+        expect(await messageOf(dtf, { askPending: true })).toBe(
+          'The proof names no calendar to ask'
+        )
+      })
+
+      it('a proof with no pending attestation says it names no calendar to ask', async () => {
+        const dtf = proofOver(0x51)
+        dtf.timestamp.add(new OpSHA256()).addAttestation(makeLitecoin(100))
+        expect(await messageOf(dtf)).toBe('The proof names no calendar to ask')
+      })
+
+      it.each([
+        ['without Bitcoin', false],
+        ['with Bitcoin and askPending', true],
+      ])(
+        'a proof whose pending calendars are all outside the list says so, %s',
+        async (_label, bitcoin) => {
+          const dtf = proofOver(0x52)
+          dtf.timestamp.add(new OpSHA256()).addAttestation(makePending(OUTSIDE))
+          if (bitcoin) {
+            dtf.timestamp.add(new OpAppend(new Uint8Array([1]))).addAttestation(makeBitcoin(100))
+          }
+          expect(await messageOf(dtf, { askPending: bitcoin })).toBe(
+            'The proof names no calendar in the list this client may ask'
+          )
+        }
+      )
+
+      it('a calendar that was not asked is not counted as a failed query', async () => {
+        const dtf = proofOver(0x53)
+        const leaf = dtf.timestamp.add(new OpSHA256())
+        leaf.addAttestation(makePending(ALICE))
+        leaf.addAttestation(makePending(OUTSIDE))
+        server.use(answers(ALICE, 503))
+        expect(await messageOf(dtf)).toBe('1 calendar query failed and the proof is unchanged')
+      })
+
+      it('two commitments that fail at the same calendar are two failed queries', async () => {
+        const dtf = proofOver(0x54)
+        for (const step of [1, 2]) {
+          dtf.timestamp.add(new OpAppend(new Uint8Array([step]))).addAttestation(makePending(ALICE))
+        }
+        server.use(answers(ALICE, 503))
+        expect(await messageOf(dtf)).toBe('2 calendar queries failed and the proof is unchanged')
+      })
+
+      it('a commitment left out by the limit of 16 is not counted as a failed query', async () => {
+        const dtf = proofOver(0x55)
+        for (let step = 1; step <= 18; step++) {
+          dtf.timestamp.add(new OpAppend(new Uint8Array([step]))).addAttestation(makePending(ALICE))
+        }
+        server.use(answers(ALICE, 503))
+        expect(await messageOf(dtf)).toBe('16 calendar queries failed and the proof is unchanged')
+      })
     })
 
     it('askPending must be a boolean', async () => {
@@ -761,6 +835,32 @@ describe('upgrade() - Integration', () => {
       expect(requests).toEqual([])
     })
 
+    it('under a path is asked once, however many slashes end its name in the proof', async () => {
+      const BASE = `${MINE}/ots`
+      const { proof, commitment } = namedBy(0x65, BASE, `${BASE}/`, `${BASE}//`)
+      server.use(answers(BASE, 404))
+      const requests = recordRequests()
+      const result = await new OpenTimestampsClient({
+        ...quiet,
+        upgradeCalendars: [`${BASE}/`],
+      }).upgrade(proof)
+      expect(requests).toEqual([queryOf(BASE, hexOf(commitment))])
+      expect(result).toMatchObject({ complete: false, changed: false, failures: [] })
+    })
+
+    it('is not asked at a path with a slash more inside, which a dot segment leaves', async () => {
+      const { proof } = namedBy(0x66, `${MINE}/ots//.`)
+      const requests = recordRequests()
+      const error = await new OpenTimestampsClient({
+        ...quiet,
+        upgradeCalendars: [`${MINE}/ots//`],
+      })
+        .upgrade(proof)
+        .catch((e: unknown) => e)
+      expect(error).toMatchObject({ code: 'OTS_CLIENT_NO_CALENDAR_TO_ASK' })
+      expect(requests).toEqual([])
+    })
+
     it('belongs to the client that listed it, as it was when the client was built', async () => {
       const { proof, commitment } = namedBy(0x64, MINE)
       server.use(answers(MINE, 404))
@@ -893,13 +993,14 @@ describe('upgrade() - an answer that does not fit in the proof', () => {
     expect(result.proof).toHaveLength(MIB)
   })
 
-  it('one byte more and the answer is refused: the round gave nothing new', async () => {
+  it('one byte more and the answer is refused: a failed query, and the proof is unchanged', async () => {
     const detached = upgradingTo(MIB + 1)
     server.use(confirmsFor(ALICE, detached.timestamp.getDigest()))
     const error = (await client()
       .upgrade(detached.serializeToBytes())
       .catch((e: unknown) => e)) as UpgradeError
     expect(error).toBeInstanceOf(UpgradeError)
+    expect(error.message).toBe('1 calendar query failed and the proof is unchanged')
     expect(error.failures).toMatchObject([
       {
         calendar: ALICE,
@@ -933,7 +1034,8 @@ describe('upgrade() - an answer that does not fit in the proof', () => {
         calendar: BOB,
         error: {
           code: 'OTS_CLIENT_INVALID_CALENDAR_RESPONSE',
-          cause: { code: 'OTS_READ_BUDGET_EXCEEDED' },
+          // core 1.0 writes the proof and refuses to read it back; from 1.1 it refuses to write it.
+          cause: { code: expect.stringMatching(/^OTS_(READ|EXPANSION)_BUDGET_EXCEEDED$/) },
         },
       },
     ])
@@ -970,5 +1072,174 @@ describe('upgrade() - an answer that does not fit in the proof', () => {
     expect(result.failures).toMatchObject([
       { calendar: ALICE, error: { cause: { code: 'OTS_TREE_TOO_DEEP' } } },
     ])
+  })
+})
+
+describe('upgrade() - calendars that are not asked, past what one call lists', () => {
+  const NOT_ALLOWED = 'the calendar is not in the list this client may ask'
+  // Same length and in order: a proof keeps the attestations of a node sorted.
+  const outside = (i: number) => `https://c${String(i).padStart(5, '0')}.example.com`
+  /** A proof whose root names `count` different calendars outside the list. */
+  const naming = (count: number, fill: number) => {
+    const dtf = proofOver(fill)
+    for (let i = 0; i < count; i++) dtf.timestamp.addAttestation(makePending(outside(i)))
+    return dtf
+  }
+  const warnings = (logger: { lines: string[] }) =>
+    logger.lines.filter((line) => line.startsWith('warn: '))
+  const upgradeError = async (run: Promise<unknown>) => {
+    const error = await run.catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(UpgradeError)
+    return error as UpgradeError
+  }
+
+  it('lists 16 calendars that were not asked as they are', async () => {
+    const error = await upgradeError(client().upgrade(bytesOf(naming(16, 0x41))))
+    expect(error.failures.map(({ calendar }) => calendar)).toEqual(
+      Array.from({ length: 16 }, (_, i) => outside(i))
+    )
+    expect(error.failures.map(({ error: { message } }) => message)).toEqual(
+      Array.from({ length: 16 }, () => NOT_ALLOWED)
+    )
+  })
+
+  it('lists the first 16 when the proof names more, and the last one says how many are not listed', async () => {
+    const error = await upgradeError(client().upgrade(bytesOf(naming(17, 0x42))))
+    expect(error.failures.map(({ calendar }) => calendar)).toEqual(
+      Array.from({ length: 16 }, (_, i) => outside(i))
+    )
+    expect(error.failures[14]!.error.message).toBe(NOT_ALLOWED)
+    expect(error.failures[15]).toMatchObject({
+      calendar: outside(15),
+      error: {
+        name: 'ValidationError',
+        code: 'OTS_CLIENT_CALENDAR_NOT_ALLOWED',
+        message: `${NOT_ALLOWED}; 1 more calendar the proof names was not asked and is not listed`,
+      },
+    })
+  })
+
+  it('logs one warning for each calendar it lists and one for all the rest', async () => {
+    const few = recordingLogger()
+    await upgradeError(client(few).upgrade(bytesOf(naming(16, 0x43))))
+    expect(warnings(few)).toEqual(
+      Array.from({ length: 16 }, (_, i) => `warn: Not asking ${outside(i)}: ${NOT_ALLOWED}`)
+    )
+    const many = recordingLogger()
+    await upgradeError(client(many).upgrade(bytesOf(naming(18, 0x43))))
+    expect(warnings(many)).toEqual([
+      ...warnings(few),
+      'warn: Not listing 2 more calendars the proof names: 2 outside the list, 0 with a question left out',
+    ])
+  })
+
+  it('reads a proof that names 40,000 calendars outside the list without a request, 16 entries and 17 warnings', async () => {
+    const requests = recordRequests()
+    const logger = recordingLogger()
+    // Short names: 40,000 of them fit in the 1 MiB a proof may take.
+    const dtf = proofOver(0x44)
+    for (let i = 0; i < 40_000; i++) {
+      dtf.timestamp.addAttestation(makePending(String(i).padStart(5, '0')))
+    }
+    const error = await upgradeError(client(logger).upgrade(bytesOf(dtf)))
+    expect(error.code).toBe('OTS_CLIENT_NO_CALENDAR_TO_ASK')
+    expect(error.failures).toHaveLength(16)
+    expect(error.failures[15]!.error.message).toBe(
+      `${NOT_ALLOWED}; 39984 more calendars the proof names were not asked and are not listed`
+    )
+    expect(warnings(logger)).toHaveLength(17)
+    expect(warnings(logger)[16]).toBe(
+      'warn: Not listing 39984 more calendars the proof names: 39984 outside the list, 0 with a question left out'
+    )
+    expect(requests).toEqual([])
+  })
+
+  it('says of a calendar that is asked 16 questions that one was left out, not that it is not asked', async () => {
+    const dtf = proofOver(0x45)
+    for (let i = 0; i < 18; i++) {
+      dtf.timestamp.add(new OpAppend(new Uint8Array([i + 1]))).addAttestation(makePending(ALICE))
+    }
+    server.use(answers(ALICE, 404))
+    const logger = recordingLogger()
+    const result = await client(logger).upgrade(bytesOf(dtf))
+    expect(warnings(logger)).toEqual([
+      `warn: Left out a question for ${ALICE}: the proof holds more than the 16 questions of one call`,
+    ])
+    expect(result.failures).toMatchObject([
+      { calendar: ALICE, error: { code: 'OTS_CLIENT_TOO_MANY_CALENDARS' } },
+    ])
+  })
+
+  it('counts a calendar once, however many nodes of the proof name it', async () => {
+    const dtf = naming(16, 0x46)
+    for (let i = 0; i < 50; i++) {
+      dtf.timestamp
+        .add(new OpAppend(new Uint8Array([i + 1])))
+        .addAttestation(makePending(outside(3)))
+    }
+    const logger = recordingLogger()
+    const error = await upgradeError(client(logger).upgrade(bytesOf(dtf)))
+    expect(error.failures).toHaveLength(16)
+    expect(error.failures[15]!.error.message).toBe(NOT_ALLOWED)
+    expect(warnings(logger)).toHaveLength(16)
+  })
+
+  it('still asks a calendar of the list that comes after thousands outside it, and lists its failure', async () => {
+    const dtf = naming(2000, 0x47)
+    const leaf = dtf.timestamp.add(new OpAppend(new Uint8Array([1])))
+    leaf.addAttestation(makePending(ALICE))
+    server.use(answers(ALICE, 500))
+    const requests = recordRequests()
+    const error = await upgradeError(client().upgrade(bytesOf(dtf)))
+    expect(requests).toEqual([queryOf(ALICE, hexOf(leaf.getDigest()))])
+    expect(error.message).toBe('1 calendar query failed and the proof is unchanged')
+    expect(error.failures).toHaveLength(17)
+    expect(error.failures[16]).toMatchObject({ calendar: ALICE, error: { status: 500 } })
+  })
+
+  it('shares the 16 between calendars outside the list and questions left out, and counts each kind', async () => {
+    // Ten outside the list, then one calendar of the list spelled in 24 ways over 40 commitments.
+    const dtf = naming(10, 0x48)
+    const spelled = (i: number) =>
+      ALICE.replace('alice', (name) =>
+        [...name].map((c, bit) => ((i >> bit) & 1 ? c.toUpperCase() : c)).join('')
+      )
+    for (let i = 0; i < 40; i++) {
+      dtf.timestamp
+        .add(new OpAppend(new Uint8Array([i + 1])))
+        .addAttestation(makePending(spelled(Math.max(0, i - 15))))
+    }
+    server.use(answers(ALICE, 404))
+    const requests = recordRequests()
+    const logger = recordingLogger()
+    const result = await client(logger).upgrade(bytesOf(dtf))
+    expect(requests).toHaveLength(16)
+    expect(result).toMatchObject({ complete: false, changed: false })
+    expect(result.failures).toHaveLength(16)
+    expect(result.failures.map(({ error }) => (error as ValidationError).code)).toEqual([
+      ...Array.from({ length: 10 }, () => 'OTS_CLIENT_CALENDAR_NOT_ALLOWED'),
+      ...Array.from({ length: 6 }, () => 'OTS_CLIENT_TOO_MANY_CALENDARS'),
+    ])
+    expect(result.failures[15]!.error.message).toBe(
+      'the proof holds more than the 16 questions of one call; this calendar has one left out; ' +
+        '18 more calendars the proof names were not asked and are not listed'
+    )
+    expect(warnings(logger)).toHaveLength(17)
+    expect(warnings(logger)[16]).toBe(
+      'warn: Not listing 18 more calendars the proof names: 0 outside the list, 18 with a question left out'
+    )
+  })
+
+  it('gives the same list without a logger, and starts the count again in the next call', async () => {
+    const silent = new OpenTimestampsClient({ calendars: [ALICE, BOB] })
+    const proof = bytesOf(naming(20, 0x49))
+    const first = await upgradeError(silent.upgrade(proof))
+    const second = await upgradeError(silent.upgrade(proof))
+    for (const error of [first, second]) {
+      expect(error.failures).toHaveLength(16)
+      expect(error.failures[15]!.error.message).toBe(
+        `${NOT_ALLOWED}; 4 more calendars the proof names were not asked and are not listed`
+      )
+    }
   })
 })

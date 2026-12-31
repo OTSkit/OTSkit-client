@@ -6,15 +6,22 @@ export { Attestation, BitcoinAttestation, DetachedTimestampFile, PendingAttestat
  */
 /**
  * Stable identifier of a failure. It is the contract: a code keeps its meaning within a major
- * version, while `message` is a diagnostic for people and may change in any release. New codes
- * may be added in a minor version, so keep a default branch.
+ * version, while `message` is a diagnostic for people and may change in any release.
+ *
+ * A minor version may add codes, and the type says so: besides the codes of this version it
+ * admits any other `OTS_CLIENT_…` string, so a `switch` over `code` needs a `default` branch.
+ * A table typed with every code will ask for the new one.
  *
  * The code says what failed for the caller of this SDK. When the failure started somewhere else
  * (the proof parser of `@otskit/core`, `fetch`, DNS), that error is in `cause`, with its own
  * code if it has one. `error.code` also works where `instanceof` does not: between two
  * installed copies of the package and after a bundler renames the classes.
  */
-type ClientErrorCode = 
+type ClientErrorCode = KnownClientCode | LaterCode;
+/** A code a later version may add. The `& {}` keeps the listed codes in an editor's suggestions. */
+type LaterCode = `OTS_CLIENT_${string}` & {};
+/** The codes of the errors this version raises. */
+type KnownClientCode = 
 /** An argument or option of the call is wrong. */
 'OTS_CLIENT_INVALID_ARGUMENT'
 /** The bytes given as a proof are not a readable .ots file. `cause` is the parser's error. */
@@ -81,8 +88,8 @@ type ClientErrorCode =
 /** The answers name too few calendars, or no calendar could be used. */
  | 'OTS_CLIENT_STAMP_FAILED'
 /**
- * The proof has no Bitcoin attestation and names no calendar this client may ask: asking
- * again with the same proof cannot help.
+ * The proof names no calendar this client may ask: it has no pending attestation, or none
+ * names a calendar in the client's list. Asking again with the same proof cannot help.
  */
  | 'OTS_CLIENT_NO_CALENDAR_TO_ASK'
 /**
@@ -160,11 +167,14 @@ declare class StampError extends OpenTimestampsClientError {
 }
 /**
  * The round could not say anything about the proof: nothing new came and at least one calendar
- * failed (`failures` names each), or the proof names no calendar that can be asked.
+ * failed (see `failures`), or the proof names no calendar that can be asked.
  */
 declare class UpgradeError extends OpenTimestampsClientError {
     readonly name = "UpgradeError";
-    /** The calendars that failed or were not asked, each with its error. */
+    /**
+     * The calendars that failed or were not asked, each with its error. Of those not asked it holds
+     * the first 16: when the proof names more, the message of the last of them says how many.
+     */
     readonly failures: ReadonlyArray<{
         calendar: string;
         error: Error;
@@ -429,11 +439,12 @@ interface VerificationSuccess {
  * `upgrade()` later. This is the normal state of a fresh timestamp.
  *
  * In the three results that are not `verified`, `code` is the contract and `reason` a diagnostic
- * for people that may change in any release. New codes may come in a minor version.
+ * for people that may change in any release. New codes may come in a minor version, and the
+ * types say so: each `code` admits any other `OTS_CLIENT_…` string besides the ones listed.
  */
 interface VerificationPending {
     readonly status: 'pending';
-    readonly code: 'OTS_CLIENT_NOT_CONFIRMED_YET';
+    readonly code: 'OTS_CLIENT_NOT_CONFIRMED_YET' | LaterCode;
     readonly reason: string;
 }
 /**
@@ -444,7 +455,7 @@ interface VerificationPending {
  */
 interface VerificationInvalid {
     readonly status: 'invalid';
-    readonly code: 'OTS_CLIENT_INVALID_PROOF' | 'OTS_CLIENT_FILE_HASH_MISMATCH' | 'OTS_CLIENT_ATTESTATION_MISMATCH';
+    readonly code: 'OTS_CLIENT_INVALID_PROOF' | 'OTS_CLIENT_FILE_HASH_MISMATCH' | 'OTS_CLIENT_ATTESTATION_MISMATCH' | LaterCode;
     readonly reason: string;
 }
 /**
@@ -516,6 +527,8 @@ interface UpgradeResult<Bytes extends Uint8Array = Uint8Array> {
     /**
      * Calendars the proof names that failed or were not asked, in a round that did not reject.
      * Not empty does not mean something went wrong: see the codes in `UpgradeFailure`.
+     * Of the calendars that were not asked it holds the first 16: when the proof names more, the
+     * message of the last of them says how many.
      */
     failures: readonly UpgradeFailure[];
 }

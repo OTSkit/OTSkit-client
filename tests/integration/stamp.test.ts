@@ -280,6 +280,31 @@ describe('stamp() — a calendar of your own', () => {
     expect(describeProof(proof).attestations.sort()).toEqual([`pending ${MINE}`, `pending ${API}`])
   })
 
+  it.each([
+    ['with a slash at the end, and the calendar names itself without it', '/ots/', '/ots'],
+    ['without a slash at the end, and the calendar names itself with it', '/ots', '/ots/'],
+  ])('under a path counts and is asked by upgrade when listed %s', async (_what, listed, named) => {
+    const BASE = `${MINE}/ots`
+    server.use(
+      http.post(`${BASE}/digest`, async ({ request }) =>
+        HttpResponse.arrayBuffer(
+          pendingResponseFor(new Uint8Array(await request.arrayBuffer()), MINE + named).slice()
+            .buffer
+        )
+      ),
+      http.get(`${BASE}/timestamp/:hex`, () => new HttpResponse(null, { status: 404 }))
+    )
+    const client = clientWith([MINE + listed], {
+      upgradeCalendars: [MINE + listed],
+      minimumSuccessfulSubmissions: 1,
+    })
+    const proof = await client.stamp(TEST_HASH)
+    expect(describeProof(proof).attestations).toEqual([`pending ${MINE}${named}`])
+    const requests = recordRequests()
+    await expect(client.upgrade(proof)).resolves.toMatchObject({ complete: false, failures: [] })
+    expect(requests.map((r) => r.replace(/[0-9a-f]+$/, ''))).toEqual([`GET ${BASE}/timestamp/`])
+  })
+
   it('does not count when only calendars lists it; what arrived completes with a client that does', async () => {
     server.use(...mine(MINE), ...mine(OTHER))
     const error = (await clientWith([MINE, OTHER])

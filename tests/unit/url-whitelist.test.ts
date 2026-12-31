@@ -124,6 +124,74 @@ describe('UrlWhitelist', () => {
     )
   })
 
+  describe('the path of a calendar', () => {
+    const H = 'https://cal.example'
+    const takes = (pattern: string, url: string) =>
+      new UrlWhitelist([H + pattern]).contains(H + url)
+    const UNDER_A_PATH = ['/ots', '/ots/', '/ots//', '/ots///']
+    const ROOT = ['', '/', '//', '///']
+
+    it.each(UNDER_A_PATH.flatMap((pattern) => UNDER_A_PATH.map((url) => [pattern, url])))(
+      'a calendar under a path is the same with any number of slashes at the end: %s takes %s',
+      (pattern, url) => {
+        expect(takes(pattern, url)).toBe(true)
+      }
+    )
+
+    it.each(ROOT.flatMap((pattern) => ROOT.map((url) => [pattern, url])))(
+      'the root is the same with any number of slashes at the end: "%s" takes "%s"',
+      (pattern, url) => {
+        expect(takes(pattern, url)).toBe(true)
+      }
+    )
+
+    it('a public calendar written with slashes at the end is that calendar', () => {
+      expect(
+        DEFAULT_CALENDAR_WHITELIST.contains('https://alice.btc.calendar.opentimestamps.org//')
+      ).toBe(true)
+    })
+
+    it.each([
+      ['/ots', '/./ots', true],
+      ['/ots', '/x/../ots', true],
+      ['/ots', '/ots/.', true],
+      ['/ots', '/ots/x/..', true],
+      ['/ots', '/ots/..', false],
+      ['', '/ots/..', true],
+    ])(
+      'dot segments match only when the request path is the same: %s, %s',
+      (pattern, url, same) => {
+        expect(takes(pattern, url)).toBe(same)
+      }
+    )
+
+    it.each([
+      ['/ots', '/ots//.'],
+      ['/ots//', '/ots//.'],
+      ['/ots//', '/ots//x/..'],
+      ['//', '//.'],
+      ['', '//.'],
+    ])(
+      'a dot segment that leaves a slash more inside the request path is another calendar: %s, %s',
+      (pattern, url) => {
+        expect(takes(pattern, url)).toBe(false)
+      }
+    )
+
+    it.each([
+      ['a longer path', '/ots', '/ots/child'],
+      ['a longer path after a slash', '/ots/', '/ots/child'],
+      ['a longer last segment', '/ots', '/ots2'],
+      ['a shorter path', '/ots/child', '/ots'],
+      ['other letter case', '/ots', '/OTS'],
+      ['a slash more inside', '/a/b', '/a//b'],
+      ['a slash more at the start', '/ots', '//ots'],
+      ['the path of a request', '/ots', '/ots/digest'],
+    ])('a listed base does not allow %s', (_what, pattern, url) => {
+      expect(takes(pattern, url)).toBe(false)
+    })
+  })
+
   it('host matching is case-insensitive', () => {
     const wl = new UrlWhitelist(['https://*.calendar.opentimestamps.org'])
     expect(wl.contains('https://BOB.Calendar.OpenTimestamps.org')).toBe(true)

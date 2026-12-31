@@ -53,12 +53,21 @@ const MAX_CIRCUITS = 256
 
 /**
  * The server a key names: the same for the spellings of one base URL (letter case of the host,
- * default port, slashes at the end). A key that is not a URL names itself.
+ * default port, dot segments, slashes at the end). A key is a base as the options take it: the
+ * parser reads it first and the slashes at the end go after, so "/ots//." is "/ots" here. A
+ * calendar named by a proof is read the other way round (`calendarNamed`) and is only asked
+ * when that gives a listed base. A key that is not a URL, or that carries a query, a fragment
+ * or credentials, is no such base and names itself.
  */
 function serverOf(key: string): string {
   try {
-    const { origin, pathname } = new URL(key)
-    return origin === 'null' ? key : origin + pathname.replace(/\/+$/, '')
+    const { origin, pathname, username, password } = new URL(key)
+    const base = origin !== 'null' && username === '' && password === '' && !/[?#]/.test(key)
+    if (!base) return key
+    // No pattern: one that takes the slashes at the end tries again from every slash before them.
+    let end = pathname.length
+    while (end > 0 && pathname[end - 1] === '/') end--
+    return origin + pathname.slice(0, end)
   } catch {
     return key
   }

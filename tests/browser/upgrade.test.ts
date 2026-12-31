@@ -108,6 +108,35 @@ describe('OpenTimestampsBrowserClient.upgrade()', () => {
     expect(requests).toEqual([])
   })
 
+  it('lists the first 16 calendars it does not ask, and says in one warning how many more there are', async () => {
+    const dtf = DetachedTimestampFile.fromHash(new OpSHA256(), new Uint8Array(32).fill(0x71))
+    for (let i = 0; i < 17; i++) {
+      dtf.timestamp.addAttestation(
+        makePending(`https://c${String(i).padStart(2, '0')}.example.com`)
+      )
+    }
+    const logger = recordingLogger()
+    const error = await new OpenTimestampsBrowserClient({ logger })
+      .upgrade(dtf.serializeToBytes())
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(UpgradeError)
+    const { failures } = error as UpgradeError
+    expect(failures).toHaveLength(16)
+    expect(failures[15]).toMatchObject({
+      calendar: 'https://c15.example.com',
+      error: {
+        code: 'OTS_CLIENT_CALENDAR_NOT_ALLOWED',
+        message:
+          'the calendar is not in the list this client may ask; ' +
+          '1 more calendar the proof names was not asked and is not listed',
+      },
+    })
+    expect(logger.lines.filter((line) => line.startsWith('warn: '))).toHaveLength(17)
+    expect(logger.lines.at(-1)).toBe(
+      'warn: Not listing 1 more calendar the proof names: 1 outside the list, 0 with a question left out'
+    )
+  })
+
   it('throws ValidationError for an invalid .ots format', async () => {
     await expect(
       new OpenTimestampsBrowserClient().upgrade(new TextEncoder().encode('invalid binary data'))
@@ -158,13 +187,14 @@ describe('OpenTimestampsBrowserClient.upgrade() — calendars a page gets no rea
     expect(fetch.mock.calls.map(([, init]) => init.mode)).toEqual([undefined, undefined])
   })
 
-  it('still rejects when a calendar answered with an error next to an unreadable one', async () => {
+  it('still rejects when a calendar answered with an error next to an unreadable one, which is not counted as a failed query', async () => {
     pageFetch({ [ALICE]: 'unreadable', [BOB]: new Response(null, { status: 500 }) })
     const error: unknown = await new OpenTimestampsBrowserClient()
       .upgrade(new Uint8Array(FAKE_INCOMPLETE_OTS))
       .catch((e: unknown) => e)
     expect(error).toMatchObject({
       code: 'OTS_CLIENT_UPGRADE_FAILED',
+      message: '1 calendar query failed and the proof is unchanged',
       failures: [
         { calendar: ALICE, error: { code: 'OTS_CLIENT_ANSWER_UNREADABLE' } },
         { calendar: BOB, error: { code: 'OTS_CLIENT_HTTP_ERROR' } },

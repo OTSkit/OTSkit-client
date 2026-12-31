@@ -8,10 +8,10 @@ import { verifyAgainstRawHeader, VerificationError } from '@otskit/core'
 import type { Attestation } from '@otskit/core'
 import { nodeTransport } from '../adapters/node-http.js'
 import { isPublicAddress } from '../security/addresses.js'
-import { baseUrl, boolean } from '../core/options.js'
+import { baseUrl, boolean, checkLogger, checkSignal, optionsBag } from '../core/options.js'
 import { ResilientNetworkLayer, USER_AGENT } from './resilience.js'
 import type { FetchResponse } from '../adapters/fetch-adapter.js'
-import { hexToBytes } from '../utils/hex.js'
+import { byteCount, hexToBytes, isBytes } from '../utils/hex.js'
 import type { Logger, ResilienceInput } from '../types.js'
 import {
   EsploraResponseError,
@@ -35,6 +35,12 @@ export const MAX_ESPLORA_RESPONSE_SIZE = 100_000
 
 /** Raw Bitcoin block header is always exactly 80 bytes. */
 const RAW_HEADER_SIZE = 80
+
+/** The commitment an attestation is checked with: the merkle root of a block. */
+const MERKLE_ROOT_SIZE = 32
+
+/** The kinds of attestation there are. Only the first two name a block. */
+const KINDS: ReadonlySet<unknown> = new Set(['bitcoin', 'litecoin', 'pending', 'unknown'])
 
 /** Block hash / merkle root: 64-character hex string. */
 const HEX64_RE = /^[0-9a-f]{64}$/i
@@ -106,11 +112,16 @@ export class EsploraClient {
         'EsploraClient takes one options object: new EsploraClient({ url, resilience, logger })'
       )
     }
-    const allowPrivate = boolean(options.allowPrivate, 'allowPrivate', false)
+    // Checked before anything is read: a string given as the options has no `url`, and would
+    // ask the default explorer whatever URL was meant.
+    const bag = optionsBag(options, 'options')
+    const logger = checkLogger(bag.logger)
+    const allowPrivate = boolean(bag.allowPrivate, 'allowPrivate', false)
     const given = (options as WithLayer)[LAYER]
     // The client that hands over its layer has already checked the URL under its own options.
+    // Only a URL left out selects the default: any other value is checked as a URL.
     const raw = baseUrl(
-      options.url ?? PUBLIC_ESPLORA_URL,
+      bag.url === undefined ? PUBLIC_ESPLORA_URL : bag.url,
       'url',
       allowPrivate || given !== undefined
     )
@@ -118,12 +129,12 @@ export class EsploraClient {
       given ??
       new ResilientNetworkLayer(
         options.resilience,
-        options.logger,
+        logger,
         USER_AGENT,
         nodeTransport(allowPrivate ? undefined : isPublicAddress)
       )
     this.#url = raw.replace(/\/+$/, '')
-    this.#logger = options.logger
+    this.#logger = logger
   }
 
   /**
@@ -134,8 +145,10 @@ export class EsploraClient {
    *   or the code of whatever kept it from answering
    */
   async blockHash(height: number, signal?: AbortSignal): Promise<string> {
+    checkSignal(signal)
     if (!Number.isSafeInteger(height) || height < 0) {
-      throw new ValidationError(`block height must be a non-negative safe integer; got ${height}`)
+      // The height is not quoted: writing a symbol as text throws.
+      throw new ValidationError('block height must be a non-negative safe integer')
     }
     this.#logger?.debug(`Esplora block-height ${height}`)
     return this.#networkLayer
@@ -175,6 +188,7 @@ export class EsploraClient {
    * asked for; that the hash is a block of the Bitcoin chain is still the explorer's word.
    */
   async rawBlockHeader(hash: string, signal?: AbortSignal): Promise<Uint8Array> {
+    checkSignal(signal)
     if (typeof hash !== 'string' || !HEX64_RE.test(hash)) {
       throw new ValidationError('block hash must be a 64-char hex string')
     }
@@ -261,7 +275,40 @@ export async function verifyTimestampAttestation(
   explorer: EsploraClient,
   signal?: AbortSignal
 ): Promise<number> {
-  return (await checkAttestation(digest, attestation, explorer, undefined, signal)).blockTime
+  // Checked here too: an explorer that is not an EsploraClient would be handed it as it came.
+  checkSignal(signal)
+  // A wrong argument is the caller's, and is told apart from a commitment that does not match.
+  if (!isBytes(digest) || byteCount(digest) !== MERKLE_ROOT_SIZE) {
+    throw new ValidationError(`digest must be a Uint8Array of ${MERKLE_ROOT_SIZE} bytes`)
+  }
+  if (!KINDS.has((attestation as { kind?: unknown } | null | undefined)?.kind)) {
+    throw new ValidationError('attestation must be an attestation')
+  }
+  // By its methods, not its class: one from another copy of this package is an explorer too.
+  const asked = explorer as Partial<EsploraClient> | null | undefined
+  if (typeof asked?.blockHash !== 'function' || typeof asked.rawBlockHeader !== 'function') {
+    throw new ValidationError('explorer must be an EsploraClient')
+  }
+  // A copy: the caller's bytes may change while the explorer is asked.
+  const commitment = new Uint8Array(digest)
+  return (await checkAttestation(commitment, attestation, explorer, undefined, signal)).blockTime
+}
+
+/** A block as the explorers reported it: the hash they agree on and its checked header. */
+interface FetchedBlock {
+  height: number
+  blockHash: string
+  rawHeader: Uint8Array
+}
+
+/**
+ * The block one `verify` call fetched last. Its attestations come lowest height first, so the
+ * other commitments at that height are compared with it and nothing is asked twice. Only a
+ * block is kept, never a failure, and it does not outlive the call: which block sits at a
+ * height can change.
+ */
+export interface BlockMemory {
+  last?: FetchedBlock
 }
 
 /**
@@ -273,14 +320,40 @@ export async function checkAttestation(
   attestation: Attestation,
   explorer: EsploraClient,
   witness: EsploraClient | undefined,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  memory?: BlockMemory
 ): Promise<{ blockHash: string; blockTime: number }> {
   if (attestation.kind !== 'bitcoin' && attestation.kind !== 'litecoin') {
     throw new VerificationError(
       `cannot verify a '${attestation.kind}' attestation against the chain`
     )
   }
+  // No block has a merkle root of another size: there is nothing to ask an explorer.
+  if (byteCount(digest) !== MERKLE_ROOT_SIZE) {
+    throw new VerificationError(
+      `expected digest of ${MERKLE_ROOT_SIZE} bytes; got ${byteCount(digest)}`
+    )
+  }
   const { height } = attestation
+  let block = memory?.last
+  if (block?.height !== height) {
+    block = await fetchBlock(height, explorer, witness, signal)
+    // Kept before the commitment is compared: one that does not match says nothing of the block.
+    if (memory !== undefined) memory.last = block
+  }
+  return {
+    blockHash: block.blockHash,
+    blockTime: verifyAgainstRawHeader(digest, block.rawHeader),
+  }
+}
+
+/** Asks which block sits at a height, has the witness confirm it, and fetches its header. */
+async function fetchBlock(
+  height: number,
+  explorer: EsploraClient,
+  witness: EsploraClient | undefined,
+  signal: AbortSignal | undefined
+): Promise<FetchedBlock> {
   const blockHash = await explorer.blockHash(height, signal)
   if (witness !== undefined) {
     const confirmed = await witness.blockHash(height, signal).catch((cause: unknown) => {
@@ -301,6 +374,5 @@ export async function checkAttestation(
     }
   }
   // The header is bound to the hash: sha256d(header) == block hash.
-  const rawHeader = await explorer.rawBlockHeader(blockHash, signal)
-  return { blockHash, blockTime: verifyAgainstRawHeader(digest, rawHeader) }
+  return { height, blockHash, rawHeader: await explorer.rawBlockHeader(blockHash, signal) }
 }

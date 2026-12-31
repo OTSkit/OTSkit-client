@@ -2,7 +2,7 @@
  * Remote OpenTimestamps calendar client (real OTS protocol).
  */
 import { Timestamp } from '@otskit/core'
-import { bytesToHex } from '../utils/hex.js'
+import { byteCount, bytesToHex, isBytes } from '../utils/hex.js'
 import { ResilientNetworkLayer } from './resilience.js'
 import { Logger } from '../types.js'
 import type { FetchResponse } from '../adapters/fetch-adapter.js'
@@ -19,11 +19,12 @@ const MAX_COMMITMENT_LENGTH = 4096
 
 /** Validates a commitment at the boundary (fail-closed): Uint8Array of 1..`max` bytes. */
 function assertCommitment(bytes: Uint8Array, max: number): void {
-  if (!(bytes instanceof Uint8Array)) {
+  if (!isBytes(bytes)) {
     throw new ValidationError('commitment must be a Uint8Array')
   }
-  if (bytes.length === 0 || bytes.length > max) {
-    throw new ValidationError(`commitment length ${bytes.length} is out of range (1..${max})`)
+  const length = byteCount(bytes)
+  if (length === 0 || length > max) {
+    throw new ValidationError(`commitment length ${length} is out of range (1..${max})`)
   }
 }
 
@@ -39,6 +40,11 @@ function joinUrl(base: string, path: string): string {
   return base.replace(/\/+$/, '') + path
 }
 
+/** Where a digest is sent under `base`. Throws when that is not a URL. */
+function digestUrl(base: string): URL {
+  return new URL(joinUrl(base, '/digest'))
+}
+
 /**
  * The calendar a base URL names: where the client would send for it, as the URL parser writes
  * it. The spellings of one base (letter case of scheme and host, default port, slashes at the
@@ -47,7 +53,7 @@ function joinUrl(base: string, path: string): string {
  */
 export function calendarNamed(base: string): string {
   try {
-    return new URL(joinUrl(base, '/digest')).href
+    return digestUrl(base).href
   } catch {
     return base
   }
@@ -64,11 +70,12 @@ export class CalendarClient {
   /** Submits a digest to the calendar and returns the Timestamp that commits to it. */
   async submit(digest: Uint8Array, signal?: AbortSignal): Promise<Timestamp> {
     assertCommitment(digest, MAX_DIGEST_LENGTH)
-    this.logger?.debug(`Submitting digest to ${this.url}/digest`)
+    const url = joinUrl(this.url, '/digest')
+    this.logger?.debug(`Submitting digest to ${url}`)
     return this.networkLayer.request(
       this.url,
       {
-        url: joinUrl(this.url, '/digest'),
+        url,
         method: 'POST',
         headers: { Accept: ACCEPT, 'Content-Type': DIGEST_CONTENT_TYPE },
         body: digest,
@@ -138,14 +145,17 @@ type WhitelistPattern = {
   readonly protocol: 'http:' | 'https:'
   readonly hostname: string
   readonly port: string
-  readonly pathname: string
+  /** The path of a request under the pattern, not the path as written: see `contains`. */
+  readonly digestPath: string
   readonly wildcardSuffix?: string
 }
 
 function parseWhitelistPattern(raw: string): WhitelistPattern | undefined {
   let parsed: URL
+  let digestPath: string
   try {
     parsed = new URL(raw)
+    digestPath = digestUrl(raw).pathname
   } catch {
     return undefined
   }
@@ -166,7 +176,7 @@ function parseWhitelistPattern(raw: string): WhitelistPattern | undefined {
     protocol: parsed.protocol,
     hostname,
     port: parsed.port,
-    pathname: parsed.pathname,
+    digestPath,
     ...(wildcardSuffix !== undefined ? { wildcardSuffix } : {}),
   }
 }
@@ -212,8 +222,13 @@ export class UrlWhitelist {
   /** Returns true if `url` matches any pattern in the allowlist. */
   contains(url: string): boolean {
     let parsed: URL
+    let digestPath: string
     try {
       parsed = new URL(url)
+      // The path is compared as the client would ask it, so the list and the request cannot
+      // differ: slashes at the end of a base are dropped before the request path is added, and
+      // a dot segment is resolved after. "/ots" and "/ots/" are one calendar; "/ots//." is not.
+      digestPath = digestUrl(url).pathname
     } catch {
       return false
     }
@@ -230,7 +245,7 @@ export class UrlWhitelist {
     for (const pattern of this.#patterns.values()) {
       // Scheme and port are part of the authority boundary, so they must be explicitly allowed.
       if (parsed.protocol !== pattern.protocol || parsed.port !== pattern.port) continue
-      if (parsed.pathname !== pattern.pathname) continue
+      if (digestPath !== pattern.digestPath) continue
       if (hostnameMatchesPattern(hostname, pattern)) return true
     }
     return false

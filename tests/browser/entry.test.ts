@@ -102,6 +102,11 @@ describe('browser bundle', () => {
   it.each([
     ['a string', 'abc'],
     ['an array', [1, 2]],
+    ['a Uint16Array', new Uint16Array([0x1234])],
+    [
+      'a Uint16Array that names itself Uint8Array',
+      Object.defineProperty(new Uint16Array([0x1234]), Symbol.toStringTag, { value: 'Uint8Array' }),
+    ],
   ])('bytesToHex rejects %s instead of printing something else', async (_what, value) => {
     const mod = (await import('../../dist/browser.js')) as unknown as BrowserEntry
     expect(() => mod.bytesToHex(value as unknown as Uint8Array)).toThrow(
@@ -114,7 +119,9 @@ describe('browser bundle', () => {
     const typed = (options: BrowserClientOptions) => {
       const logger: Logger | undefined = options.logger
       const code: ClientErrorCode = 'OTS_CLIENT_STAMP_FAILED'
-      return [logger, code]
+      // A later version may add codes: one this version does not list is still a code.
+      const later: ClientErrorCode = 'OTS_CLIENT_ADDED_LATER'
+      return [logger, code, later]
     }
     // Compiles only while the type is a list: a tuple of three has no index 3.
     const beyond: string | undefined = mod.BROWSER_CALENDARS[3]
