@@ -397,6 +397,17 @@ describe('CircuitBreaker — which server a key names, and how many are remember
     expect(cb.getState(`${KEY}/ots/x/..`)).toBe(CircuitState.OPEN)
   })
 
+  it(
+    'a path of 200 000 slashes before its last segment is read at once',
+    { timeout: 1000 },
+    async () => {
+      const cb = breaker()
+      const long = `${KEY}/${'/'.repeat(200_000)}x`
+      await failTimes(cb, 3, long)
+      expect(cb.getState(`${long}/`)).toBe(CircuitState.OPEN)
+    }
+  )
+
   it('another path on the same host is another server', async () => {
     const cb = breaker()
     await failTimes(cb, 3, `${KEY}/a`)

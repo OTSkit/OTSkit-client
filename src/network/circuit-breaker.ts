@@ -63,7 +63,11 @@ function serverOf(key: string): string {
   try {
     const { origin, pathname, username, password } = new URL(key)
     const base = origin !== 'null' && username === '' && password === '' && !/[?#]/.test(key)
-    return base ? origin + pathname.replace(/\/+$/, '') : key
+    if (!base) return key
+    // No pattern: one that takes the slashes at the end tries again from every slash before them.
+    let end = pathname.length
+    while (end > 0 && pathname[end - 1] === '/') end--
+    return origin + pathname.slice(0, end)
   } catch {
     return key
   }
